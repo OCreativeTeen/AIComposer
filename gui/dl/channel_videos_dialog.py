@@ -20,10 +20,9 @@ from utility.tags_text import _plain_item_tags
 from utility.time_util import _should_update_upload_date
 from gui.dl.youtube_dl import _normalize_channel_videos_for_storage, _write_channel_list_json_file, _youtube_row_display_title, _youtube_row_project_title, _youtube_row_source_title
 from gui.dl.list_store import _apply_project_config_to_list_row, _channel_list_row_tree_key, _copy_story_list_row, _drop_cloned_duplicates_of_row, _find_cloned_project_pids_for_source, _fresh_story_row_id, _is_viewing_topic_category_program_list, _list_row_index_for_pid, _remove_pid_from_topic_category_lists, _upsert_topic_category_program_list_row, _video_detail_project_pid, _youtube_row_list_display_title
-from gui.dl.gen_video_files import _get_gen_video_clip_segments, _normalize_gen_video_clip_segment
 from gui.dl.publish_schedule import _gen_video_publish_mp4_if_ready, _publish_cell_display, _resolve_review_publish_mp4_path, _scan_input_media_publish_map
 from gui.dl.workflow_launch import _launch_gui_wf_from_list_json, _launch_gui_wf_open_pid
-from gui.downloader import _CHANNEL_LIST_TREE_TITLE_MAX_SRC_CHARS, _apply_video_detail_titles_from_ui, _configure_channel_list_treeview, _configure_video_pick_treeview, _project_look_from_row, _refresh_summary_window_title, _treeview_item_tags_safe, _video_detail_can_create_project, accept_summary_cover_image, schedule_summary_gen_video_clip_review
+from gui.downloader import _CHANNEL_LIST_TREE_TITLE_MAX_SRC_CHARS, _apply_video_detail_titles_from_ui, _configure_channel_list_treeview, _configure_video_pick_treeview, _project_look_from_row, _refresh_summary_window_title, _treeview_item_tags_safe, _video_detail_can_create_project, accept_summary_cover_image
 
 
 
@@ -374,8 +373,8 @@ class ChannelVideosDialogImpl:
             text=(
                 "「分析/场景/成片」列：✓=已摘要  ⚠=场景未齐  「片」=gen_video 下已有本条成片 "
                 "（成片 ``<id>.mp4``；封面 ``<id>.webp``，``id`` 为 YouTube 视频 id 或项目 pid）；"
-                "摘要窗可拖放或 Ctrl+V 粘贴 mp4 / 图片（mp4 将打开审阅窗裁剪排序后拼接加水印）；"
-                "拖放 mp4 后自动刷新，也可点顶部「刷新」。"
+                "在 Batch Workflow 中生成成片；"
+                "成片保存后可点顶部「刷新」。"
             ),
             font=("Arial", 9),
             foreground="#333",
@@ -1139,20 +1138,24 @@ class ChannelVideosDialogImpl:
                     )
                     return
 
-                try:  # t191u: 工作流从分表这一行读配置：舞台写进这一行的 project_profile
-                    with open(target_path, "r", encoding="utf-8") as _f:
-                        _arr = json.load(_f)
-                    _row = _arr[target_ix] if isinstance(_arr, list) and 0 <= target_ix < len(_arr) else None
-                    _pp = _row.get(project_manager.PROJECT_PROFILE_KEY) if isinstance(_row, dict) else None
-                    if isinstance(_pp, dict) and _story_stage.carry(vd, _pp):
-                        config.write_channel_list_json(target_path, _arr)
-                        print(f"🎭 故事舞台写进项目 {cfg_pid}：{_pp.get('story_stage')}")
+                try:
+                    from utility.story_list_store import find_story_row
+
+                    def carry_stage(rows):
+                        row = find_story_row(rows, pid=cfg_pid)
+                        if row is None:
+                            raise ValueError(f"Project PID missing or ambiguous: {cfg_pid}")
+                        profile = row.get(project_manager.PROJECT_PROFILE_KEY)
+                        if isinstance(profile, dict):
+                            _story_stage.carry(vd, profile)
+
+                    config.edit_channel_list_json(target_path, carry_stage)
                     _vpp = vd.get(project_manager.PROJECT_PROFILE_KEY)
                     if isinstance(_vpp, dict) and _vpp.get("pid") == cfg_pid:
                         _story_stage.carry(vd, _vpp)
                 except Exception as exc:  # noqa: BLE001
                     print(f"⚠️ 故事舞台没有写进项目：{exc}")
-                opened = _launch_gui_wf_from_list_json(target_path, target_ix, parent=parent)
+                opened = _launch_gui_wf_from_list_json(target_path, target_ix, pid=cfg_pid, parent=parent)
                 if not opened:
                     _launch_gui_wf_open_pid(cfg_pid, parent=parent)
 
@@ -1968,84 +1971,6 @@ class ChannelVideosDialogImpl:
                     refresh_ui=True,
                 )
 
-            def _cli_open_clip_review(value: str):
-                drop_ctx = getattr(summary_window, "_summary_drop_ctx", None)
-                if not isinstance(drop_ctx, dict):
-                    return False, "STORY context missing"
-                mgr_local = drop_ctx.get("mgr")
-                vd_local = drop_ctx.get("vd")
-                if mgr_local is None or not isinstance(vd_local, dict):
-                    return False, "STORY video_detail missing"
-                from cli.video_choice_queue import align_clip_paths_to_scene_content
-                from utility.grok_video_results import grok_clip_segments_from_video_detail
-
-                segments = _get_gen_video_clip_segments(vd_local)
-                paths: list[str] = []
-                raw = (value or "").strip()
-                if raw:
-                    try:
-                        parsed = json.loads(raw)
-                        if isinstance(parsed, list) and parsed:
-                            if isinstance(parsed[0], dict):
-                                for seg in parsed:
-                                    if not isinstance(seg, dict):
-                                        continue
-                                    n = _normalize_gen_video_clip_segment(seg)
-                                    if n:
-                                        paths.append(n["path"])
-                            else:
-                                for p in parsed:
-                                    if not isinstance(p, str) or not p.strip():
-                                        continue
-                                    np = os.path.normpath(os.path.abspath(p.strip()))
-                                    if os.path.isfile(np) and np.lower().endswith(".mp4"):
-                                        paths.append(np)
-                    except (json.JSONDecodeError, TypeError):
-                        np = os.path.normpath(os.path.abspath(raw))
-                        if os.path.isfile(np) and np.lower().endswith(".mp4"):
-                            paths = [np]
-                if not segments:
-                    if not paths:
-                        segments = grok_clip_segments_from_video_detail(vd_local)
-                    elif paths:
-                        paths = align_clip_paths_to_scene_content(vd_local, paths)
-                if not segments and not paths:
-                    return False, (
-                        "没有可审阅的场景 clip。"
-                        "先 grv 下载各场景 video（会写入 workflow.grok_video_results）。"
-                    )
-                if segments:
-                    schedule_summary_gen_video_clip_review(
-                        summary_window,
-                        mgr=mgr_local,
-                        vd=vd_local,
-                        ctx=drop_ctx,
-                        initial_segments=segments,
-                    )
-                    preview = "\n".join(
-                        f"  场景 {i}. {os.path.basename(seg['path'])}"
-                        for i, seg in enumerate(segments, 1)
-                    )
-                    n = len(segments)
-                else:
-                    schedule_summary_gen_video_clip_review(
-                        summary_window,
-                        mgr=mgr_local,
-                        vd=vd_local,
-                        ctx=drop_ctx,
-                        mp4_paths=paths,
-                    )
-                    preview = "\n".join(
-                        f"  场景 {i}. {os.path.basename(p)}"
-                        for i, p in enumerate(paths, 1)
-                    )
-                    n = len(paths)
-                return (
-                    True,
-                    f"已打开审阅窗（{n} 段，按 scene_content 场景 1→{n} 顺序）。"
-                    f"请在窗口内调整并确认生成成片。\n{preview}",
-                )
-
             def _unbind_story_root(event=None):
                 if event is not None and getattr(event, "widget", None) is not summary_window:
                     return
@@ -2061,7 +1986,6 @@ class ChannelVideosDialogImpl:
                     "scene": {"click": _scene_is_in_this_window},
                     "save": {"click": save_story_info},
                     "cover_image": {"set": _cli_set_story_cover},
-                    "clip_review": {"set": _cli_open_clip_review},
                 },
                 ready=False,
             )

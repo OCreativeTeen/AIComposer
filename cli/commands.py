@@ -26,7 +26,6 @@ STORY_ROOT_BUTTONS: dict[str, str] = {
     "poem": "诗歌",
     "script": "脚本",
     "folder": "打开成片文件夹",
-    "clips": "编辑成片片段",
     "cover_copy": "打开封面",
     "cover": "封面提示",
     "project": "打开项目",
@@ -73,7 +72,6 @@ _SHORT_CLI: dict[str, str] = {
     "grok_image": "grv",
     "grok_image_prompt": "gri",
     "grok_download": "gvd",
-    "video_concat": "vc",
     "video_publish": "vp",
     "story_pickup": "pick",
     "analyze": "ana",
@@ -142,7 +140,6 @@ _ALIASES: dict[str, str] = {
     "诗歌": "poem",
     "脚本": "script",
     "打开成片文件夹": "folder",
-    "编辑成片片段": "clips",
     "打开封面": "cover_copy",
     "封面复制": "cover_copy",
     "封面提示": "cover",
@@ -182,7 +179,6 @@ _ALIASES: dict[str, str] = {
     "notebooklm_ready": "notebooklm_ready",
     "gi": "grok_image",
     "grv": "grok_image",
-    "vc": "video_concat",
     "vp": "video_publish",
     "pick": "story_pickup",
     "ana": "analyze",
@@ -244,10 +240,6 @@ _ALIASES: dict[str, str] = {
     "gri": "grok_image_prompt",
     "gvd": "grok_download",
     "grvd": "grok_download",
-    "videoconcat": "video_concat",
-    "video_join": "video_concat",
-    "concat_video": "video_concat",
-    "拼接": "video_concat",
     "videopublish": "video_publish",
     "yt_publish": "video_publish",
     "youtube_publish": "video_publish",
@@ -360,11 +352,11 @@ def cmd_help() -> tuple[bool, str]:
         f"win={public_screen_name(screen)}  (story=STORY  scene=SCENE  list=LIST  yt=YT)",
         "sync  — 再同步一次",
         "",
-        "SCENE:  scnlm  scnvs  sty  snp  prf  scnge  scnsave  nbp  nbi  nbif  itc  itcs  grv  gvd  vc  vp  nbv  gen  cx  sync",
-        "STORY:  scn  save  ana  poe  scr  sty  cov  vc  vp  sync",
+        "SCENE:  scnlm  scnvs  sty  snp  prf  scnge  scnsave  nbp  nbi  nbif  itc  itcs  grv  gvd  vp  nbv  gen  cx  sync",
+        "STORY:  scn  save  ana  poe  scr  sty  cov  vp  sync",
         "QUEUE:  pick  /  pick next  /  pick N  /  pick exit",
         "",
-        "scnlm / scnvs = 先无参看列表，再 scnlm N / scnvs N   grv 1 [变体序号] = 开标签+出图+出片+下载   vc = 审阅窗   gvd = 补下载",
+        "scnlm / scnvs = 先无参看列表，再 scnlm N / scnvs N   grv 1 [变体序号] = 开标签+出图+出片+下载   gvd = 补下载",
         "长名仍可用（scene_lm / scene_visual_style / gemini / scene_save …）",
         "",
         "LLM:  ask [@strata|@gemini] 系统提示词 / --- / 用户指令  → 回复 + 剪贴板",
@@ -1453,10 +1445,15 @@ def install_story_cover_from_image(image_path: str) -> tuple[bool, str]:
         lang=lang,
     )
     if ok:
-        vd["cover_image"] = dest
-        from cli.video_choice_queue import persist_active_video_detail_row
+        from cli.video_choice_queue import edit_queued_story
 
-        persist_active_video_detail_row(vd)
+        try:
+            if not item:
+                return False, "队列无当前条"
+            edit_queued_story(item, lambda row: row.update({"cover_image": dest}))
+        except (OSError, ValueError) as exc:
+            return False, str(exc)
+        vd["cover_image"] = dest
         return True, f"封面已保存: {dest}"
     return False, err or "保存封面失败"
 
@@ -1949,45 +1946,6 @@ def cmd_grok_download(value: str = "") -> tuple[bool, str]:
     return True, "\n".join(lines)
 
 
-def cmd_video_concat(value: str = "") -> tuple[bool, str]:
-    """按场景顺序打开 STORY 审阅窗（预载各场景 grok clip）；用户确认后再拼接+水印。"""
-    import json
-
-    from cli.video_choice_queue import collect_scene_grok_clip_segments
-
-    _ = value
-    segments = collect_scene_grok_clip_segments()
-    if not segments:
-        return False, (
-            "还没有场景 clip 路径。\n"
-            "先 grv（含各场景下载，会写入 workflow.grok_video_results），"
-            "或各标签出片后 gvd。"
-        )
-    preview = "\n".join(
-        f"  场景 {i}. {os.path.basename(seg.get('path') or '')}"
-        for i, seg in enumerate(segments, 1)
-    )
-    if not bridge_screen_bound(SCREEN_STORY_ROOT, timeout_s=3.0):
-        return False, (
-            "STORY 窗未打开。请先从 LIST 打开故事（或 pick 后保持 STORY 在前台），再发 vc。\n"
-            f"已准备的 clip：\n{preview}"
-        )
-    ok, msg = send_bridge_command(
-        screen=SCREEN_STORY_ROOT,
-        op="set",
-        field="clip_review",
-        value=json.dumps(segments, ensure_ascii=False),
-        timeout_s=30.0,
-    )
-    if not ok:
-        return False, f"vc failed: {msg}\n已准备的 clip：\n{preview}"
-    return True, (
-        f"vc ok — 已打开审阅窗（{len(segments)} 段，scene_content 场景 1→{len(segments)} 顺序）。\n"
-        f"请在窗口内裁剪/排序后点确认，才会拼接并加水印生成成片。\n{preview}"
-        + (f"\n{msg}" if msg else "")
-    )
-
-
 def cmd_video_publish(value: str = "") -> tuple[bool, str]:
     """List YouTube description sources, or upload immediately (no schedule dialog)."""
     from gui.story_video_publish import (
@@ -2285,8 +2243,6 @@ def dispatch(raw: str) -> tuple[bool, str]:
         return cmd_grok_image_prompt(value)
     if cmd == "grok_download":
         return cmd_grok_download(value)
-    if cmd == "video_concat":
-        return cmd_video_concat(value)
     if cmd == "video_publish":
         return cmd_video_publish(value)
     if cmd in ("ask", "grokprep", "grokgo"):

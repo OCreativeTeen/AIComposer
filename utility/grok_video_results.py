@@ -349,36 +349,6 @@ def merge_download_clips(
     return out
 
 
-def apply_review_segments(
-    existing: list[dict] | None, segments: list[dict] | None
-) -> list[dict]:
-    """Replace timeline from review dialog (order preserved; same scene may repeat)."""
-    meta_by_scene = _index_results(existing or [])
-    out: list[dict] = []
-    for i, seg in enumerate(segments or [], 1):
-        if not isinstance(seg, dict):
-            continue
-        scene = _scene_int(seg.get("scene") or i)
-        if scene < 1:
-            scene = i
-        base = meta_by_scene.get(scene, {"scene": scene})
-        patch: dict[str, Any] = {
-            "scene": scene,
-            "path": seg.get("path"),
-            "clip_start": seg.get("start", seg.get("clip_start", DEFAULT_CLIP_START)),
-            "clip_end": seg.get("end", seg.get("clip_end")),
-            "clip_speed": seg.get("speed", seg.get("clip_speed", DEFAULT_CLIP_SPEED)),
-            "status": base.get("status") or "ok",
-        }
-        for key in ("label", "error", "download_path"):
-            if base.get(key):
-                patch[key] = base.get(key)
-        norm = normalize_grok_video_result(_merge_rec(base, patch))
-        if norm:
-            out.append(norm)
-    return out
-
-
 def story_has_all_clips(video_detail: dict | None) -> bool:
     row = video_detail if isinstance(video_detail, dict) else {}
     scenes = row.get("scene_content")

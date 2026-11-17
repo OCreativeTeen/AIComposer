@@ -14,12 +14,14 @@
 from __future__ import annotations
 
 import os
+import re
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk, messagebox
 
 import config
 import project_manager
+from utility.actor_edit_fields import format_actor_edit_fields, parse_actor_edit_fields
 
 GENDERS = ["woman", "man", "girl", "boy"]
 AGES = ["kids", "youth", "teenager", "mature", "senior"]
@@ -44,17 +46,24 @@ ROW_MARGIN_PX = 8  # 人物栏框子自己的边，留一点
 HOST_TEXT_MAX_PX = 120  # 讲员那一格的字最多这么宽
 
 
+def _cast_identity_fields(body: str) -> dict:
+    fields = parse_actor_edit_fields(body)
+    name = fields["name"]
+    # Older dialogs could paste the clipboard's text path into a name Entry.
+    # Include drive paths whose slashes were removed by actor formatting.
+    if re.match(r"^(?:[a-z]:|[\\/])", name, re.IGNORECASE):
+        fields["name"] = ""
+    return fields
+
+
 def chip_text(row: dict) -> str:
-    """t279: 卡片上的完整文字：``1 贾雨村（man/mature/chinese）``、``H <讲员>``（编号只是显示；t280: 存的文字是新写法，讲员 ``H …``，人物不带标签）。"""
-    body = project_manager.split_actor_motion((row.get("body") or "").strip())[0]
+    """Show the story-wide identity on the chip and its hover text."""
+    body = project_manager.split_actor_motion(row.get("body") or "")[0]
     sid = project_manager.actor_display_id(row)
     if row.get("role") == "host":
         return f"H {body}" if body else "H"
-    parts = [p for p in body.split("/") if p]
-    name = parts[3] if len(parts) >= 4 else ""
-    look = "/".join(parts[:3]) if parts else body
-    head = f"{sid} " if sid else ""
-    return f"{head}{name}（{look}）" if name else f"{head.strip()}（{look}）"
+    fields = _cast_identity_fields(body)
+    return " ".join(part for part in (sid, *(fields[key] for key in ("gender", "age", "race", "name"))) if part)
 
 
 def fit_text(text: str, font, max_px: int) -> str:
@@ -733,7 +742,7 @@ class CastMergeDialog(tk.Toplevel):
 
 class ActorEditDialog(tk.Toplevel):
     """一位讲员 / 人物的预览与修改。t443u: 和魔法工作流的「人物」窗同一套部件（gui/actor_portrait_widgets）：
-    最上面是大图；性别 / 年龄 / 民族 / 名字，下一行括号描述（可写）；声音。
+    最上面是大图；性别 / 年龄 / 民族 / 名字；声音。
     左右键不换人：人物翻 D:\\AI_MEDIA\\avatar\\<画面风格>\\ 里的图，「用这张」或确认 = 设为这一位的形象图。"""
 
     def __init__(self, panel: StoryActorPanel, row, *, allow_host: bool, on_done):
@@ -785,8 +794,11 @@ class ActorEditDialog(tk.Toplevel):
         host_combo.pack(side=tk.LEFT)
         host_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_fields())
 
-        self.person_frm = PersonEditBlock(frm)
-        self.person_frm.fill(full if row.get("role") != "host" else "woman/mature/chinese")
+        self.person_frm = PersonEditBlock(frm, show_note=False)
+        identity = _cast_identity_fields(full if row.get("role") != "host" else "woman/mature/chinese")
+        self.person_frm.fill(format_actor_edit_fields(
+            identity["gender"], identity["age"], identity["race"], identity["name"]
+        ))
         self.person_frm.on_change(self._on_fields)
 
         self.voice_var = tk.StringVar()
@@ -810,8 +822,12 @@ class ActorEditDialog(tk.Toplevel):
         self.img_lbl.bind("<Button-3>", lambda _e: self.browser.step(-1))
         self.bind("<Left>", lambda _e: None if focus_in_text_field(self) else self._step(-1))
         self.bind("<Right>", lambda _e: None if focus_in_text_field(self) else self._step(1))
-        self.bind("<Control-v>", lambda _e: self._paste())
-        self.bind("<Control-V>", lambda _e: self._paste())
+        for sequence in ("<Control-v>", "<Control-V>", "<<Paste>>"):
+            self.bind(sequence, self._paste_event)
+            # A widget binding runs before Entry/Combobox's default text paste.
+            host_combo.bind(sequence, self._paste_event)
+            for field in self.person_frm.identity_inputs:
+                field.bind(sequence, self._paste_event)
         self.bind("<Return>", lambda _e: self._ok())
         self.bind("<Escape>", lambda _e: self.destroy())
         self._ident = None
@@ -826,14 +842,11 @@ class ActorEditDialog(tk.Toplevel):
     def _row(self) -> dict:
         if self.role_var.get() == "host":
             return {"role": "host", "label": "讲员", "body": (self.host_var.get() or "").strip()}
-        from utility.actor_edit_fields import actor_paren_is_motion, parse_actor_edit_fields
-
-        body = self.person_frm.body().replace("|", "")
-        if self._opened.get("role") != "host":
-            _base, orig = project_manager.split_actor_motion((self._opened.get("body") or "").strip())
-            if body and actor_paren_is_motion(orig) and not parse_actor_edit_fields(body)["note"]:
-                body = project_manager._with_actor_motion(project_manager.split_actor_motion(body)[0], orig)
-        return {"role": "person", "label": "人物", "body": body}
+        return {
+            "role": "person",
+            "label": self._opened.get("label") or "人物",
+            "body": self.person_frm.ident().replace("|", ""),
+        }
 
     def _sync(self) -> None:
         for w in (self.host_frm, self.person_frm, self.voice_frm, self.hint_lbl, self.btns):
@@ -844,7 +857,7 @@ class ActorEditDialog(tk.Toplevel):
         else:
             self.person_frm.pack(pady=(0, 6))
             self.hint_var.set("左右键翻 D:\\AI_MEDIA\\avatar\\<画面风格>\\ 里的图（不换人），「用这张」或确认 = 设为这一位的形象图；"
-                              "原来的改名 .bak 备份。Ctrl+V 贴图。括号描述写进人物名单。")
+                              "原来的改名 .bak 备份。Ctrl+V 贴图。")
         self.voice_frm.pack(pady=(4, 6))
         self.hint_lbl.pack(pady=(0, 6))
         self.btns.pack(pady=(4, 0))
@@ -853,10 +866,10 @@ class ActorEditDialog(tk.Toplevel):
 
     def _on_fields(self) -> None:
         row = self._row()
-        self.title_var.set(row.get("body") or "")
+        self.title_var.set(chip_text(row))
         ident = (row["role"], project_manager.split_actor_motion(row.get("body") or "")[0])
         if ident == self._ident:
-            return  # 只改括号描述：不重翻图、不重置声音
+            return
         self._ident = ident
         self._refresh_voice()
         self._show_portrait()
@@ -945,6 +958,9 @@ class ActorEditDialog(tk.Toplevel):
         self.browser.items = items
         self.browser.pos = k
         self.browser.show()
+
+    def _paste_event(self, _event) -> str:
+        return self._paste()
 
     def _paste(self) -> str:
         if self.panel.paste_portrait(self._row(), parent=self):

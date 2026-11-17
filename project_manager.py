@@ -17,6 +17,7 @@ import copy
 import base64
 from datetime import datetime
 import config
+from utility.story_list_store import find_story_row
 import config_prompt
 import utility.llm_api as llm_api
 from utility.llm_api import LLMApi
@@ -185,42 +186,39 @@ def find_project_topic_list_row(cfg: dict) -> tuple[str, int, dict | None]:
     file_pid = (cfg.get("pid") or "").strip()
     if not lp or not file_pid:
         return lp, -1, None
-    ix = find_list_row_index_by_pid(lp, file_pid)
-    if ix < 0 or not os.path.isfile(lp):
-        return lp, -1, None
     try:
-        with open(lp, "r", encoding="utf-8") as f:
-            arr = json.load(f)
-        if isinstance(arr, list) and 0 <= ix < len(arr):
-            row = arr[ix]
-            return lp, ix, row if isinstance(row, dict) else None
-    except (OSError, json.JSONDecodeError):
+        with open(lp, "r", encoding="utf-8") as file:
+            rows = json.load(file)
+        row = find_story_row(rows, pid=file_pid) if isinstance(rows, list) else None
+        if row is not None:
+            return lp, next(i for i, value in enumerate(rows) if value is row), row
+    except (OSError, ValueError):
         pass
     return lp, -1, None
 
 
-def save_list_row_summary_for_config(cfg: dict, summary: str) -> tuple[bool, str, str]:
-    """把 ``summary`` 写回本项目在主题分表里的那一行（外层 ``summary`` 键）并保存。
+def _edit_project_list_row(cfg, edit):
+    path = project_topic_list_json_path(cfg)
+    pid = str((cfg or {}).get("pid") or "").strip()
 
-    同时写进 ``cfg``（通常是 ``PROJECT_CONFIG``）：``summary`` 在 ``LIST_ITEM_TOP_PROJECT_KEYS`` 里，
-    以后 ``save_project_config`` 同步整行时不会再用旧值盖掉。返回 ``(ok, list_path, error)``。
-    """
+    def update(rows):
+        row = find_story_row(rows, pid=pid)
+        if row is None:
+            raise ValueError("No unique project row found")
+        edit(row)
+
+    try:
+        config.edit_channel_list_json(path, update)
+    except (OSError, ValueError) as exc:
+        return False, path, str(exc)
+    return True, path, ""
+
+
+def save_list_row_summary_for_config(cfg: dict, summary: str) -> tuple[bool, str, str]:
     text = (summary or "").strip()
-    lp, ix, _row = find_project_topic_list_row(cfg)
     if isinstance(cfg, dict):
         cfg["summary"] = text
-    if ix < 0:
-        return False, lp, "主题分表里找不到本项目这一行"
-    try:
-        with open(lp, "r", encoding="utf-8") as f:
-            arr = json.load(f)
-        if not (isinstance(arr, list) and 0 <= ix < len(arr) and isinstance(arr[ix], dict)):
-            return False, lp, "主题分表格式不对"
-        arr[ix]["summary"] = text
-        config.write_channel_list_json(lp, arr)
-    except (OSError, ValueError) as exc:
-        return False, lp, str(exc)
-    return True, lp, ""
+    return save_list_row_fields_for_config(cfg, {"summary": text})
 
 
 # 还没有项目时用户选定的名称：新建项目时 ``_sync_project_video_title_on_list_row`` 用它作 video_title（用后删掉）
@@ -228,20 +226,7 @@ PENDING_PROJECT_TITLE_KEY = "project_title"
 
 
 def save_list_row_fields_for_config(cfg: dict, updates: dict) -> tuple[bool, str, str]:
-    """t99u: 把 ``updates`` 写进当前项目在频道列表里的那一行(和 summary 同一条路径)。返回 ``(ok, list_path, error)``。"""
-    lp, ix, _row = find_project_topic_list_row(cfg)
-    if ix < 0:
-        return False, lp, "未找到列表里的这一项"
-    try:
-        with open(lp, "r", encoding="utf-8") as f:
-            arr = json.load(f)
-        if not (isinstance(arr, list) and 0 <= ix < len(arr) and isinstance(arr[ix], dict)):
-            return False, lp, "列表行不存在"
-        arr[ix].update(updates or {})
-        config.write_channel_list_json(lp, arr)
-    except (OSError, ValueError) as exc:
-        return False, lp, str(exc)
-    return True, lp, ""
+    return _edit_project_list_row(cfg, lambda row: row.update(updates or {}))
 
 
 def apply_project_name_to_row(row: dict, name: str) -> None:
@@ -271,19 +256,7 @@ def save_list_row_project_name_for_config(cfg: dict, name: str) -> tuple[bool, s
         return False, "", "名称是空的"
     if isinstance(cfg, dict):
         cfg["video_title"] = name
-    lp, ix, _row = find_project_topic_list_row(cfg)
-    if ix < 0:
-        return False, lp, "主题分表里找不到本项目这一行"
-    try:
-        with open(lp, "r", encoding="utf-8") as f:
-            arr = json.load(f)
-        if not (isinstance(arr, list) and 0 <= ix < len(arr) and isinstance(arr[ix], dict)):
-            return False, lp, "主题分表格式不对"
-        apply_project_name_to_row(arr[ix], name)
-        config.write_channel_list_json(lp, arr)
-    except (OSError, ValueError) as exc:
-        return False, lp, str(exc)
-    return True, lp, ""
+    return _edit_project_list_row(cfg, lambda row: apply_project_name_to_row(row, name))
 
 
 def _jsonish_preview_fragment(val, max_len: int = 200) -> str:
@@ -1389,20 +1362,20 @@ def iter_channel_list_json_files():
             yield fp
 
 
-def encode_list_item_ref(list_path: str, index: int) -> str:
+def encode_list_item_ref(list_path: str, index: int, *, pid: str = "") -> str:
     """Treeview tag：指向列表文件中某一行的项目配置。"""
-    raw = json.dumps([os.path.normpath(list_path), int(index)], ensure_ascii=False)
+    raw = json.dumps([os.path.normpath(list_path), pid or int(index)], ensure_ascii=False)
     return _LIST_REF_PREFIX + base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
 
 
 def decode_list_item_ref(tag: str):
-    """返回 (list_path, index) 或 (None, None)。"""
+    """返回 (list_path, pid 或旧行号) 或 (None, None)。"""
     if not isinstance(tag, str) or not tag.startswith(_LIST_REF_PREFIX):
         return None, None
     try:
         raw = base64.urlsafe_b64decode(tag[len(_LIST_REF_PREFIX) :].encode("ascii")).decode("utf-8")
-        path, idx = json.loads(raw)
-        return os.path.normpath(path), int(idx)
+        path, key = json.loads(raw)
+        return os.path.normpath(path), key if isinstance(key, str) else int(key)
     except Exception:
         return None, None
 
@@ -1874,44 +1847,6 @@ def load_project_config_by_pid(wanted_pid: str):
     return best
 
 
-def _write_profile_to_list_at_index(list_path: str, index: int, full_exported_cfg: dict) -> bool:
-    """``full_exported_cfg`` 须为 ``export_profile_for_storage`` 的结果；整行同步外层 + 窄 profile。"""
-    try:
-        with open(list_path, "r", encoding="utf-8") as f:
-            arr = json.load(f)
-    except Exception:
-        return False
-    if not isinstance(arr, list) or index < 0 or index >= len(arr):
-        return False
-    if not isinstance(arr[index], dict):
-        return False
-    sync_channel_list_item_from_full_config(arr[index], full_exported_cfg or {})
-    try:
-        config.write_channel_list_json(list_path, arr)
-        return True
-    except OSError:
-        return False
-
-
-def _try_save_profile_to_lists_by_pid(file_pid: str, full_exported_cfg: dict) -> bool:
-    for list_path in iter_channel_list_json_files():
-        try:
-            with open(list_path, "r", encoding="utf-8") as f:
-                arr = json.load(f)
-        except Exception:
-            continue
-        if not isinstance(arr, list):
-            continue
-        for idx, item in enumerate(arr):
-            if not isinstance(item, dict):
-                continue
-            cand = list_json_row_workflow_pid(item)
-            if cand == file_pid:
-                if _write_profile_to_list_at_index(list_path, idx, full_exported_cfg):
-                    return True
-    return False
-
-
 def topic_category_list_json_path(channel_field: str, topic_category: str) -> str:
     """与 ``config.topic_category_list_json_abspath`` / ``gui.downloader`` 主题列表路径完全一致。"""
     return config.topic_category_list_json_abspath(channel_field, topic_category)
@@ -1934,33 +1869,19 @@ def _prompt_topic_category_if_needed(parent) -> str:
 
 
 def _upsert_profile_in_topic_list_file(list_path: str, file_pid: str, full_exported_cfg: dict) -> bool:
-    """在指定 list JSON 内按 pid 更新或追加一行（整行同步）。"""
-    arr = []
-    if os.path.isfile(list_path):
-        try:
-            with open(list_path, "r", encoding="utf-8") as f:
-                arr = json.load(f)
-        except (json.JSONDecodeError, OSError):
-            arr = []
-    if not isinstance(arr, list):
-        arr = []
-    found = False
-    file_pid = (file_pid or "").strip()
-    for item in arr:
-        if not isinstance(item, dict):
-            continue
-        if list_json_row_workflow_pid(item) == file_pid:
-            sync_channel_list_item_from_full_config(item, full_exported_cfg or {})
-            found = True
-            break
-    if not found:
-        new_item = {}
-        sync_channel_list_item_from_full_config(new_item, full_exported_cfg or {})
-        arr.append(new_item)
+    def update(rows):
+        matches = [row for row in rows if list_json_row_workflow_pid(row) == file_pid]
+        if len(matches) > 1:
+            raise ValueError(f"Duplicate project PID: {file_pid}")
+        row = matches[0] if matches else {}
+        sync_channel_list_item_from_full_config(row, full_exported_cfg)
+        if not matches:
+            rows.append(row)
+
     try:
-        config.write_channel_list_json(list_path, arr)
+        config.edit_channel_list_json(list_path, update, create=True)
         return True
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -2059,7 +1980,7 @@ class ProjectConfigManager:
                 channel = cfg.get("channel", "")
                 vw, vh = video_size_pair(cfg.get("video_width"), cfg.get("video_height"))
                 video_size = f"{vw}x{vh}"
-                ref = encode_list_item_ref(list_path, idx)
+                ref = encode_list_item_ref(list_path, idx, pid=tpid)
                 projects.append(
                     {
                         "pid": tpid,
@@ -2111,42 +2032,46 @@ class ProjectConfigManager:
             )
 
     def load_project_config(self, config_file):
-        """加载项目配置：仅支持 ``chanlist:`` 列表引用（某 ``list/*.json`` 的行）。"""
-        lp, ix = decode_list_item_ref(config_file)
-        if lp is not None and ix is not None:
-            try:
-                with open(lp, "r", encoding="utf-8") as f:
-                    arr = json.load(f)
-                if isinstance(arr, list) and 0 <= ix < len(arr) and isinstance(arr[ix], dict):
-                    return project_config_from_list_item(arr[ix], lp, ix)
-            except Exception as e:
-                print(f"❌ 从频道列表加载失败: {e}")
+        path, key = decode_list_item_ref(config_file)
+        if path is None or key is None:
             return None
+        try:
+            with open(path, encoding="utf-8") as file:
+                rows = json.load(file)
+            row = _row_for_project_ref(rows, key)
+            if isinstance(row, dict):
+                index = next(i for i, value in enumerate(rows) if value is row)
+                return project_config_from_list_item(row, path, index)
+        except (OSError, ValueError) as exc:
+            print(f"Cannot load project: {exc}")
         return None
-    
+
     def delete_project_config(self, config_file):
-        """删除项目：仅支持 ``chanlist:`` 引用——清空该行的 ``project_profile``。"""
-        lp, ix = decode_list_item_ref(config_file)
-        if lp is not None and ix is not None:
-            try:
-                with open(lp, "r", encoding="utf-8") as f:
-                    arr = json.load(f)
-                if not isinstance(arr, list) or ix < 0 or ix >= len(arr):
-                    return False
-                if isinstance(arr[ix], dict):
-                    arr[ix].pop(PROJECT_PROFILE_KEY, None)
-                    arr[ix].pop("project_id", None)
-                    arr[ix].pop("project_pid", None)
-                    arr[ix].pop("pid", None)
-                with open(lp, "w", encoding="utf-8") as f:
-                    json.dump(arr, f, ensure_ascii=False, indent=2)
-                print(f"🗑️ 已从频道列表移除项目配置: {lp}[{ix}]")
-                return True
-            except Exception as e:
-                print(f"❌ 删除列表项目配置失败: {e}")
-                return False
-        print("❌ 不支持删除：请从「选择项目」列表产生的引用删除")
-        return False
+        path, key = decode_list_item_ref(config_file)
+        if path is None or key is None:
+            return False
+
+        def update(rows):
+            row = _row_for_project_ref(rows, key)
+            if not isinstance(row, dict):
+                raise ValueError("Project row missing or ambiguous")
+            for field in (PROJECT_PROFILE_KEY, "project_id", "project_pid", "pid"):
+                row.pop(field, None)
+
+        try:
+            config.edit_channel_list_json(path, update)
+        except (OSError, ValueError) as exc:
+            print(f"Cannot delete project: {exc}")
+            return False
+        return True
+
+
+def _row_for_project_ref(rows, key):
+    if not isinstance(rows, list):
+        return None
+    if isinstance(key, str):
+        return find_story_row(rows, pid=key)
+    return rows[key] if 0 <= key < len(rows) else None
 
 
 def save_project_config(parent=None):
@@ -2179,11 +2104,6 @@ def save_project_config(parent=None):
         to_store = export_profile_for_storage(copy.deepcopy(PROJECT_CONFIG))
 
     tpath = topic_category_list_json_path(ch, tc)
-    ix = find_list_row_index_by_pid(tpath, file_pid)
-    if ix >= 0 and _write_profile_to_list_at_index(tpath, ix, to_store):
-        pid = file_pid
-        print(f"✅ 项目配置已写入主题列表: {tpath} (pid {file_pid})")
-        return True
     if _upsert_profile_in_topic_list_file(tpath, file_pid, to_store):
         pid = file_pid
         print(f"✅ 项目配置已写入主题列表: {tpath}")

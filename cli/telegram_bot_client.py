@@ -1655,8 +1655,12 @@ class HermesTelegramClient:
             self.log(f"grv 无上次记录，从 {idx} ({label}) 开始", telegram=True)
         return idx, label
 
-    def _grok_video(self) -> None:
-        from utility.telegram_session import load_grok_scene_videos, story_scene_count
+    def _grok_video(self, item: dict) -> None:
+        from cli.video_choice_queue import resolve_video_detail_from_queue_item
+        from utility.grok_video_results import story_has_all_clips
+
+        def clips_saved():
+            return story_has_all_clips(resolve_video_detail_from_queue_item(item))
 
         self._ensure_story_scene_for_grv()
         grv_idx, grv_label = self._choose_grv_profile()
@@ -1671,89 +1675,15 @@ class HermesTelegramClient:
             if "没有封面" in msg:
                 raise PipelineError(f"grv 没有封面图: {msg}")
             raise PipelineError(f"grv failed: {msg}")
-        expected = story_scene_count()
-        if expected < 1:
-            raise PipelineError("grv：当前条没有 scene_content，请先 scnsave。")
         deadline = time.monotonic() + _GRV_DOWNLOAD_WAIT_S
         while time.monotonic() < deadline:
-            clips = load_grok_scene_videos()
-            if len(clips) >= expected:
-                self.log(f"grok clips ready: {len(clips)}/{expected}", telegram=True)
-                return
-            downloads = Path.home() / "Downloads"
-            files = sorted(downloads.glob("grok_scene_*.mp4"))
-            if len(files) >= expected:
-                self.log(f"Downloads grok_scene_*.mp4 ×{len(files)}", telegram=True)
+            if clips_saved():
                 return
             time.sleep(5.0)
-        clips = load_grok_scene_videos()
-        if clips:
-            self.log(f"grv 结束，已有 {len(clips)} 个 clip（期望 {expected}）", telegram=True)
-            return
-        self.log("grv ok 但还没看到 mp4，试 gvd", telegram=True)
-        self.cli("gvd")
-
-    def _ensure_story_for_vc(self) -> None:
-        """``vc`` 需要 STORY 详情窗 + bridge；grv 后通常仍在 SCENE。"""
-        from cli.bridge import bridge_screen_bound
-        from cli.ensure_gui import ensure_gui_for_queue_item
-        from cli.queue_gui_nav import sync_gui_window_path_from_hwnds
-        from cli.screens import SCREEN_STORY_ROOT
-        from cli.video_choice_queue import current_taken_queue_item
-        from cli.win_gui_tasks import find_detail_window, set_foreground
-
-        win = self._public_win()
-        if win == "scene":
-            self.log("关闭 SCENE，回到 STORY 以打开审阅窗", telegram=True)
-            ok, msg = self.cli("cx")
-            self.log(msg)
-            time.sleep(0.8)
-
-        if bridge_screen_bound(SCREEN_STORY_ROOT, timeout_s=4.0):
-            detail = find_detail_window()
-            if detail:
-                set_foreground(detail)
-            sync_gui_window_path_from_hwnds()
-            return
-
-        item = current_taken_queue_item()
-        if item:
-            ok, msg = ensure_gui_for_queue_item(item)
-            if ok and bridge_screen_bound(SCREEN_STORY_ROOT, timeout_s=8.0):
-                detail = find_detail_window()
-                if detail:
-                    set_foreground(detail)
-                sync_gui_window_path_from_hwnds()
-                return
-            raise PipelineError(f"vc 需要 STORY 窗：{msg}")
-
-        raise PipelineError(
-            "vc 需要 STORY 详情窗已打开（bridge 已绑定）。"
-            "请保持 pick 后的故事窗在前台。"
-        )
-
-    def _open_vc_review(self) -> None:
-        from cli.video_choice_queue import collect_scene_grok_clip_paths
-
-        self._ensure_story_for_vc()
-        paths = collect_scene_grok_clip_paths()
-        if not paths:
-            raise PipelineError(
-                "vc：还没有场景 clip 路径。"
-                "请确认 grv 已下载各场景 mp4（写入 workflow.grok_video_results）。"
-            )
-        preview = "\n".join(
-            f"  {i}. {os.path.basename(p)}"
-            for i, p in enumerate(paths, 1)
-        )
-        self.log(
-            f"步骤 12 vc — 打开审阅窗（{len(paths)} 段，场景顺序）\n{preview}",
-            telegram=True,
-        )
-        ok, msg = self.cli("vc")
-        if not ok:
-            raise PipelineError(f"vc failed: {msg}")
-        self.log(msg, telegram=True)
+        self.log("场景片段尚未齐全，尝试 gvd 补下载", telegram=True)
+        _, msg = self.cli("gvd")
+        if not clips_saved():
+            raise PipelineError(f"场景片段还未全部保存: {msg}")
 
     def _queue_has_pending(self) -> bool:
         from cli.video_choice_queue import first_pending_story_index
@@ -1793,7 +1723,11 @@ class HermesTelegramClient:
 
     def run_one_story(self, *, resume_from_nbif: bool = False) -> bool:
         from cli.gui_session import is_manual_gui_session
-        from cli.video_choice_queue import mark_active_item_workflow_step
+        from cli.video_choice_queue import (
+            current_taken_queue_item,
+            mark_active_item_done,
+            mark_active_item_workflow_step,
+        )
 
         nbi_acc = 0
         skip_close_on_exit = False
@@ -1854,23 +1788,12 @@ class HermesTelegramClient:
                 f"步骤 11 确认 SCENE + grv（变体 {self.grv_variant}，profile 自动轮换）",
                 telegram=True,
             )
-            self._grok_video()
-            self._open_vc_review()
-            from cli.video_choice_queue import (
-                WORKFLOW_STEP_VC_REVIEW,
-                mark_active_item_workflow_step,
-            )
-
-            mark_active_item_workflow_step(workflow_step=WORKFLOW_STEP_VC_REVIEW)
-            skip_close_on_exit = True
-            self._paused_for_vc_review = True
-            self.log(
-                "【人工审阅成片】审阅窗已打开，各场景 clip 已按顺序载入。\n"
-                "请在窗口内裁剪/排序后点「确认」生成成片（拼接+水印）。\n"
-                "完成后可发 vp 发布，或重新运行 client 并 pick 下一条。",
-                telegram=True,
-            )
-            self.log("本条自动化流水线在 vc 处暂停（未标为完成）。", telegram=True)
+            item = current_taken_queue_item()
+            if not item:
+                raise PipelineError("队列无当前故事")
+            self._grok_video(item)
+            mark_active_item_done(item["choice_id"])
+            self.log("场景片段已保存。请在 Batch Workflow 中生成成片。", telegram=True)
         except NbifTimeoutError as exc:
             skip_close_on_exit = True
             self._mark_nbif_timeout(exc, nbi_acc=nbi_acc)
@@ -1955,7 +1878,7 @@ class HermesTelegramClient:
             f"{last_note} → 本次 nbi {nbi_idx} ({nbi_label or '?'})  "
             f"grv 变体 {self.grv_variant}（profile 在 ocreativeteen / bjtombj 间自动轮换）\n"
             "步骤 3 会发 scnlm / scnvs 列表，请在 Telegram 回复序号（不会自动代选）。\n"
-            "grv 后会自动 vc 打开审阅窗并暂停，等你手工确认成片。\n"
+            "grv 生成场景片段，成片在 Batch Workflow 中生成。\n"
             "封面必须由你在 Telegram 回 1/2/3。发 stop 可在本条结束后停。",
             telegram=True,
         )
@@ -1985,12 +1908,6 @@ class HermesTelegramClient:
                 if not ran:
                     break
                 stories += 1
-                if getattr(self, "_paused_for_vc_review", False):
-                    self.log(
-                        "Hermes 已在 vc 审阅处暂停；请手工确认成片后再 pick 下一条。",
-                        telegram=True,
-                    )
-                    break
                 if self.once:
                     break
                 if self._stop_requested:

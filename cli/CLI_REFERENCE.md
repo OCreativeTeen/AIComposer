@@ -34,11 +34,11 @@ python -m cli bot           # 启动 Telegram 听筒
 
 听筒同步里常见：
 
-`scnlm` `scnvs` `sty` `snp` `prf` `scnge` `scnsave` `nbp` `nbi` `nbif` `itc` `itcs` `igp` `grv` `gvd` `nbv` `vc` `vp` `sync`
+`scnlm` `scnvs` `sty` `snp` `prf` `scnge` `scnsave` `nbp` `nbi` `nbif` `itc` `itcs` `igp` `grv` `gvd` `nbv` `vp` `sync`
 
 ### STORY（`story_root`）
 
-`scn` `save` `ana` `poe` `scr` `sty` `cov` `vc` `vp` `sync`
+`scn` `save` `ana` `poe` `scr` `sty` `cov` `vp` `sync`
 
 ### LIST / YT / none
 
@@ -72,7 +72,6 @@ grv 1 3             # 选 Chrome 号 + video 变体 3；全自动出图+出片+�
                    # 省略变体时用 session 已存值（默认 3）
 grv 1               # 同上，用已存变体
 gvd                # （可选）补下载全部 mp4（grv 已含下载时通常不必再发）
-vc                 # 拼接成片
 vp default         # 上传 YouTube
 pick next          # 下一条
 ```
@@ -126,7 +125,6 @@ pick next          # 下一条
 | `cov` | `cover` | STORY | 无 | 封面提示 |
 | `sty` | `style` | STORY / SCENE | 见 choice | Visual Style 下拉 |
 | `folder` | — | STORY | 无 | 打开成片文件夹 |
-| `clips` | — | STORY | 无 | 编辑成片片段 |
 | `cover_copy` | — | STORY | 无 | 封面复制 |
 | `project` | — | STORY | 无 | 打开项目 |
 
@@ -343,7 +341,6 @@ chrome.exe --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\HermesCh
 
 | 短名 | 长名 | 窗口 | 参数 | 作用 |
 |------|------|------|------|------|
-| `vc` | `video_concat` | STORY | 无 | 按 `scene_content.grok_clip`（或 `grok_scene_videos.json`）场景顺序打开审阅窗；用户确认后再拼接+水印 |
 | `vp` | `video_publish` | STORY/SCENE | 见下 | 上传 YouTube（立即 unlisted） |
 
 **`vp` 参数：** `vp` 列描述来源 → `vp 1` 或 `vp default`（用对话框默认素材）。
@@ -374,7 +371,6 @@ chrome.exe --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\HermesCh
 | `gri` | `grok_image_prompt`（已并入 `grv`） |
 | `gvd` / `grvd` | `grok_download` |
 | `nbv` | Grok video 变体 1…8（session） |
-| `vc` | `video_concat` |
 | `vp` | `video_publish` |
 | `pick` | `story_pickup` |
 | `scn` | `scene` / `go` |

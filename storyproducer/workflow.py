@@ -199,29 +199,31 @@ def _deep_merge(base: dict, extra: dict) -> dict:
 
 def persist_workflow(item: dict, patch: dict | None = None) -> dict[str, Any]:
     """Merge *patch* into the story item's top-level ``workflow`` node and write the list row."""
-    from cli.video_choice_queue import persist_active_video_detail_field
-
+    from cli.video_choice_queue import current_taken_queue_item, edit_queued_story
     from utility.grok_video_results import (
         build_grok_video_results_from_legacy,
         strip_workflow_clip_legacy,
     )
 
-    wf = get_workflow(item)
-    if patch:
-        wf = _deep_merge(wf, patch)
-    wf = _deep_merge(empty_workflow(), flatten_workflow(wf))
-    row = item if isinstance(item, dict) else {}
-    merged = build_grok_video_results_from_legacy({**row, "workflow": wf})
-    if merged:
-        wf["grok_video_results"] = merged
-    wf = strip_workflow_clip_legacy(wf)
-    if isinstance(row.get("scene_content"), list):
-        row["scene_content"] = normalize_scene_content(row.get("scene_content"))
-        item["scene_content"] = row["scene_content"]
-    wf["updated_at"] = _utc_now()
+    def update(row):
+        wf = _deep_merge(get_workflow(row), patch or {})
+        wf = _deep_merge(empty_workflow(), flatten_workflow(wf))
+        merged = build_grok_video_results_from_legacy({**row, "workflow": wf})
+        if merged:
+            wf["grok_video_results"] = merged
+        wf = strip_workflow_clip_legacy(wf)
+        wf["updated_at"] = _utc_now()
+        row[WORKFLOW_KEY] = wf
+        return wf
+
+    queue_item = current_taken_queue_item()
+    if not queue_item:
+        raise ValueError("No active story in the queue")
+    wf = edit_queued_story(queue_item, update)
     if isinstance(item, dict):
         item[WORKFLOW_KEY] = wf
-    persist_active_video_detail_field(WORKFLOW_KEY, wf)
+        if isinstance(item.get("scene_content"), list):
+            item["scene_content"] = normalize_scene_content(item["scene_content"])
     return wf
 
 
@@ -496,162 +498,10 @@ def any_unfinished_needs_gemini(
     return False
 
 
-def story_clip_paths(video_detail: dict | None) -> list[str]:
-    """Ordered mp4 paths from ``workflow.grok_video_results`` (scene 1→N)."""
-    from utility.grok_video_results import grok_clip_paths_from_video_detail
-
-    return grok_clip_paths_from_video_detail(video_detail)
-
-
-def story_clip_segments(video_detail: dict | None) -> list[dict]:
-    """Ordered clip segments from ``workflow.grok_video_results``."""
-    from utility.grok_video_results import grok_clip_segments_from_video_detail
-
-    return grok_clip_segments_from_video_detail(video_detail)
-
-
 def story_has_all_clips(video_detail: dict | None) -> bool:
     from utility.grok_video_results import story_has_all_clips as _all
 
     return _all(video_detail)
-
-
-def story_has_any_clips(video_detail: dict | None) -> bool:
-    from utility.grok_video_results import story_has_any_clips as _any
-
-    return _any(video_detail)
-
-
-def find_next_clip_ready_index(
-    *,
-    skip_ids: set[str] | None = None,
-    require_all: bool = True,
-    skip_published: bool = False,
-) -> int | None:
-    """1-based queue index of the next story that has scene clip(s) for GUI review."""
-    from cli.video_choice_queue import list_queue_items, resolve_video_detail_from_queue_item
-
-    skip = {str(x).strip() for x in (skip_ids or set()) if str(x).strip()}
-    for i, it in enumerate(list_queue_items(), 1):
-        if not isinstance(it, dict):
-            continue
-        cid = str(it.get("choice_id") or "").strip()
-        if cid and cid in skip:
-            continue
-        vd = resolve_video_detail_from_queue_item(it)
-        row = vd if isinstance(vd, dict) else {}
-        if require_all:
-            if not story_has_all_clips(row):
-                continue
-        elif not story_has_any_clips(row):
-            continue
-        if skip_published and (
-            str(row.get("video") or "").strip()
-            or str(row.get("publish") or "").strip()
-        ):
-            continue
-        return i
-    return None
-
-
-def story_gui_review_done(item: dict | None, *, session_reviewed: set[str] | None = None) -> bool:
-    """True if this queue row was marked done in run_gui (session or queue JSON)."""
-    if not isinstance(item, dict):
-        return False
-    cid = str(item.get("choice_id") or "").strip()
-    reviewed = session_reviewed or set()
-    if cid and cid in reviewed:
-        return True
-    if (item.get("gui_review_done_at") or "").strip():
-        return True
-    step = (item.get("workflow_step") or "").strip().lower()
-    from cli.video_choice_queue import WORKFLOW_STEP_GUI_REVIEW_DONE
-
-    return step == WORKFLOW_STEP_GUI_REVIEW_DONE
-
-
-def format_gui_pick_menu(
-    *,
-    session_reviewed: set[str] | None = None,
-    require_all: bool = True,
-) -> str:
-    """Interactive run_gui menu: list all stories + clip / GUI-review status."""
-    from cli.video_choice_queue import list_queue_items, resolve_video_detail_from_queue_item
-
-    items = list_queue_items()
-    if not items:
-        return "队列是空的。"
-    lines = [
-        "请选要 GUI 审阅的故事（回复序号 1 / 2 / 3 …）：",
-        "发 list 刷新列表；exit 结束。可重复选已审阅的条目。",
-        "有 clip 即可打开（未齐全会载入已有片段）。",
-        "",
-    ]
-    reviewed = session_reviewed or set()
-    suggest: int | None = None
-    for i, it in enumerate(items, 1):
-        if not isinstance(it, dict):
-            continue
-        vd = resolve_video_detail_from_queue_item(it)
-        row = vd if isinstance(vd, dict) else {}
-        clips = story_clip_paths(row)
-        scenes = row.get("scene_content")
-        n_sc = len(scenes) if isinstance(scenes, list) else 0
-        title = (
-            (it.get("title") or row.get("title") or "")
-            .strip()
-            or "?"
-        )[:48]
-        if story_has_all_clips(row):
-            clip_mark = "全clip"
-        elif clips:
-            clip_mark = f"{len(clips)}/{n_sc} clip"
-        else:
-            clip_mark = "无clip"
-        if story_gui_review_done(it, session_reviewed=reviewed):
-            gui_mark = "✓GUI已审阅"
-        else:
-            gui_mark = "未审阅"
-            if suggest is None and clips:
-                suggest = i
-        video_mark = " [有成片]" if str(row.get("video") or "").strip() else ""
-        lines.append(f"{i}. [{gui_mark}] [{clip_mark}] {title}{video_mark}")
-    if suggest is not None:
-        lines.append(f"\n建议下一条未审阅：{suggest}")
-    return "\n".join(lines)
-
-
-def format_clip_queue_progress() -> str:
-    from cli.video_choice_queue import list_queue_items, resolve_video_detail_from_queue_item
-
-    lines = ["队列 clip 进度（GUI 审阅）："]
-    items = list_queue_items()
-    if not items:
-        return "队列是空的。"
-    for i, it in enumerate(items, 1):
-        if not isinstance(it, dict):
-            continue
-        vd = resolve_video_detail_from_queue_item(it)
-        row = vd if isinstance(vd, dict) else {}
-        clips = story_clip_paths(row)
-        scenes = row.get("scene_content")
-        n_sc = len(scenes) if isinstance(scenes, list) else 0
-        title = (
-            (it.get("title") or row.get("title") or "")
-            .strip()
-            or "?"
-        )[:48]
-        mark = ""
-        if story_has_all_clips(row):
-            mark = " ✓全clip"
-        elif clips:
-            mark = f" ({len(clips)}/{n_sc} clip)"
-        else:
-            mark = " (无clip)"
-        if str(row.get("video") or "").strip():
-            mark += " [有成片]"
-        lines.append(f"{i}. {title}{mark}")
-    return "\n".join(lines)
 
 
 def format_queue_progress(target: str = TARGET_FULL) -> str:

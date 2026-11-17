@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import json
 import os
 from datetime import datetime
 
@@ -46,7 +45,7 @@ def resolve_current_publish_context() -> dict:
     mp4 = _resolve_mp4(vd)
     if not mp4:
         raise RuntimeError(
-            "当前条目还没有成片 mp4。先 video_concat，"
+            "当前条目还没有成片 mp4。请先在 Batch Workflow 中生成成片，"
             "或确认 publish/gen_video/<id>.mp4 存在。"
         )
     return {
@@ -60,25 +59,9 @@ def resolve_current_publish_context() -> dict:
 
 
 def _resolve_mp4(video_detail: dict) -> str:
-    stored = (video_detail.get("video") or "").strip() if isinstance(video_detail, dict) else ""
-    if stored and os.path.isfile(stored):
-        return os.path.abspath(stored)
-    from gui.story_video_concat import gen_video_dest_filename
+    from gui.dl.gen_video_files import _find_gen_video_mp4_for_row
 
-    gen_dir = getattr(config, "INPUT_MEDIA_GEN_VIDEO_PATH", "") or ""
-    if gen_dir:
-        cand = os.path.join(gen_dir, gen_video_dest_filename(video_detail))
-        if os.path.isfile(cand):
-            return os.path.abspath(cand)
-    try:
-        from gui.downloader import _find_gen_video_mp4_for_row
-
-        found = _find_gen_video_mp4_for_row(video_detail)
-        if found and os.path.isfile(found):
-            return os.path.abspath(found)
-    except Exception:
-        pass
-    return ""
+    return _find_gen_video_mp4_for_row(video_detail)
 
 
 def list_publish_description_choices(ctx: dict | None = None) -> list[tuple[str, str]]:
@@ -144,20 +127,9 @@ def build_publish_metadata(ctx: dict, source_key: str | None = None) -> dict:
 
 
 def _patch_list_row(item: dict, updates: dict) -> None:
-    from cli.video_choice_queue import _match_row_in_list
+    from cli.video_choice_queue import edit_queued_story
 
-    list_path = (item.get("list_json_path") or "").strip()
-    if not list_path or not os.path.isfile(list_path):
-        raise RuntimeError("条目没有有效的 list_json_path，无法写回发布结果。")
-    with open(list_path, "r", encoding="utf-8") as f:
-        arr = json.load(f)
-    if not isinstance(arr, list):
-        raise RuntimeError("list_json 不是数组。")
-    row = _match_row_in_list(arr, item)
-    if not isinstance(row, dict):
-        raise RuntimeError("列表里找不到当前条目。")
-    row.update(updates)
-    config.write_channel_list_json(list_path, arr)
+    edit_queued_story(item, lambda row: row.update(updates))
 
 
 def publish_current_story(

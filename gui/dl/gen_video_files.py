@@ -66,15 +66,6 @@ def _find_gen_video_slide_for_row(video: dict) -> str:
 
 
 # --- moved from gui/downloader.py: generated-video file lookup ---
-def _gen_video_watermark_dest_filename(video_detail: dict | None) -> str:
-    """按 ``_gen_video_id_stem_candidates_for_row`` 顺序选用 stem（与条目 ``id`` 一致）；均无则时间戳。"""
-    if isinstance(video_detail, dict):
-        for stem in _gen_video_id_stem_candidates_for_row(video_detail):
-            if stem:
-                return stem + ".mp4"
-    return datetime.now().strftime("%Y%m%d_%H%M%S") + ".mp4"
-
-
 def _gen_video_cover_webp_dest_filename(
     video_detail: dict | None = None,
     *,
@@ -89,101 +80,6 @@ def _gen_video_cover_webp_dest_filename(
             if cand:
                 return cand + ".webp"
     return datetime.now().strftime("%Y%m%d_%H%M%S") + ".webp"
-
-
-GEN_VIDEO_CLIP_SEGMENTS_KEY = "gen_video_clip_segments"
-
-
-def _normalize_gen_video_clip_segment(seg) -> dict | None:
-    if not isinstance(seg, dict):
-        return None
-    from utility.clip_trim import clip_end_means_full_length
-
-    p = (seg.get("path") or "").strip()
-    if not p:
-        return None
-    p = os.path.normpath(p)
-    if not os.path.isfile(p):
-        return None
-    try:
-        start = float(seg.get("start", 0.0))
-        speed = round(float(seg.get("speed") or 1.0), 1)
-    except (TypeError, ValueError):
-        return None
-    end_raw = seg.get("end")
-    out: dict = {"path": p, "start": start, "speed": speed}
-    try:
-        scene = int(seg.get("scene") or 0)
-        if scene >= 1:
-            out["scene"] = scene
-    except (TypeError, ValueError):
-        pass
-    if end_raw not in (None, "") and not clip_end_means_full_length(end_raw):
-        try:
-            out["end"] = float(end_raw)
-        except (TypeError, ValueError):
-            pass
-    return out
-
-
-def _get_gen_video_clip_segments(video_detail: dict) -> list[dict]:
-    """审阅窗片段：``workflow.grok_video_results``，旧数据回退 ``gen_video_clip_segments``。"""
-    if not isinstance(video_detail, dict):
-        return []
-    from utility.grok_video_results import grok_clip_segments_from_video_detail
-
-    from_results: list[dict] = []
-    for seg in grok_clip_segments_from_video_detail(video_detail):
-        n = _normalize_gen_video_clip_segment(seg)
-        if n:
-            from_results.append(n)
-    if from_results:
-        return from_results
-    raw = video_detail.get(GEN_VIDEO_CLIP_SEGMENTS_KEY)
-    if not isinstance(raw, list):
-        return []
-    out: list[dict] = []
-    for seg in raw:
-        n = _normalize_gen_video_clip_segment(seg)
-        if n:
-            out.append(n)
-    return out
-
-
-def _set_gen_video_clip_segments(video_detail: dict, segments: list[dict]) -> None:
-    """把审阅结果写入 ``workflow.grok_video_results``（含 path / clip_start / clip_end）。"""
-    if not isinstance(video_detail, dict):
-        return
-    from storyproducer.workflow import WORKFLOW_KEY, get_workflow
-    from utility.gen_video_store import copy_into_gen_video
-    from utility.grok_video_results import (
-        apply_review_segments,
-        build_grok_video_results_from_legacy,
-        strip_scene_content_clip_fields,
-        strip_workflow_clip_legacy,
-    )
-
-    normalized: list[dict] = []
-    for seg in segments or []:
-        n = _normalize_gen_video_clip_segment(seg)
-        if not n:
-            continue
-        src = n["path"]
-        try:
-            n["path"] = copy_into_gen_video(src)
-        except Exception as exc:
-            print(f"copy clip to gen_video failed: {exc}")
-        normalized.append(n)
-
-    existing = build_grok_video_results_from_legacy(video_detail)
-    merged = apply_review_segments(existing, normalized)
-    wf = strip_workflow_clip_legacy(get_workflow(video_detail))
-    wf["grok_video_results"] = merged
-    video_detail[WORKFLOW_KEY] = wf
-    sc = video_detail.get("scene_content")
-    if isinstance(sc, list):
-        video_detail["scene_content"] = strip_scene_content_clip_fields(sc)
-    video_detail.pop(GEN_VIDEO_CLIP_SEGMENTS_KEY, None)
 
 
 STORY_MEDIA_KEY = "media"

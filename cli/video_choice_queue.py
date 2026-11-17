@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import config
-from utility.clip_trim import clip_end_means_full_length
+from utility.story_list_store import find_story_row
 import project_manager
 
 VIDEO_CHOICE_QUEUE_JSON = config.VIDEO_CHOICE_QUEUE_JSON
@@ -45,8 +45,6 @@ STATUS_DONE = "done"
 WORKFLOW_STATUS_NBIF_TIMEOUT = "nbif_timeout"
 WORKFLOW_STEP_NBIF_POLL = "nbif_poll"
 WORKFLOW_STEP_ITC = "itc"
-WORKFLOW_STEP_VC_REVIEW = "vc_review"
-WORKFLOW_STEP_GUI_REVIEW_DONE = "gui_review_done"
 
 
 def _utc_now_iso() -> str:
@@ -114,7 +112,7 @@ def _row_lookup_keys(video_detail: dict) -> list[str]:
 
 def _queue_item_dedupe_key(item: dict) -> str:
     list_path = os.path.normcase(os.path.normpath((item.get("list_json_path") or "").strip()))
-    row_key = (item.get("row_key") or item.get("url") or item.get("row_id") or "").strip()
+    row_key = (item.get("workflow_pid") or item.get("row_id") or item.get("row_key") or item.get("url") or "").strip()
     return f"{list_path}\0{row_key}"
 
 
@@ -462,29 +460,6 @@ def mark_active_item_workflow_step(
     return copy.deepcopy(it)
 
 
-def mark_gui_review_done(choice_id: str = "") -> dict | None:
-    """run_gui 审阅+成片完成后标记（可重复选同一条再审阅）。"""
-    data = load_queue()
-    cid = (choice_id or "").strip() or (data.get("active_choice_id") or "").strip()
-    it = _find_item_by_choice_id(data, cid) if cid else None
-    if it is None:
-        items = [x for x in (data.get("items") or []) if isinstance(x, dict)]
-        cursor = int(data.get("cursor") or 0)
-        if 1 <= cursor <= len(items):
-            it = items[cursor - 1]
-    if it is None:
-        return None
-    it["status"] = STATUS_IN_PROGRESS
-    it["gui_review_done_at"] = _utc_now_iso()
-    it["workflow_step"] = WORKFLOW_STEP_GUI_REVIEW_DONE
-    it.pop("workflow_status", None)
-    it.pop("workflow_error", None)
-    it.pop("workflow_failed_at", None)
-    it.pop("resume_hint", None)
-    save_queue(data)
-    return copy.deepcopy(it)
-
-
 def clear_item_nbif_timeout_for_resume(choice_id: str = "") -> dict | None:
     """resume 前：清掉 nbif_timeout 标记，保持 in_progress。"""
     data = load_queue()
@@ -658,25 +633,28 @@ def reset_queue_cursor() -> None:
 
 
 def _match_row_in_list(arr: list, item: dict) -> dict | None:
-    row_key = (item.get("row_key") or "").strip()
-    row_id = (item.get("row_id") or "").strip()
-    url = (item.get("url") or "").strip()
-    pid = (item.get("workflow_pid") or "").strip()
-    for row in arr:
-        if not isinstance(row, dict):
-            continue
-        if row_key and (
-            (row.get("url") or "").strip() == row_key
-            or (row.get("id") or "").strip() == row_key
-        ):
-            return row
-        if url and (row.get("url") or "").strip() == url:
-            return row
-        if row_id and (row.get("id") or "").strip() == row_id:
-            return row
-        if pid and project_manager.list_json_row_workflow_pid(row) == pid:
-            return row
-    return None
+    pid = str(item.get("workflow_pid") or "").strip()
+    row_id = str(item.get("row_id") or "").strip()
+    url = str(item.get("url") or "").strip()
+    legacy_key = str(item.get("row_key") or "").strip()
+    if pid or row_id:
+        return find_story_row(arr, pid=pid, row_id=row_id)
+    if url:
+        return find_story_row(arr, url=url)
+    return find_story_row(arr, row_id=legacy_key) or find_story_row(arr, url=legacy_key)
+
+
+def edit_queued_story(item, edit):
+    """Update the identified story using the latest list on disk."""
+    path = str(item.get("list_json_path") or "").strip()
+
+    def update(rows):
+        row = _match_row_in_list(rows, item)
+        if row is None:
+            raise ValueError("未在列表中找到唯一的故事行")
+        return edit(row)
+
+    return config.edit_channel_list_json(path, update)
 
 
 def resolve_video_detail_from_queue_item(item: dict) -> dict | None:
@@ -726,55 +704,6 @@ def active_video_detail_scene_count() -> int:
     return len(sc) if sc else 0
 
 
-SCENE_GROK_CLIP_KEY = "grok_clip"
-SCENE_CLIP_KEY = "clip"
-DEFAULT_CLIP_START = 0.0
-DEFAULT_CLIP_END = 10.0  # legacy Grok 10s default; treat as "full length" when reading
-DEFAULT_CLIP_SPEED = 1.0
-
-
-def grok_clip_segments_from_scene_content(scene_content) -> list[dict]:
-    """Legacy name — prefer ``workflow.grok_video_results`` via video_detail."""
-    _ = scene_content
-    return []
-
-
-def grok_clip_paths_from_scene_content(scene_content) -> list[str]:
-    _ = scene_content
-    return []
-
-
-def align_clip_paths_to_scene_content(
-    video_detail: dict | None,
-    paths: list[str],
-) -> list[str]:
-    """把任意路径列表重排为 ``grok_video_results`` 场景 1→N 顺序。"""
-    from utility.grok_video_results import grok_clip_paths_from_video_detail
-
-    row = video_detail if isinstance(video_detail, dict) else {}
-    ordered = grok_clip_paths_from_video_detail(row)
-    if not ordered or not paths:
-        return list(paths or [])
-    by_key = {
-        os.path.normcase(os.path.normpath(p)): os.path.normpath(os.path.abspath(p))
-        for p in paths
-        if (p or "").strip() and os.path.isfile(p)
-    }
-    out: list[str] = []
-    seen: set[str] = set()
-    for p in ordered:
-        key = os.path.normcase(os.path.normpath(p))
-        if key in by_key and key not in seen:
-            out.append(by_key[key])
-            seen.add(key)
-    for p in paths:
-        key = os.path.normcase(os.path.normpath(p))
-        if key not in seen and key in by_key:
-            out.append(by_key[key])
-            seen.add(key)
-    return out
-
-
 def apply_grok_clips_to_workflow_results(
     video_detail: dict, clips: list[dict]
 ) -> list[dict]:
@@ -796,127 +725,43 @@ def apply_grok_clips_to_workflow_results(
     return merged
 
 
-def persist_active_video_detail_row(video_detail: dict) -> tuple[bool, str]:
-    """把内存中的 video_detail 整行写回当前队列条对应的频道 list。"""
-    item = current_taken_queue_item()
-    if not item:
-        return False, "队列无当前条"
-    if not isinstance(video_detail, dict):
-        return False, "video_detail 无效"
-    list_path = (item.get("list_json_path") or "").strip()
-    if not list_path or not os.path.isfile(list_path):
-        return False, f"频道列表不存在: {list_path or '?'}"
-    try:
-        with open(list_path, "r", encoding="utf-8") as f:
-            arr = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
-        return False, f"读取列表失败: {exc}"
-    if not isinstance(arr, list):
-        return False, "列表格式无效"
-    row = _match_row_in_list(arr, item)
-    if not isinstance(row, dict):
-        return False, "未在列表中找到当前故事行"
-    row.clear()
-    row.update(copy.deepcopy(video_detail))
-    try:
-        config.write_channel_list_json(list_path, arr)
-    except OSError as exc:
-        return False, f"写入列表失败: {exc}"
-    return True, "saved video_detail row"
-
-
 def persist_active_video_detail_field(field: str, value) -> tuple[bool, str]:
-    """把单个字段写回当前队列条对应的频道 list 行。"""
+    """Update one field on the current queue item's story."""
     item = current_taken_queue_item()
     if not item:
         return False, "队列无当前条"
-    list_path = (item.get("list_json_path") or "").strip()
-    if not list_path or not os.path.isfile(list_path):
-        return False, f"频道列表不存在: {list_path or '?'}"
     try:
-        with open(list_path, "r", encoding="utf-8") as f:
-            arr = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
-        return False, f"读取列表失败: {exc}"
-    if not isinstance(arr, list):
-        return False, "列表格式无效"
-    row = _match_row_in_list(arr, item)
-    if not isinstance(row, dict):
-        return False, "未在列表中找到当前故事行"
-    row[field] = copy.deepcopy(value)
-    try:
-        config.write_channel_list_json(list_path, arr)
-    except OSError as exc:
-        return False, f"写入列表失败: {exc}"
+        edit_queued_story(item, lambda row: row.update({field: copy.deepcopy(value)}))
+    except (OSError, ValueError) as exc:
+        return False, str(exc)
     return True, f"saved {field}"
 
 
 def save_grok_clips_to_active_video_detail(clips: list[dict]) -> tuple[bool, str]:
     """grv 下载后：拷贝到 gen_video，写入 ``workflow.grok_video_results``。"""
-    sc = active_video_detail_scene_content()
-    if not sc:
-        return False, "尚无 scene_content（先 scnsave）"
     from utility.gen_video_store import copy_clip_records
     from utility.grok_video_results import strip_scene_content_clip_fields
 
-    vd = resolve_video_detail_from_queue_item(current_taken_queue_item() or {})
-    if not isinstance(vd, dict):
-        return False, "无法解析当前 video_detail"
+    item = current_taken_queue_item()
+    if not item:
+        return False, "队列无当前条"
+    vd = resolve_video_detail_from_queue_item(item)
+    if not vd or not parse_scene_content_field(vd.get("scene_content")):
+        return False, "尚无 scene_content（先 scnsave）"
     copied = copy_clip_records(clips)
-    apply_grok_clips_to_workflow_results(vd, copied)
-    cleaned_sc = strip_scene_content_clip_fields(vd.get("scene_content") or sc)
-    vd["scene_content"] = cleaned_sc
-    ok, msg = persist_active_video_detail_row(vd)
-    return ok, msg
 
+    def update(row):
+        scenes = parse_scene_content_field(row.get("scene_content"))
+        if not scenes:
+            raise ValueError("尚无 scene_content（先 scnsave）")
+        apply_grok_clips_to_workflow_results(row, copied)
+        row["scene_content"] = strip_scene_content_clip_fields(scenes)
 
-def collect_scene_grok_clip_segments(
-    video_detail: dict | None = None,
-) -> list[dict]:
-    """当前故事场景 clip 片段：``workflow.grok_video_results``，否则 grok_scene_videos.json。"""
-    from utility.grok_video_results import grok_clip_segments_from_video_detail
-
-    if video_detail is None:
-        vd = resolve_video_detail_from_queue_item(current_taken_queue_item() or {})
-    else:
-        vd = video_detail
-    segs = grok_clip_segments_from_video_detail(vd if isinstance(vd, dict) else None)
-    if segs:
-        return segs
-    from utility.telegram_session import load_grok_scene_videos
-
-    out: list[dict] = []
-    for item in load_grok_scene_videos():
-        p = os.path.normpath(os.path.abspath((item.get("path") or "").strip()))
-        if not p or not os.path.isfile(p):
-            continue
-        out.append(
-            {
-                "path": p,
-                "start": DEFAULT_CLIP_START,
-                "end": None,
-                "speed": DEFAULT_CLIP_SPEED,
-            }
-        )
-    return out
-
-
-def collect_scene_grok_clip_paths(video_detail: dict | None = None) -> list[str]:
-    """当前故事场景 clip 路径：``workflow.grok_video_results``。"""
-    from utility.grok_video_results import grok_clip_paths_from_video_detail
-
-    if video_detail is None:
-        vd = resolve_video_detail_from_queue_item(current_taken_queue_item() or {})
-    else:
-        vd = video_detail
-    paths = grok_clip_paths_from_video_detail(vd if isinstance(vd, dict) else None)
-    if paths:
-        return paths
-    return [
-        str(seg.get("path") or "")
-        for seg in collect_scene_grok_clip_segments(vd)
-        if str(seg.get("path") or "").strip()
-    ]
+    try:
+        edit_queued_story(item, update)
+    except (OSError, ValueError) as exc:
+        return False, str(exc)
+    return True, "saved video clips"
 
 
 def resolve_queue_item_by_id(choice_id: str) -> dict | None:
@@ -1008,17 +853,17 @@ def launch_queue_item_gui(item: dict) -> int:
     lang = prefs.get("language") or "tw"
     list_path = _topic_list_path_for_queue_item(item)
 
-    row_keys = [
-        k
-        for k in (
-            item.get("row_key"),
-            item.get("row_id"),
-            item.get("url"),
-            item.get("workflow_pid"),
-        )
-        if (k or "").strip()
-    ]
-    auto_key = row_keys[0] if row_keys else ""
+    row = resolve_video_detail_from_queue_item({**item, "list_json_path": list_path})
+    if row is None and list_path != item.get("list_json_path"):
+        list_path = item.get("list_json_path") or ""
+        row = resolve_video_detail_from_queue_item(item)
+    if row is None:
+        root.destroy()
+        print("队列故事不存在或身份不唯一", file=sys.stderr)
+        return 1
+    from gui.dl.list_store import _channel_list_row_tree_key
+
+    row_keys = [_channel_list_row_tree_key(row)]
 
     from cli.gui_session import SOURCE_QUEUE, clear_gui_launch_source, set_gui_launch_source
 

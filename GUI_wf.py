@@ -1062,9 +1062,19 @@ def main():
         try:
             with open(list_path, "r", encoding="utf-8") as f:
                 arr = json.load(f)
-            if not isinstance(arr, list) or idx < 0 or idx >= len(arr):
-                raise ValueError("index 超出列表范围")
-            item = arr[idx]
+            if not isinstance(arr, list):
+                raise ValueError("列表格式无效")
+            if len(sys.argv) >= 6 and sys.argv[4] == "--expected-pid":
+                from utility.story_list_store import find_story_row
+
+                item = find_story_row(arr, pid=sys.argv[5])
+                if item is None:
+                    raise ValueError("列表中找不到唯一的项目 PID")
+                idx = next(i for i, value in enumerate(arr) if value is item)
+            else:
+                if not 0 <= idx < len(arr):
+                    raise ValueError("index 超出列表范围")
+                item = arr[idx]
             cfg = project_config_from_list_item(item, os.path.normpath(list_path), idx)
             ProjectConfigManager.set_global_config(cfg)
             initial_pid = (cfg or {}).get("pid")

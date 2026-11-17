@@ -87,8 +87,20 @@ class Labels(unittest.TestCase):
                     'print(json.dumps({"ids": [pm.actor_display_id(r) for r in rows], "chips": [sap.chip_text(r) for r in rows],\n'
                     '                  "labels": [r["label"] for r in rows]}, ensure_ascii=False))')
         self.assertEqual(res["ids"], ["H", "1", "2"])
-        self.assertEqual(res["chips"], ["H woman/mature/chinese/秦", "1 贾雨村（man/mature/chinese）", "2（woman/kids/chinese）"])
+        self.assertEqual(res["chips"], ["H woman/mature/chinese/秦", "1 man mature chinese 贾雨村", "2 woman kids chinese"])
         self.assertEqual(res["labels"], ["讲员", "人物1", "人物2"])  # 存的 / 提示词里的不变
+
+    def test_story_chip_hides_legacy_portrait_path(self):
+        res = _real(r'''
+import json
+from gui.dl.story_actor_panel import chip_text
+rows = [
+    {"role": "person", "label": "人物2", "body": r"man/youth/chinese/D:\AI_MEDIA\avatar\portrait.png（入画）"},
+    {"role": "person", "label": "人物2", "body": "man/youth/chinese/D:AI_MEDIAavatarportrait.png"},
+]
+print(json.dumps([chip_text(row) for row in rows]))
+''')
+        self.assertEqual(res, ["2 man youth chinese", "2 man youth chinese"])
 
     def test_fit_text_truncates_with_two_dots(self):
         res = _real(r'''

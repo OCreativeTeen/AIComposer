@@ -276,23 +276,16 @@ def _remove_pid_from_topic_category_lists(channel_path: str, pid: str) -> None:
         if not name.lower().endswith(".json"):
             continue
         path = os.path.join(list_dir, name)
+        def remove(rows):
+            filtered = [row for row in rows if not _list_json_item_matches_pid(row, pid)]
+            if len(filtered) != len(rows):
+                rows[:] = filtered
+                return True
+            return False
+
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                arr = json.load(f)
-        except (json.JSONDecodeError, OSError):
-            continue
-        if not isinstance(arr, list):
-            continue
-        new_arr = [
-            it
-            for it in arr
-            if not (isinstance(it, dict) and _list_json_item_matches_pid(it, pid))
-        ]
-        if len(new_arr) == len(arr):
-            continue
-        try:
-            config.write_channel_list_json(path, new_arr)
-        except OSError:
+            config.edit_channel_list_json(path, remove)
+        except (OSError, ValueError):
             pass
 
 
@@ -427,19 +420,12 @@ def _upsert_topic_category_program_list_row(channel_path: str, topic_category: s
     """按 ``pid`` 对指定主题分表做 upsert（去掉同 PID 旧行再追加），返回写入路径。"""
     path = _topic_category_program_list_path(channel_path, topic_category or "")
     pid = _video_detail_project_pid(entry)
-    arr = []
-    if os.path.isfile(path):
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                arr = json.load(f)
-        except (json.JSONDecodeError, OSError):
-            arr = []
-    if not isinstance(arr, list):
-        arr = []
-    if pid:
-        arr = [it for it in arr if isinstance(it, dict) and not _list_json_item_matches_pid(it, pid)]
-    arr.append(copy.deepcopy(entry))
-    config.write_channel_list_json(path, arr)
+    def update(rows):
+        if pid:
+            rows[:] = [row for row in rows if not _list_json_item_matches_pid(row, pid)]
+        rows.append(copy.deepcopy(entry))
+
+    config.edit_channel_list_json(path, update, create=True)
     return path
 
 

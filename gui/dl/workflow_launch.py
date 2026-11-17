@@ -126,7 +126,7 @@ def _launch_gui_wf_open_pid(pid: str, *, parent=None) -> bool:
     return True
 
 
-def _launch_gui_wf_from_list_json(list_json_path: str, index: int, *, parent=None) -> bool:
+def _launch_gui_wf_from_list_json(list_json_path: str, index: int, *, pid: str = "", parent=None) -> bool:
     """启动 ``GUI_wf.py --open-from-list-json``，从频道热门列表 JSON 的一行载入完整 ``project_profile``。"""
     list_json_path = (list_json_path or "").strip()
     if not list_json_path or not os.path.isfile(list_json_path):
@@ -134,7 +134,15 @@ def _launch_gui_wf_from_list_json(list_json_path: str, index: int, *, parent=Non
     try:
         with open(list_json_path, "r", encoding="utf-8") as f:
             rows = json.load(f)
-        row = rows[int(index)] if isinstance(rows, list) and 0 <= int(index) < len(rows) else None
+        if pid and isinstance(rows, list):
+            from utility.story_list_store import find_story_row
+
+            row = find_story_row(rows, pid=pid)
+            if row is None:
+                return False
+            index = next(i for i, value in enumerate(rows) if value is row)
+        else:
+            row = rows[int(index)] if isinstance(rows, list) and 0 <= int(index) < len(rows) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError, IndexError):
         row = None
     open_pid = _video_detail_project_pid(row) if isinstance(row, dict) else ""
@@ -156,6 +164,8 @@ def _launch_gui_wf_from_list_json(list_json_path: str, index: int, *, parent=Non
         show_auto_close_popup(parent, "无法启动魔法工作流", f"找不到工作流脚本：\n{script}", kind="error")
         return False
     cmd = [sys.executable, script, "--open-from-list-json", os.path.normpath(list_json_path), str(int(index))]
+    if open_pid:
+        cmd.extend(["--expected-pid", open_pid])
     try:
         proc = subprocess.Popen(cmd, cwd=repo_root)
     except Exception as e:

@@ -1893,13 +1893,45 @@ def _prune_channel_list_json_backups(backup_dir: str, stem: str, max_keep: int) 
 
 
 def write_channel_list_json(list_json_path: str, data) -> None:
-    """写频道 list JSON；若原文件存在则先备份到 ``list/_backup/``。"""
-    list_json_path = os.path.abspath(list_json_path or "")
+    """Replace a list atomically, retaining the existing backups."""
+    from utility.story_list_store import lock_list
+
     if not list_json_path:
-        raise ValueError("list_json_path 为空")
-    parent = os.path.dirname(list_json_path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
+        raise ValueError("list_json_path is empty")
+    path = os.path.realpath(list_json_path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with lock_list(path):
+        _write_channel_list_json_locked(path, data)
+
+
+def edit_channel_list_json(list_json_path: str, edit, *, create=False):
+    """Read and edit under a process lock. A False result skips saving."""
+    from utility.story_list_store import lock_list
+
+    if not list_json_path:
+        raise ValueError("list_json_path is empty")
+    path = os.path.realpath(list_json_path)
+    if create:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    with lock_list(path):
+        try:
+            with open(path, encoding="utf-8") as file:
+                rows = json.load(file)
+        except FileNotFoundError:
+            if not create:
+                raise
+            rows = []
+        if not isinstance(rows, list):
+            raise ValueError("Expected a channel list array")
+        result = edit(rows)
+        if result is not False:
+            _write_channel_list_json_locked(path, rows)
+        return result
+
+
+def _write_channel_list_json_locked(list_json_path, data):
+    import tempfile
+
     if os.path.isfile(list_json_path) and is_channel_list_json_path(list_json_path):
         backup_channel_list_json_before_write(list_json_path)
         # t402u: 别的保存若漏掉语音概览 / 视频概览字段，从磁盘上的旧条目补回。
@@ -1911,8 +1943,20 @@ def write_channel_list_json(list_json_path: str, data) -> None:
             data = merge_program_media_into_list(data, old_data)
         except Exception as exc:  # noqa: BLE001
             print(f"⚠️ 合并节目产物字段失败，按原样写入：{exc}")
-    with open(list_json_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=os.path.dirname(list_json_path),
+            suffix=".tmp", delete=False,
+        ) as file:
+            temporary_path = file.name
+            json.dump(data, file, ensure_ascii=False, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary_path, list_json_path)
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
 
 
 def normalize_topic_category_list_key(topic_category):

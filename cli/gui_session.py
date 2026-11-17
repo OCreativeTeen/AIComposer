@@ -112,7 +112,6 @@ def listen_clis_for_screen(screen: str) -> list[str]:
             "gri",
             "gvd",
             "nbv",
-            "vc",
             "vp",
             "sync",
         ]
@@ -125,7 +124,6 @@ def listen_clis_for_screen(screen: str) -> list[str]:
             "scr",
             "sty",
             "cov",
-            "vc",
             "vp",
             "sync",
         ]

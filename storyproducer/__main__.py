@@ -34,7 +34,6 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "storyproducer — 故事视频流水线\n"
             "  python -m storyproducer client     无 GUI 自动流水线（grv + grvc）\n"
-            "  python -m storyproducer gui        有 GUI：逐条打开 clip 审阅窗（vc）\n"
             "  python -m storyproducer client --target GEMINI_ONLY\n"
             "  python -m storyproducer bot        Telegram 听筒（人手发 CLI）\n"
             "  python -m storyproducer pick next  单条 CLI\n"
@@ -48,10 +47,6 @@ def main(argv: list[str] | None = None) -> int:
         from storyproducer.pipeline import main as client_main
 
         return client_main(args[1:])
-    if head in ("gui", "vc", "review"):
-        from storyproducer.gui_pipeline import main as gui_main
-
-        return gui_main(args[1:])
     if head in ("bot", "listen", "inbox"):
         from storyproducer.telegram_bot import run_bot
 

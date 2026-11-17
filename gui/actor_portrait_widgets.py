@@ -23,7 +23,7 @@ from utility.actor_edit_fields import (
 class PersonEditBlock(ttk.Frame):
     """性别 / 年龄 / 民族 / 名字，下一行括号描述。和工作流人物窗同一套拆分 / 拼回（utility.actor_edit_fields）。"""
 
-    def __init__(self, master, **kw):
+    def __init__(self, master, *, show_note=True, **kw):
         super().__init__(master, **kw)
         self.g, self.a, self.r = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.n, self.note = tk.StringVar(), tk.StringVar()
@@ -41,11 +41,14 @@ class PersonEditBlock(ttk.Frame):
             box.pack(side=tk.LEFT, padx=(0, 10))
             self.boxes[key] = box
         ttk.Label(row, text="名字").pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Entry(row, textvariable=self.n, width=14).pack(side=tk.LEFT)
-        note_row = ttk.Frame(self)
-        note_row.pack(pady=(4, 0), fill=tk.X)
-        ttk.Label(note_row, text="括号描述").pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Entry(note_row, textvariable=self.note, width=52).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        name_entry = ttk.Entry(row, textvariable=self.n, width=14)
+        name_entry.pack(side=tk.LEFT)
+        self.identity_inputs = (*self.boxes.values(), name_entry)
+        if show_note:
+            note_row = ttk.Frame(self)
+            note_row.pack(pady=(4, 0), fill=tk.X)
+            ttk.Label(note_row, text="括号描述").pack(side=tk.LEFT, padx=(0, 4))
+            ttk.Entry(note_row, textvariable=self.note, width=52).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
     @property
     def vars(self) -> tuple:
