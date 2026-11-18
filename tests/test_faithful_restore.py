@@ -48,7 +48,9 @@ class RestorePromptTest(unittest.TestCase):
         self.assertEqual(cp.style_lock_first(out), out)
 
     def test_other_modes_keep_style_lock(self):
-        pos, _ = cp.build_comfy_picture_edit_prompt(backend="qn", task="keep", visual_style=CARTOON, edit_request="x")
+        pos, _ = cp.build_picture_content_edit_prompt(
+            {}, [], backend="qn", content_mode="keep", visual_style=CARTOON,
+        )
         self.assertTrue(pos.startswith(cp.IMAGE_STYLE_LOCK_PREFIX))
 
 

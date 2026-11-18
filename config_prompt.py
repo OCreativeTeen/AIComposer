@@ -1703,25 +1703,7 @@ def _with_picture_character_refs(text: str) -> str:
     return text.rstrip() + "\n\n" + PICTURE_CHARACTER_REF_NOTE + "\n\n" + ACTOR_AGE_LOOK
 
 
-PICTURE_FLOW_TASK_CHOICES = (
-    ("keep", "保持画风"),
-    ("restyle", "转成项目风格"),
-    ("extract", "人物提取"),
-)
 PICTURE_FLOW_TEXT_CHOICES = FLOW_CAPTION_CHOICES
-
-
-def picture_flow_choice_label(task: str, text: str, visual_style: str = "") -> str:
-    """把图片处理的选择写成一行。人物提取不带说明文字。"""
-    if task == "extract":
-        return "人物提取"
-    task_label = dict(PICTURE_FLOW_TASK_CHOICES).get(task, task)
-    text_label = dict(FLOW_CAPTION_CHOICES).get(text, text)
-    label = f"{task_label} · {text_label}"
-    style = (visual_style or "").strip()
-    if style:
-        label = f"{label} · {style}"
-    return label
 
 
 # 关键字作背景：每场只要一个很短的关键词，融进场景本身；绝不能是独立的文字板。
@@ -2030,181 +2012,6 @@ def _picture_story_lines(
     return lines
 
 
-def build_picture_flow_prompt(
-    *,
-    task: str,
-    text: str,
-    visual_style: str = "",
-    region: str = "",
-    era: str = "",
-    narrative: str = "story",
-    use_visual: bool = True,
-    use_speaking: bool = True,
-    use_actor: bool = False,
-    scene_content: list | None = None,
-    host_narrator: str = "",
-    main_character: str = "",
-    actor_override: str = "",
-    edit_request: str = "",
-    actor_images: list | None = None,
-    base_image: bool = True,
-) -> str:
-    """按画风改变、说明文字，以及叙事风格，组装这一次的图片提示词。
-
-    ``actor_images``（``content_pdf.scene_actor_reference_images`` 的结果）不为空时加一段 ``Reference_images``：
-    第几张图是基础图、第几张是哪位人物的形象图。``base_image`` 表示第 1 张是不是场景的基础图。
-    仅修改（什么都没勾）和人物提取不加。
-
-    叙事风格与幻灯提示同一套，以及 visual / speaking / actor 的勾选。
-    人物提取不用叙事风格。其余情况三项至少要选一项。
-    """
-    _refs_listed = bool(base_image) and any(isinstance(r, dict) and r.get("image_no") for r in (actor_images or []))
-    if task not in {k for k, _ in PICTURE_FLOW_TASK_CHOICES}:
-        task = "keep"
-    if text not in {k for k, _ in PICTURE_FLOW_TEXT_CHOICES}:
-        text = "keep"
-    if narrative not in SLIDE_FLOW_NARRATIVE_NOTES:
-        narrative = "story"
-    use_visual = bool(use_visual)
-    use_speaking = bool(use_speaking)
-    use_actor = bool(use_actor)
-    scenes = [s for s in (scene_content or []) if isinstance(s, dict)]
-    has_speaker = _prompt_has_speaker(narrative, use_actor, scenes)
-    story_on = task != "extract" and bool(scenes) and (use_visual or use_speaking or use_actor)
-    if task != "extract" and not (use_visual or use_speaking or use_actor):
-        return _picture_edit_only_prompt(task, text, (visual_style or "").strip(), region, era, edit_request)
-    if False:
-        raise ValueError("场景描述、讲话、人物至少要选一项。")
-    style = (visual_style or "").strip()
-    if task != "extract" and not style:
-        raise ValueError("请先在项目里选定画面风格。")
-    phrase = setting_place_phrase(region, era)
-    # t373u: 第一条规则 = 项目画风（人物提取也一样：肖像和原图同一个画风，三维卡通绝不变成真人照片）
-    style_lock = image_art_style_lock_rule(style, restyle=(task == "restyle"))
-    if task == "extract":
-        lines = [
-            "Make one clean upper-body portrait of each person already in the attached picture, "
-            "drawn in exactly the same art style as the picture.",
-            "Extract every person. Do not add anyone. Do not drop anyone.",
-            "Show each person from the waist up, turned to face the viewer.",
-            "If two people are facing each other, both turn toward the camera.",
-            "Facial features must be large and readable: eyes, nose, mouth, face shape.",
-            "Clothes must be clear: color, cut, collar, sleeves, pattern.",
-            "Hands are empty and still. Remove anything they were holding: cups, fans, books, tools, weapons, cloth, or any other object.",
-            "Remove the action, the furniture, the scenery, the writing, and every other prop. Nothing remains except the person.",
-            "Keep each person's identity, age, and the clothes they already wear.",
-            "Plain empty background in the same art style. A clean picture of the face and the clothes.",
-        ]
-        if phrase:
-            lines.append(
-                f"Place and period: {phrase}. "
-                "The clothes and the face belong to this place and this time. "
-                "Do not bring back buildings, streets, or objects."
-            )
-        lines.extend(["", ACTOR_AGE_LOOK])
-        body = "\n".join(lines)
-        label = picture_flow_choice_label("extract", text)
-    elif task == "restyle":
-        people_line = (
-            "The story description below decides the people and what they do. Add a person when the story needs one."
-            if story_on
-            else "Do not add people. Do not change who is doing what."
-        )
-        moment_line = (
-            "Keep the same composition, unless the story description below asks for a change."
-            if story_on
-            else "Keep the same composition, the same people, the same action, and the same story moment."
-        )
-        lines = [
-            "Make one still picture from the attached picture.",
-            moment_line,
-            people_line,
-            "Do not keep the original drawing style.",
-            f"Restyle the whole picture into this target style: {style}.",
-            "Faces, clothes, the place, and the objects all take that style."
-            + ("" if story_on else " The story in the picture stays the same."),
-            _picture_flow_text_rule(text),
-        ]
-        if phrase:
-            lines.append(
-                f"Place and period: {phrase}. "
-                "Clothing, buildings, streets, objects, and faces must belong to this place and this time."
-            )
-        lines.extend(["", _picture_flow_refs(_refs_listed)])
-        body = "\n".join(lines)
-        label = picture_flow_choice_label("restyle", text, style)
-    else:
-        people_line = (
-            "The story description below decides the people and what they do. Add a person when the story needs one."
-            if story_on
-            else "Do not add people. Do not change who is doing what."
-        )
-        moment_line = (
-            "Keep the same composition, unless the story description below asks for a change."
-            if story_on
-            else "Keep the same composition, the same people, the same action, and the same story moment."
-        )
-        lines = [
-            "Make one still picture from the attached picture.",
-            moment_line,
-            people_line,
-            "Keep the original painting style. "
-            "If the picture is Chinese watercolor, it stays Chinese watercolor. "
-            "If it is gouache, it stays gouache. "
-            "If it is ink, color painting, or another hand-drawn style, that same style remains.",
-            "Color the picture more fully.",
-            f"Shift only a little toward this project style: {style}.",
-            "The original style is still what you see. This is not a full change into that style.",
-            _picture_flow_text_rule(text),
-        ]
-        if phrase:
-            lines.append(
-                f"Place and period: {phrase}. "
-                "Clothing, buildings, streets, objects, and faces must belong to this place and this time."
-            )
-        lines.extend(["", _picture_flow_refs(_refs_listed)])
-        body = "\n".join(lines)
-        label = picture_flow_choice_label("keep", text, style)
-    if story_on:
-        label = label + " · " + slide_flow_choice_label(
-            "single", "none", use_visual, use_speaking, has_speaker, narrative
-        )
-        lines.extend(["", *_picture_story_lines(
-            narrative=narrative,
-            use_visual=use_visual,
-            use_speaking=use_speaking,
-            use_actor=has_speaker,
-            host_narrator=host_narrator if (has_speaker and _scenes_have_narrator_host(scenes)) else "",
-            main_character=main_character,
-            actor_override=actor_override,
-            region=region,
-            era=era,
-        )])
-        body = "\n".join(lines)
-        payload = json.dumps(
-            slide_flow_scene_payload(
-                scenes[:1],
-                use_visual=use_visual,
-                use_speaking=use_speaking,
-                use_actor=has_speaker,
-                keywords=False,
-                narrative=narrative,
-            ),
-            ensure_ascii=False,
-            indent=2,
-        )
-        refs = picture_reference_images_note(actor_images, task=task, narrative=narrative, base_image=base_image)
-        refs_part = f"Reference_images:\n{refs}\n\n" if refs else ""
-        return (
-            f"{style_lock}\n\n"
-            f"Picture_choices:\n{label}\n\n"
-            f"Instruction_for_image:\n{body}\n\n"
-            f"{refs_part}"
-            f"Story_Scene_Content:\n{payload}"
-        )
-    return f"{style_lock}\n\nPicture_choices:\n{label}\n\nInstruction_for_image:\n{body}"
-
-
 def output_aspect_line(video_size: str = "", width=None, height=None) -> str:
     """出图比例，放在提示词最前面。video_size 是 "1920x1080" / "1080x1920"；也可以给宽高。"""
     w = h = 0
@@ -2222,132 +2029,6 @@ def output_aspect_line(video_size: str = "", width=None, height=None) -> str:
                 "输出比例：16:9 横屏。输出的图片必须是 16:9。")
     return (f"OUTPUT FORMAT: 9:16 portrait ({w}x{h}). The output image MUST be 9:16 portrait (taller than wide).\n"
             "输出比例：9:16 竖屏。输出的图片必须是 9:16。")
-
-
-def picture_reference_images_note(actor_images: list | None, *, task: str, narrative: str, base_image: bool = True) -> str:
-    """图片提示：发出去的图各是什么，以及人物形象图怎么用。没有任何人物形象图返回 ""。"""
-    rows = [r for r in (actor_images or []) if isinstance(r, dict) and (r.get("name") or "").strip()]
-    from utility import actor_format as _actor_format  # t281: 新写法称呼（H 讲员 / 人物不带 人物N）+ 位置
-    if not any(r.get("image_no") for r in rows):
-        return ""
-    zh = ["参考图（必须遵守）："]
-    en = ["Reference images (must follow):"]
-    if base_image:
-        zh.append("- 第1张图是这一场的基础图。")
-        en.append("- Image 1 is the base picture of this scene.")
-    for r in rows:
-        ov = (r.get("override") or "").strip()
-        who_zh = _actor_format.ref_who(r, zh=True) + (f"（换成{ov}）" if ov else "")
-        who_en = (("the 讲员 (host) " if r.get("role") == "host" else "") + _actor_format.ref_who(r)
-                  + (f" (overridden to {ov})" if ov else ""))
-        if r.get("image_no"):
-            zh.append(f"- 第{r['image_no']}张图是{who_zh}的形象图。")
-            en.append(f"- Image {r['image_no']} is the appearance reference of {who_en}.")
-        elif ov:
-            zh.append(f"- {who_zh}没有形象图（不对应任何一张图）：按上面的人物覆盖，以及名字里的性别、年龄段来画，前后保持一致。")
-            en.append(f"- {who_en} has no reference image (no image belongs to them): draw them from the people override above "
-                      "and the gender and age band in the name, and keep that look consistent.")
-        else:
-            zh.append(f"- {who_zh}没有形象图（不对应任何一张图）：按名字里的性别、年龄段、族裔来画，前后保持一致。")
-            en.append(f"- {who_en} has no reference image (no image belongs to them): draw them from the gender, "
-                      "age band, and origin in the name, and keep that look consistent.")
-    with_img = [r for r in rows if r.get("image_no")]
-    no_img = [r for r in rows if not r.get("image_no")]
-    if base_image and with_img:
-        def _who(r):
-            ov = (r.get("override") or "").strip()
-            return _actor_format.ref_who(r) + (f" (overridden to {ov})" if ov else "")
-        nos = sorted({int(r["image_no"]) for r in with_img})
-        span = f"Image {nos[0]}" if len(nos) == 1 else f"Images {nos[0]}..{nos[-1]}"
-        order = ", ".join(f"Image {r['image_no']} = {_who(r)}" for r in with_img)
-        en.append(
-            f"- Image 1 is the picture to edit. {span} are reference portraits of the cast, in this order: {order}."
-        )
-        en.append(
-            "- Match each person in Image 1 to a portrait by gender, age group and ethnicity (and role), then redraw that "
-            "person's face, hair and clothing to match the portrait, keeping pose, position, composition, lighting and "
-            "everything else in Image 1. Do not add or remove people. If a person in Image 1 has no matching portrait, "
-            "leave them as they are."
-        )
-        if no_img:
-            en.append("- Cast without a portrait (description only, no image): "
-                      + "; ".join(_who(r) for r in no_img) + ".")
-        zh.append("- 第1张图是要修改的图；后面几张是人物形象图，顺序同上。按性别、年龄段、族裔（和身份）把第1张图里的每个人"
-                  "对上一张形象图，照形象图重画这个人的脸、发型和衣着；姿势、位置、构图、光线和其他一切照第1张图不变。"
-                  "不要加人也不要减人；对不上形象图的人保持原样。")
-    zh += [
-        "- 这一场里出现的每个人，长相（脸、发型、年龄、衣着）都照他自己的形象图。"
-        + ("" if (base_image and with_img) else "把场景里原有的人换成他们；场景描述或讲话需要他们出现而图里没有时，把他们加进去。")
-        + "不要为他们另编长相。",
-        "- 形象图只提供长相，不提供画风：画风照上面「画风改变」的规则"
-        + ("（转成项目风格：整张图转成项目风格，人物也是）" if task == "restyle" else "（保持画风：保持基础图的画风，人物也画成这个画风）")
-        + "；形象图的画风、背景和光线都不要带进来。",
-        "- 只画这一场列出的人，不要加没列出的人，也不要加默认讲员。",
-    ]
-    en += [
-        "- Every person who appears in this scene takes the look from their own reference image: face, hair, age, and clothes. "
-        + ("" if (base_image and with_img) else
-           "Replace the people already in the scene with them, or add them where the scene description or the lines need them. ")
-        + "Never invent another look for them.",
-        "- The reference images only supply faces and looks, not their art style: follow the style rule above"
-        + (" (convert to the project style: the whole picture, people included, takes the project style)" if task == "restyle"
-           else " (keep the style: keep the base picture's style and draw the people in that style)")
-        + "; never carry over the portraits' art style, background, or lighting.",
-        "- Draw only the people listed for this scene. Do not add anyone else, and never add a default 讲员.",
-    ]
-    if narrative in TELLING_NARRATIVES:
-        zh.append("- 讲述 / 汇报：画面里的人只表演、不说话；讲员只有在这一场列出时才出现。")
-        en.append("- Telling / report: the people in the picture act silently; the 讲员 appears only if listed for this scene.")
-    else:
-        zh.append("- 故事：人物在场景里演、彼此对话。")
-        en.append("- Story: the characters act and talk with each other inside the scene.")
-    zh.append("- 如果最前面的「注意 / FYI」另有要求（例如把主角换成某位人物），以它为准。")
-    en.append("- If the 注意 / FYI note at the very top asks for something else (for example, swap the lead for one of these people), it takes priority.")
-    return "\n".join(zh + en)
-
-
-EDIT_KEEP_STYLE_LINE = (
-    "Keep the picture's own drawing or painting style exactly as it is. Do not move it toward any other style."
-)
-
-
-def _picture_edit_only_prompt(task: str, text: str, style: str, region: str, era: str, edit_request: str) -> str:
-    """图片提示「仅修改」：visual / speaking / actor 都没勾，没有场景内容，只按 FYI 改现有图片。
-
-    不写叙事风格规则（讲述 / 故事 / 讲员），不加人。画风：保持画风 = 原样，不提项目风格；
-    转成项目风格 = 改成项目画面风格（场景风格行由外层照常加在它旁边）。
-    """
-    request = (edit_request or "").strip()
-    lines = []
-    if request:
-        lines += ["Main edit request (most important):", request, ""]
-    else:
-        lines += ["No specific edit was requested. Make only the changes listed below.", ""]
-    lines += [
-        "This is an edit of the attached picture, not a new picture.",
-        "Keep everything else as it is: the composition, the people, their faces, poses, and clothes, "
-        "the place, and the objects. Change only what is asked here.",
-        "Do not add people. Do not remove anyone unless the main edit request says so.",
-    ]
-    if task == "restyle" and style:
-        lines += [
-            f"Restyle the whole picture into this target style: {style}.",
-            "Faces, clothes, the place, and the objects all take that style; the content stays the same.",
-        ]
-        label_style = f"转成项目风格 {style}"
-    else:
-        lines.append(EDIT_KEEP_STYLE_LINE)
-        label_style = "保持画风"
-    lines.append(_picture_flow_text_rule(text))
-    phrase = setting_place_phrase(region, era)
-    if phrase:
-        lines.append(
-            f"Place and period: {phrase}. Anything the edit adds or changes must belong to this place and this time."
-        )
-    text_label = dict(PICTURE_FLOW_TEXT_CHOICES).get(text, text)
-    label = f"仅修改现有图片 · {label_style} · {text_label}"
-    lock = image_art_style_lock_rule(style, restyle=bool(task == "restyle" and style))  # t373u: 第一条
-    return f"{lock}\n\nPicture_choices:\n{label}\n\nInstruction_for_image:\n" + "\n".join(lines)
 
 
 def scene_speech_transform(actor_text: str) -> tuple[str, str] | None:
@@ -3040,6 +2721,17 @@ VIDEO_FLOW_BACKGROUND_CHOICES = (
     ("art_text", "背景文字"),
     ("bubble", "思想泡泡"),
 )
+def video_style_evolution_rule(style: str) -> str:
+    return (
+        f"Style evolution: Start on picture 1 in its original style. Over the first 4–5 seconds, "
+        f"gradually transform the image itself into {style}, aiming to reach the finished style at about 5 seconds. "
+        "Show clearly visible intermediate stages, including a halfway look. "
+        "For a hand-drawn comic, gradually develop its linework into full color, dimensional textures and lighting "
+        "suited to the target style. Keep the same people, setting and composition throughout. "
+        "No abrupt cut, page turn, dissolve, wipe or flash. Once reached, maintain the target look."
+    )
+
+
 VIDEO_FLOW_EVOLVE_CHOICES = (
     ("keep", "风格不变"),
     ("to_style", "演进到目标风格"),
@@ -3242,11 +2934,7 @@ def _video_flow_instruction(
         chunks.append(one_core)
         if evolve == "to_style":
             chunks.append(
-                f"""** Open on picture 1 and hold its original style long enough to read it.
-** Then slowly change that look into the target visual style: {style}.
-** The audience must see the change. Show the starting look, a halfway look, and the finished {style}. Do not jump. Do not finish the change in a flash.
-** No page turn, no dissolve trick, no wipe, no flash. The picture itself changes.
-** Same people, same place, recognizable at every moment.
+                f"""** {video_style_evolution_rule(style)}
 ** If a 讲员 is in ``actor``, their commentary may play while the style is still changing. If there is no 讲员, keep the clip silent of speech."""
             )
         elif evolve == "to_style_page":
@@ -3383,9 +3071,10 @@ def build_video_fyi_only_prompt(
     if evolve == "keep":
         lines.append(f"Keep the visual style of picture 1 for the whole clip. Do not restyle it toward {style}.")
         lines.append(video_art_style_lock_rule(style, pic="picture 1"))  # t369u
+    elif evolve == "to_style":
+        lines.append(video_style_evolution_rule(style))
     else:
         how = {
-            "to_style": "a slow continuous change",
             "to_style_page": "turning pages, each page closer to the target style",
             "to_style_dissolve": "several soft dissolves, each closer to the target style",
         }[evolve]
@@ -3641,6 +3330,12 @@ def story_style_mode_text(value, actor_checked: bool) -> str:
 def story_style_label(value) -> str:
     key = normalize_story_style(value) or DEFAULT_STORY_STYLE
     return dict(STORY_STYLE_CHOICES)[key]
+
+
+def scene_story_style(scene) -> str:
+    """A scene override takes precedence over the inherited project mode."""
+    override = normalize_story_style(scene.get("story_style")) if isinstance(scene, dict) else ""
+    return override or project_story_style()
 
 
 def project_story_style() -> str:
@@ -4554,8 +4249,7 @@ def _video_style_line(frames: str, evolve: str, style: str) -> str:
                 "the change, and the end are all seen; their own looks set the style, invent no third look.")
     head = "Pictures: picture 1 is the scene, the first frame; keep the same place. "
     if evolve == "to_style":
-        return head + (f"Hold picture 1's own look, then change it slowly and visibly into {style} "
-                       "(start, halfway, finished); no page turn, dissolve, wipe, or flash. Same people and place throughout.")
+        return video_style_evolution_rule(style)
     if evolve == "to_style_page":
         return head + (f"Over about 4-5 seconds, turn pages, each one closer to {style}; the last page is {style}. "
                        "Same people and place on every page.")
@@ -4739,6 +4433,7 @@ def build_minimax_video_prompt(scenes, *, style: str = "", language: str = "", r
             name, ident, _tone = _speaker_identity(r)
             who.append(f"{name}, a {ident}" if ident else name)
         lines.append("People in the shot: " + "; ".join(who) + ". Only these people, nobody else.")
+        lines.extend(actor_scene_actions(rows))
     turns = _dialogue_turns(sc)
     talk = bool(turns) or any(_scene_has_dialogue(s) for s in scs)
     has_mono = any(len(tr) > 4 and tr[4] for tr in turns) or any(
@@ -5023,6 +4718,19 @@ def h3_visual_person_note(visual: str, name: str, names: list) -> str:
             if subject == name:
                 picked.append(c)
     return clean_speaker_note("，".join(picked), 120)
+
+
+def actor_scene_actions(rows) -> list[str]:
+    """Keep blocking and entrance/exit directions separate from portrait appearance."""
+    import project_manager
+
+    actions = []
+    for row in rows:
+        _, note = project_manager.split_actor_motion(row.get("body") or "")
+        if note:
+            name, _, _ = _speaker_identity(row)
+            actions.append(f"Scene action for {name}: {note.rstrip('。.')}.")
+    return actions
 
 
 def actor_scene_note(row: dict) -> str:
@@ -5409,10 +5117,9 @@ def h3_speaker_map_line(rows, notes: dict | None = None, pictures: dict | None =
 # 以前（t238u/t244）在第一行重复三遍「永远不许加任何字幕」，H3 里又插三遍禁字幕句，还禁止「说明文字」——
 # 而「说明文字」正是窗口里「保留 / 关键字作背景」那个选项的名字。H3 只有正面提示词，反复写 subtitles / captions 反而把它们引出来。
 VIDEO_NO_SUBTITLE_CRITICAL_LINE = (
-    "NO SUBTITLES: subtitles / captions mean the speaking content (dialogue, narration, self-talk); "
-    "it is heard as voice only and is never written on screen, in any language. "
-    "This is not about text already in the image. "
-    "（字幕 = 讲话内容，只用声音，不上屏；不是图片里已有的文字。）"
+    "NO SUBTITLES: MOST IMPORTANT / CRITICAL RULE — Do not add subtitles or captions in any language. "
+    "Dialogue and narration are audio only. Never display their words, translations, or automatic captions in the video. "
+    "【最重要的规则】禁止在视频中添加任何语言的字幕。对白和旁白只通过声音呈现，严禁将原话、译文或自动字幕显示在画面上。"
 )
 # t321u: 「保留 / 关键字作背景」时的第二条说明：要留的字只是起始图里本来就有的几个场景关键字。
 IMAGE_TEXT_KEEP_CHOICES = ("keep", "keywords")
@@ -5981,6 +5688,10 @@ _LEGACY_VIDEO_NO_SUBTITLE_LINES = (
     "This applies to ALL languages including Chinese, English, and any other language. "
     "任何语言的字幕、说明文字、翻译文字、自动字幕都绝对禁止！",
     "NEVER add any subtitles, captions or on-screen text of the dialogue!",
+    "NO SUBTITLES: subtitles / captions mean the speaking content (dialogue, narration, self-talk); "
+    "it is heard as voice only and is never written on screen, in any language. "
+    "This is not about text already in the image. "
+    "（字幕 = 讲话内容，只用声音，不上屏；不是图片里已有的文字。）",
 )
 H3_NO_SUBTITLE_RULE = _LEGACY_VIDEO_NO_SUBTITLE_LINES[1]  # 旧 H3 三遍句：只用来从旧提示词里清掉
 H3_NO_SUBTITLE_NEGATIVE = (
@@ -6030,10 +5741,7 @@ def ensure_video_no_subtitle_first_line(prompt: str) -> str:
     """t244/t321u: 禁字幕句恰好一次，且是视频提示词的物理第一行（所有后端）。
 
     旧提示词里的重复版本（三遍「永远不许加任何字幕」、H3 三遍句）和多余副本都清掉；幂等。
-    REFERENCE PICTURES 等元数据留在它后面。
-    t426u: 档位提示词不加这句（这句把字幕定义成讲话内容，无讲话档里会引出说话），原样返回。"""
-    if is_profile_prompt(prompt):
-        return (prompt or "").strip()
+    REFERENCE PICTURES 等元数据留在它后面。"""
     critical = VIDEO_NO_SUBTITLE_CRITICAL_LINE
     text = strip_video_no_subtitle_lines(prompt)
     return critical + "\n\n" + text if text else critical
@@ -6158,7 +5866,7 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
                     seconds: float = 6.0, use_visual: bool = True, use_speaking: bool = True, fyi: str = "",
                     stage=None, speaker_notes: dict | None = None, portrait_pictures: dict | None = None,
                     speech_speed: float = 1.0, text: str = "", speaking_as_story: bool = False,
-                    use_actor: bool = True, faithful: bool = False) -> str:
+                    use_actor: bool = True, faithful: bool = False, style_evolution: str = "") -> str:
     """t165u: 场景内容 → MiniMax H3 官方格式提示词。
     t422u/t424u: ``use_actor`` False = 没勾人物：不加人（No new people），不写地域 / 时代 / 舞台；
     ``faithful`` = 场景描述、讲话、讲话当故事内容、人物都没勾：只让 <Picture 1> 本身动起来，不用场景里的人物 / 讲话。
@@ -6191,8 +5899,12 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     first = H3_FL2V_LINE.format(end=float(seconds)) if two else H3_I2V_LINE
     era_s, reg_s = str(era or "").strip(), str(region or "").strip()
     place = era_s if (reg_s and reg_s in era_s) else ", ".join(x for x in (era_s, reg_s) if x)
-    shot = [f"[Shot 1] {_h3_style(style)}" + (f", set in {place}" if place else "") + "."]
-    shot.append(video_art_style_lock_rule(style, pic="<Picture 1>"))  # t369u: 画风锁定
+    shot_style = "Open on <Picture 1> in its original style" if style_evolution and not two else _h3_style(style)
+    shot = [f"[Shot 1] {shot_style}" + (f", set in {place}" if place else "") + "."]
+    if style_evolution and not two:
+        shot.append(style_evolution)
+    else:
+        shot.append(video_art_style_lock_rule(style, pic="<Picture 1>"))
     shot.append(video_one_shot_rule("<Picture 1>", speaking=bool(use_speaking or audio_mode in ("talk", "sing"))))
     shot.append(video_props_lock_rule("<Picture 1>"))  # t388u: 手里 / 桌上的东西不变
     if faithful:
@@ -6296,6 +6008,7 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
             note = strip_mouth_cover(note)  # t156u: 对白时不留挡嘴；内心独白保留思考姿势
         if note:
             notes[k] = note
+    shot.extend(actor_scene_actions(rows))
     timeline = h3_speaker_timeline(sc) if (turns and audio_mode == "talk") else []
     _pace = float(speech_speed or 1.0)
     if turns and audio_mode == "none":  # t151u: 不加音频：配音的起止秒按说快后的语速换算，放得下才写
@@ -8549,8 +8262,8 @@ def insert_scene_style(prompt: str, value=None) -> str:
     """把场景风格行放在画面风格那一行旁边；找不到画面风格就放在最前面。"""
     line = scene_style_line(value)
     body = prompt or ""
-    if not line or line in body or EDIT_KEEP_STYLE_LINE in body:
-        return body  # 「仅修改 + 保持画风」不强加项目场景风格
+    if not line or line in body:
+        return body
     if body.startswith("Visual_Style:\n"):
         cut = body.find("\n\n")
         if cut < 0:
@@ -8574,7 +8287,7 @@ def _with_scene_style(fn):
     return wrapper
 
 
-for _name in ("build_slide_flow_prompt", "build_picture_flow_prompt", "build_video_flow_prompt",
+for _name in ("build_slide_flow_prompt", "build_video_flow_prompt",
               "build_transition_video_prompt"):
     globals()[_name] = _with_scene_style(globals()[_name])
 del _name
@@ -9229,10 +8942,6 @@ COMFY_CAST_FIX_NEGATIVE = (
     "wrong scale, pasted-on look, mismatched lighting, mismatched art style"
 )
 COMFY_EDIT_NEGATIVE = COMFY_BASE_NEGATIVE + ", extra people, duplicate person"
-COMFY_PEOPLE_EXTRACT_NEGATIVE = (
-    COMFY_BASE_NEGATIVE + ", " + COMFY_TEXT_NEGATIVE + ", scenery, furniture, room, props, objects in hands, "
-    "extra people, cropped head, profile view, back view"
-)
 COMFY_BUBBLE_NEGATIVE = "speech bubble, caption box, subtitles"
 
 
@@ -9462,85 +9171,82 @@ def build_comfy_cast_fix_prompt(scene: dict, actor_rows: list, *, backend: str =
     return "\n".join(lines), _comfy_negative(neg, comfy_style_negative(visual_style))
 
 
-def build_comfy_picture_edit_prompt(
-    *,
-    backend: str = "moss",
-    task: str = "keep",
-    text: str = "keep",
-    visual_style: str = "",
-    edit_request: str = "",
-    scene: dict | None = None,
-    use_visual: bool = False,
-    use_speaking: bool = False,
-    use_actor: bool = False,
-    actor_rows: list | None = None,
-    region: str = "",
-    era: str = "",
-    actor_override: str = "",
-    fyi: str = "",
-) -> tuple:
-    """图片修改 · 一般修改（MOSS / QN）：仅修改（只有 FYI）、保持画风 / 转成项目风格 + 场景内容、人物提取。
-
-    ``actor_rows``（人物形象图）先过 ``comfy_cast_rows``。返回 (正面, 反向)。
-    """
-    img1 = comfy_image_ref(backend, 1)
-    sc = scene if isinstance(scene, dict) else {}
-    style = (visual_style or "").strip()
-    if task == "extract":
-        lines = [
-            f"Make one clean waist-up portrait of every person in {img1}, standing side by side and facing the viewer, "
-            f"drawn in exactly the same art style as {img1}.",
-            "Keep each person's face, age, hair and clothing. Hands empty and relaxed.",
-            "Plain simple light background in the same art style, nothing else.",
-        ]
-        phrase = setting_place_phrase(region, era)
-        if phrase:
-            lines.append(f"Clothing and faces belong to {phrase}.")
-        if (fyi or "").strip():
-            lines.insert(0, fyi.strip())
-        lines.insert(0, image_art_style_lock_rule(style, img1, zh=False))  # t373u: 第一条 = 项目画风
-        return "\n".join(lines), _comfy_negative(COMFY_PEOPLE_EXTRACT_NEGATIVE, comfy_style_negative(style))
-    restyle = task == "restyle" and bool(style)
-    story = bool(use_visual or use_speaking or use_actor)
-    lines = []
-    request = (edit_request or fyi or "").strip()
-    if request:
-        lines.append(request)
-    if not story:
-        if not request:
-            lines.append(f"Clean up {img1} without changing its content.")
-        lines.append(f"Change only what is asked; keep everything else in {img1} the same: composition, people, faces, "
-                     "poses, clothing, place and objects.")
+def build_picture_content_edit_prompt(
+    scene: dict, actor_rows: list, *, content_mode: str, visual_style: str,
+    scene_style: str = "", text: str = "keep", backend: str = "", fyi: str = "",
+    background: str = "",
+) -> tuple[str, str]:
+    """Still-image content and cast rules shared by web and ComfyUI edits."""
+    base = comfy_image_ref(backend, 1) if backend else "Image 1"
+    lines = [
+        image_art_style_lock_rule(visual_style, base, restyle=True, zh=False),
+        scene_style_line(scene_style),
+        f"Redraw {base} in the project visual style. Keep the framing, camera angle, setting, "
+        "props and spatial arrangement. Other attached images are identity references only.",
+    ]
+    realistic = is_realistic_style(visual_style)
+    if realistic:
+        lines.append(
+            "The final image must be a full-color photorealistic scene with three-dimensional depth, "
+            "natural material colors and photographic detail. When the source is a drawing or printed page, "
+            "use the depicted scene as a layout guide and rebuild it as a real place. Fill the frame with the scene; "
+            "omit paper texture, page margins and pencil or ink strokes. Do not simply lighten or tint the drawing."
+        )
+    if fyi:
+        lines.insert(0, fyi)
+    if content_mode == "keep":
+        lines.append(f"Keep the original content of {base}: the same people, identities, poses, action and objects. "
+                     "Only change the rendering style and atmosphere, plus any explicit FYI or text edit.")
     else:
-        visual = _comfy_short(sc.get("visual") or "", 420) if use_visual else ""
-        if not visual:
-            visual = _comfy_short(sc.get("caption") or "", 160)
+        mode = normalize_story_style(content_mode) or scene_story_style(scene)
+        directions = {
+            "podcast": "Podcast still: show this scene's guests as discussion participants. Do not depict them acting out the story.",
+            "story_speak": "Story dialogue still: show the story characters interacting at the moment described by the scene.",
+            "story_act": "Story performance still: show the story characters acting out the scene through gesture and expression.",
+        }
+        lines.append(directions[mode])
+        rows = [row for row in actor_rows if row.get("role") != "host" or row.get("image_no")]
+        host = any(row.get("role") == "host" for row in rows)
+        if host:
+            lines.append("Include the listed on-screen host using their portrait. Keep the host separate from the story roles.")
+        else:
+            lines.append("Keep any narration off-screen. Do not add or show a host without a portrait.")
+        if rows:
+            lines.append("Add a listed person when missing or correct their identity when wrong. "
+                         "Keep people who already match in their original positions. No unlisted new people.")
+            for row in rows:
+                parts = str(row.get("name") or "").split("/")
+                person = _comfy_person(row)
+                if len(parts) == 3:
+                    role = "host" if row.get("role") == "host" else f"person {row.get('pos') or ''}".strip()
+                    person = f"the {role} ({', '.join(parts)})"
+                look = _comfy_short(row.get("look"), 220)
+                if look:
+                    lines.append(f"{person} in this scene: {look}.")
+                number = row.get("image_no")
+                if number:
+                    ref = comfy_image_ref(backend, number) if backend else f"Image {number}"
+                    lines.append(f"{ref} is the portrait of {person}. Match their face, hair and clothing, "
+                                 "using the project style and the lighting of the base picture.")
+                else:
+                    lines.append(f"Use scene context for this person: {person}.")
+        else:
+            lines.append("Keep the people already in the base picture. Do not invent new people.")
+        visual = _comfy_short(scene.get("visual") or scene.get("story_content") or scene.get("caption"), 420)
+        speech = _comfy_short(scene.get("speaking") or scene.get("voiceover"), 420)
         if visual:
-            lines.append(f"Edit {img1} to show this scene: {visual}")
-        else:
-            lines.append(f"Edit {img1} to fit this scene.")
-        lines.append(f"Keep the setting, camera angle and lighting of {img1} where they fit.")
-        rows = [r for r in (actor_rows or []) if isinstance(r, dict)]
-        if use_actor and rows:
-            lines.append("People in the scene: " + ", ".join(_comfy_person(r) for r in rows) + "; nobody else.")
-            lines += _comfy_cast_lines(rows, backend)
-        else:
-            lines.append(f"Only the people already in {img1}; nobody new.")
-        override = (actor_override or "").strip()
-        if override:
-            lines.append(f"Draw every person as {override}.")
-        phrase = setting_place_phrase(region, era)
-        if phrase:
-            lines.append(f"Place and period: {phrase}; clothing, buildings and objects match it.")
-    if restyle:
-        lines.append(f"Redraw the whole picture in this art style: {style}; the content stays the same.")
-    else:
-        lines.append("Keep the picture's own art style exactly.")
-    text_pos, text_neg = _comfy_text_line(text) if text != "keep" else (f"Keep any words already drawn in {img1}.", "")
+            lines.append(f"Scene visual context: {visual}")
+        if speech:
+            lines.append(f"Dialogue context for gestures and reactions only. Never render it as text: {speech}")
+        if background:
+            lines.append(background)
+        lines.append("Do not draw speech bubbles.")
+    text_pos, text_neg = _comfy_text_line(text) if text != "keep" else (f"Preserve the existing text in {base}.", "")
     lines.append(text_pos)
-    lines.insert(0, image_art_style_lock_rule(style, img1, restyle=restyle, zh=False))  # t373u: 第一条 = 项目画风
-    # 保留文字：反向里不放 caption / 字幕（图里本来就有的字会跟着被去掉）
-    return "\n".join(lines), _comfy_negative(COMFY_EDIT_NEGATIVE, text_neg, comfy_style_negative(style))
+    restyle_neg = "pencil sketch, ink outlines, grayscale illustration, paper texture, washed-out colors" if realistic else ""
+    return "\n".join(line for line in lines if line), _comfy_negative(
+        COMFY_EDIT_NEGATIVE, text_neg, comfy_style_negative(visual_style), restyle_neg,
+    )
 
 
 # ---------------------------------------------------------------------------

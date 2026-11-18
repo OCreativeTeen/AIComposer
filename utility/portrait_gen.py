@@ -7,7 +7,8 @@
 3. ``write_portrait_prompt``：调 Strata（``LLMApi.generate_text``；失败时它自己开手动窗口）；
    回答空 → 用本地模板。最后一律补上肖像规则（``PORTRAIT_RULES``），不靠模型记得。
 4. ``request_image``：打开 LLM 手动窗口（``cli_kind="text_image"``）：显示提示词；「自动 CLI」开着时
-   自动用 Grok Imagine 文生图，成功就关窗；失败 / 不自动时人可以把图贴进「返回的图」再按确定。
+   自动用 Gemini 文生图，成功就关窗；失败 / 不自动时人可以把图贴进「返回的图」再按确定。
+   ComfyUI 选项将同一提示词交给 Qwen 文生图工作流。
 5. ``save_portrait``：存成这一位的肖像（``apply_portrait_choice``：原来的先改名 .bak 备份）。
 
 纯函数 + 可注入的 ``llm``，测试里用假的，不碰网络和 Chrome。
@@ -217,18 +218,19 @@ def write_portrait_prompt(body: str, scenes, *, setting: str = "", style: str = 
             "descriptions": descriptions, "system": system, "user": user}
 
 
-def request_image(prompt: str, *, llm=None, account: str = ""):
-    """LLM 手动窗口（文生图）：自动 CLI 用 Grok Imagine 出图；不行就人贴图。返回 PIL Image 或 None。"""
+def request_image(prompt: str, *, llm=None, account: str = "", images=None):
+    """LLM 手动窗口（文生图）：自动 CLI 用 Gemini 出图；不行就人贴图。返回 PIL Image 或 None。"""
     if llm is None:
         from utility.llm_api import LLMApi
 
         llm = LLMApi()
     from utility.llm_api import TEXT_IMAGE_CLI_KIND
 
-    extra = {"image_backend": "grok"}
+    extra = {"image_backend": "gemini"}
     if account:
         extra["chrome_account"] = account
-    resp = llm.show_manual_window(prompt, "", cli_kind=TEXT_IMAGE_CLI_KIND, extra=extra)
+    kwargs = {"images": images} if images else {}
+    resp = llm.show_manual_window(prompt, "", cli_kind=TEXT_IMAGE_CLI_KIND, extra=extra, **kwargs)
     return resp if resp is not None and hasattr(resp, "save") else None
 
 
@@ -252,7 +254,7 @@ def save_portrait(img, dest: str) -> str:
 
 
 def generate_portrait(body: str, scenes, dest: str, *, setting: str = "", style: str = "", ratio="",
-                      llm=None, image_llm=None, status=None) -> dict:
+                      llm=None, image_llm=None, status=None, backend: str = "gemini", fyi: str = "") -> dict:
     """整个流程。返回 {"ok", "path", "prompt", "source", "error"}。在后台线程里跑也可以（手动窗口会转到主线程）。"""
     def say(msg):
         if callable(status):
@@ -265,12 +267,27 @@ def generate_portrait(body: str, scenes, dest: str, *, setting: str = "", style:
     if not person_key(body) or not dest:
         out["error"] = "先填好这一位的 性别/年龄/族裔/名字。"
         return out
+    if backend not in ("gemini", "comfyui", "moss"):
+        out["error"] = f"未知肖像生成后端：{backend}"
+        return out
     say("Strata 写肖像提示词 …")
     req = write_portrait_prompt(body, scenes, setting=setting, style=style, ratio=ratio, llm=llm)
-    out["prompt"], out["source"] = req["prompt"], req["source"]
-    say("Grok 生成肖像 …")
+    fyi = (fyi or "").strip()
+    prompt = f"{fyi}\n\n{req['prompt']}" if fyi else req["prompt"]
+    out["prompt"], out["source"] = prompt, req["source"]
     try:
-        img = request_image(req["prompt"], llm=image_llm)
+        if backend == "comfyui":
+            from utility.sd_image_processor import generate_image_qwen_portrait
+
+            say("ComfyUI Qwen 生成肖像 …")
+            img = generate_image_qwen_portrait(prompt, status=say)
+        elif backend == "moss":
+            from utility.sd_image_processor import generate_image_moss_portrait
+
+            img = generate_image_moss_portrait(prompt, status=say)
+        else:
+            say("Gemini 生成肖像 …")
+            img = request_image(prompt, llm=image_llm)
     except Exception as exc:  # noqa: BLE001
         out["error"] = f"生成图片失败：{exc}"
         return out
@@ -284,6 +301,33 @@ def generate_portrait(body: str, scenes, dest: str, *, setting: str = "", style:
         return out
     out["ok"] = bool(out["path"])
     return out
+
+
+def edit_portrait(source: str, dest: str, *, fyi: str, backend: str, image_llm=None) -> dict:
+    """Edit the chosen reference and save the result as the actor's portrait."""
+    fyi = (fyi or "").strip()
+    if not source or not os.path.isfile(source) or not dest or not fyi:
+        return {"ok": False, "error": "修改肖像需要原图和 FYI。"}
+    prompt = (
+        f"{fyi}\n\n以提供的肖像为底图，只按以上要求修改。"
+        "保持同一个人的面部特征和身份，保留没有要求修改的细节，只输出一张完整肖像。"
+    )
+    try:
+        if backend == "gemini":
+            img = request_image(prompt, llm=image_llm, images=[source])
+        elif backend in ("moss", "comfyui"):
+            from utility.sd_image_processor import generate_image_moss_edit, generate_image_qwen_edit
+
+            edit = generate_image_moss_edit if backend == "moss" else generate_image_qwen_edit
+            img = edit(prompt, [source], adapt=False)
+        else:
+            return {"ok": False, "error": f"未知肖像修改后端：{backend}"}
+        if img is None:
+            return {"ok": False, "error": "没有收到修改后的图片。"}
+        path = save_portrait(img, dest)
+        return {"ok": bool(path), "path": path}
+    except Exception as exc:
+        return {"ok": False, "error": f"修改肖像失败：{exc}"}
 
 
 def run_in_background(widget, job, on_done, poll_ms: int = 150) -> None:

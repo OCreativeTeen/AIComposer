@@ -58,12 +58,19 @@ def open_ref_image_review(parent, scene: dict, on_pick=None, *, title: str = "�
     paths = review_paths(scene)
     if not paths:
         return False
-    state = {"i": 0, "photo": None}
+    state = {"i": 0}
+    parent_x = parent.winfo_rootx()
+    screen_width = parent.winfo_screenwidth()
+    screen_height = parent.winfo_screenheight()
+    # Fit beside STORY when there is enough space, otherwise overlap its left edge.
+    width = min(960, max(360, parent_x - 44), screen_width - 44)
+    height = min(640, max(120, screen_height - 160))
     win = tk.Toplevel(parent)
+    win.withdraw()
     win.title(title)
     win.transient(parent)
-    head = tk.StringVar()
-    ttk.Label(win, textvariable=head).pack(anchor=tk.W, padx=10, pady=(8, 4))
+    head = tk.StringVar(master=win)
+    ttk.Label(win, textvariable=head, wraplength=width).pack(anchor=tk.W, padx=10, pady=(8, 4))
     img_lbl = ttk.Label(win)
     img_lbl.pack(padx=10, pady=4)
     bar = ttk.Frame(win)
@@ -77,14 +84,15 @@ def open_ref_image_review(parent, scene: dict, on_pick=None, *, title: str = "�
         try:
             from PIL import Image, ImageTk
 
-            im = Image.open(p)
-            im = im.convert("RGB") if im.mode not in ("RGB", "RGBA") else im
-            im.thumbnail((960, 640))
-            state["photo"] = ImageTk.PhotoImage(im)
-            img_lbl.configure(image=state["photo"], text="")
+            with Image.open(p) as original:
+                im = original.convert("RGBA" if "A" in original.getbands() else "RGB")
+            im.thumbnail((width, height), Image.Resampling.LANCZOS)
+            # Tk keeps an image name only. The label must own the Python image.
+            img_lbl.photo = ImageTk.PhotoImage(im, master=win)
+            img_lbl.configure(image=img_lbl.photo, text="")
         except Exception as exc:  # noqa: BLE001
-            state["photo"] = None
-            img_lbl.configure(image="", text=f"打不开图片：{exc}")
+            img_lbl.photo = None
+            img_lbl.configure(image="", text=f"打不开图片：{exc}", wraplength=width)
         if len(paths) > 1:
             pick_btn.configure(state=(tk.DISABLED if i == 0 else tk.NORMAL))
 
@@ -112,5 +120,11 @@ def open_ref_image_review(parent, scene: dict, on_pick=None, *, title: str = "�
     ttk.Button(bar, text="关闭", command=win.destroy).pack(side=tk.RIGHT)
     win.bind("<Escape>", lambda _e: win.destroy())
     _show()
+    win.update_idletasks()
+    x = max(8, min(parent_x - win.winfo_reqwidth() - 12, screen_width - win.winfo_reqwidth() - 16))
+    center_y = parent.winfo_rooty() + parent.winfo_height() // 2
+    y = max(8, min(center_y - win.winfo_reqheight() // 2, screen_height - win.winfo_reqheight() - 48))
+    win.geometry(f"+{x}+{y}")
+    win.deiconify()
     win.focus_set()
     return True

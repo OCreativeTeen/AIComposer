@@ -71,33 +71,14 @@ def _story_scene_list(video_detail: dict, scene_ui: dict) -> list:
 
 
 def _story_avatar_dir(video_detail: dict) -> str:
-    """这一条有项目时用项目的 avatar 目录（没有就建），人物形象图存在这里；没有项目返回 ""（调用方退到 avatar/story）。
-
-    项目刚建好时，这个故事人物先前贴在 avatar/story 里的图复制进项目 avatar（原图留着，别的故事可能同名）。
-    """
-    try:
-        pid = (project_manager.list_json_row_workflow_pid(video_detail) or "").strip()
-    except Exception:  # noqa: BLE001
-        pid = ""
+    """Use the linked project's portrait folder when one exists."""
+    pid = project_manager.list_json_row_workflow_pid(video_detail)
     if not pid:
         return ""
-    d = os.path.join(config.get_project_path(pid), "avatar")
     try:
-        os.makedirs(d, exist_ok=True)
+        return config.get_project_avatar_path(pid)
     except OSError:
         return ""
-    try:
-        from utility.story_portraits import adopt_story_portraits
-
-        pp = video_detail.get(project_manager.PROJECT_PROFILE_KEY) if isinstance(video_detail, dict) else None
-        texts = [video_detail.get("story_actors") if isinstance(video_detail, dict) else ""]
-        if isinstance(pp, dict):
-            texts.append(pp.get("story_actors"))
-        for src, dest in adopt_story_portraits(d, texts):
-            print(f"[portrait] 故事人物图复制进项目: {os.path.basename(src)} -> {dest}")
-    except Exception as exc:  # noqa: BLE001
-        print(f"[portrait] 故事人物图没有复制进项目: {exc}")
-    return d
 
 
 def _story_setting_place(video_detail: dict) -> tuple[str, str]:
@@ -4113,7 +4094,7 @@ class SceneEditorImpl:
                             text, people = result["v"]
                             _cp.remember_cast(video_detail, people)
                             if panel is not None:
-                                panel.set_text(text)  # 人物栏 on_change 会存进这一条（连 cast_history）
+                                panel.set_text(panel.cast_with_portrait_fyi(text))  # 人物栏 on_change 会存进这一条（连 cast_history）
                             else:
                                 video_detail["story_actors"] = text
                                 try:
@@ -4569,8 +4550,10 @@ class SceneEditorImpl:
                             print(f"演员栏：读场景演员失败 {exc}")
                             return
                         panel = scene_ui.get("actor_panel")
-                        if text and panel is not None and text != panel.get_text():
-                            panel.set_text(text)
+                        if text and panel is not None:
+                            text = panel.cast_with_portrait_fyi(text)
+                            if text != panel.get_text():
+                                panel.set_text(text)
 
                     def _drop_speaker(speaking: str, pos: int) -> str:
                         """删掉 <pos> 说的话；后面的 <N> / <Ns> 往前挪一位。"""

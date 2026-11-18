@@ -2,7 +2,7 @@
 """t443u: 人物窗共用的部件（魔法工作流「人物」窗 wf_actors._open_portrait_dialog 和 STORY 预览的人物窗都用这一份）。
 
 - PersonEditBlock：性别 / 年龄 / 民族 / 名字 一行，下一行「括号描述」（可写）。
-- PortraitBrowser：最上面的大图；左右键翻候选肖像（第 0 张 = 这一位现在的肖像），不换人。
+- PortraitBrowser：最上面的大图；Alt+左／右翻候选肖像（第 0 张 = 这一位现在的肖像），不换人。
 """
 from __future__ import annotations
 
@@ -86,17 +86,28 @@ class PersonEditBlock(ttk.Frame):
             v.trace_add("write", _cb)
 
 
-def focus_in_text_field(win) -> bool:
-    """焦点在输入框 / 下拉框里（左右键是移光标）。"""
+def choose_portrait_backend(parent) -> tuple[str, str] | None:
+    """Return the selected backend and its label."""
+    from gui.choice_dialog import askchoice
+
+    had_grab = parent.grab_current() == parent
     try:
-        focus = win.focus_get()
-    except (KeyError, tk.TclError):
-        return False
-    return isinstance(focus, (tk.Entry, ttk.Entry, ttk.Combobox, tk.Text, tk.Spinbox))
+        picked = askchoice(
+            "选择肖像生成方式",
+            [("gemini", "Gemini"), ("comfyui", "ComfyUI（Qwen）")],
+            parent=parent,
+        )
+    finally:
+        if had_grab and parent.winfo_exists():
+            parent.grab_set()
+    if picked is None:
+        return None
+    label, backend = picked
+    return backend, label
 
 
 class PortraitBrowser:
-    """最上面的大图 + 一行说明。左右键翻：第 0 张 = 这一位现在的肖像，后面是候选图。不换人。"""
+    """最上面的大图 + 一行说明。Alt+左／右翻：第 0 张 = 这一位现在的肖像，后面是候选图。不换人。"""
 
     def __init__(self, image_label, caption_var, size=(480, 560)):
         self.label = image_label
@@ -133,7 +144,7 @@ class PortraitBrowser:
     def show(self) -> None:
         path = self.picked() or (self.current if self.pos < 0 else "")
         n = len(self.items)
-        more = f"    ← → 翻 {n} 张候选（{self.source}）" if n else "    （没有候选图）"
+        more = f"    Alt+←／→ 翻 {n} 张候选（{self.source}）" if n else "    （没有候选图）"
         if self.pos < 0:
             text = ("现在的肖像：" + os.path.basename(self.current)) if self.current else self.empty_text
             self.caption.set(text + more)
@@ -155,3 +166,75 @@ class PortraitBrowser:
         except Exception:  # noqa: BLE001
             self.photo = None
             self.label.configure(image="", text=os.path.basename(path))
+
+
+def choose_portrait_action(parent, *, has_image, can_process):
+    """Collect an explicit action, backend and optional portrait instructions."""
+    from tkinter import messagebox
+
+    dialog = tk.Toplevel(parent)
+    dialog.title("肖像处理")
+    dialog.transient(parent)
+    panel = ttk.Frame(dialog, padding=12)
+    panel.pack(fill="both", expand=True)
+    action = tk.StringVar(dialog, "edit" if can_process and has_image else
+                          "generate" if can_process else "delete")
+    backend = tk.StringVar(dialog, "gemini")
+    labels = {"gemini": "Gemini", "moss": "ComfyUI MOSS", "comfyui": "ComfyUI Qwen Image Editor"}
+    result = None
+    options = ttk.Frame(panel)
+    options.pack(anchor="w")
+    for value, label, enabled in (
+        ("generate", "生成肖像", can_process),
+        ("edit", "修改肖像", can_process and has_image),
+        ("delete", "删除肖像", True),
+    ):
+        button = ttk.Radiobutton(options, text=label, value=value, variable=action)
+        button.pack(side="left", padx=(0, 12))
+        if not enabled:
+            button.state(["disabled"])
+    providers = ttk.LabelFrame(panel, text="生图后端", padding=6)
+    providers.pack(fill="x", pady=8)
+    radios = []
+    for value, label in labels.items():
+        radio = ttk.Radiobutton(providers, text=label, value=value, variable=backend)
+        radio.pack(side="left", padx=4)
+        radios.append(radio)
+    ttk.Label(panel, text="FYI（例如：把现代衣服换成明代官服）").pack(anchor="w")
+    instructions = tk.Text(panel, width=56, height=3, wrap="word")
+    instructions.pack(fill="x")
+
+    def refresh(*_):
+        disabled = action.get() == "delete"
+        for radio in radios:
+            radio.state(["disabled" if disabled else "!disabled"])
+        instructions.configure(state="disabled" if disabled else "normal")
+
+    def confirm():
+        nonlocal result
+        task = action.get()
+        fyi = instructions.get("1.0", "end-1c").strip()
+        if task == "edit" and not fyi:
+            messagebox.showwarning("肖像处理", "请在 FYI 写明要修改的内容。", parent=dialog)
+            instructions.focus_set()
+            return
+        if task == "delete" and not messagebox.askyesno("肖像处理", "删除当前人物的已存肖像？", parent=dialog):
+            return
+        result = (task, backend.get(), labels[backend.get()], fyi)
+        dialog.destroy()
+
+    buttons = ttk.Frame(panel)
+    buttons.pack(anchor="e", pady=(8, 0))
+    ttk.Button(buttons, text="确定", command=confirm).pack(side="left", padx=4)
+    ttk.Button(buttons, text="取消", command=dialog.destroy).pack(side="left")
+    action.trace_add("write", refresh)
+    refresh()
+    dialog.bind("<Escape>", lambda _: dialog.destroy())
+    dialog.grab_set()
+    dialog.focus_set()
+    try:
+        parent.wait_window(dialog)
+    finally:
+        if parent.winfo_exists():
+            parent.grab_set()
+    return result

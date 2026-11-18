@@ -2147,6 +2147,11 @@ def get_media_path(pid: str, channel: str | None = None) -> str:
     os.makedirs(path, exist_ok=True)
     return path
 
+def get_project_avatar_path(pid: str, channel: str | None = None) -> str:
+    """Project-local portraits are stored alongside the other project media."""
+    return os.path.join(get_media_path(pid, channel), "avatar")
+
+
 def get_effect_path() -> str:
     """获取视频文件路径"""
     path = f"{BASE_MEDIA_PATH}/effect"

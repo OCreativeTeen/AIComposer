@@ -16,7 +16,7 @@ DLG = Path(ROOT, "gui/picture_prompt_dialog.py").read_text(encoding="utf-8").rep
 def _module_ns():
     """只取模块级的后端常量和 picture_edit_backend / _clean_choice，不导入 tkinter / config。"""
     tree = ast.parse(DLG)
-    want = {"_DEFAULT_CHOICE", "PICTURE_EDIT_BACKENDS", "DEFAULT_PICTURE_EDIT_BACKEND", "COMFY_PICTURE_BACKENDS",
+    want = {"_DEFAULT_CHOICE", "PICTURE_CONTENT_CHOICES", "PICTURE_EDIT_BACKENDS", "DEFAULT_PICTURE_EDIT_BACKEND", "COMFY_PICTURE_BACKENDS",
             "picture_edit_backend", "_clean_choice"}
     parts = []
     for node in tree.body:
@@ -25,8 +25,8 @@ def _module_ns():
         elif isinstance(node, ast.FunctionDef) and node.name in want:
             parts.append(ast.get_source_segment(DLG, node))
     cp = types.SimpleNamespace(
-        SLIDE_FLOW_ACTOR_OVERRIDES=(("不换", ""),), PICTURE_FLOW_TASK_CHOICES=(("keep", ""),),
-        PICTURE_FLOW_TEXT_CHOICES=(("keep", ""),), SLIDE_FLOW_NARRATIVE_CHOICES=(("narration", ""),),
+        STORY_STYLE_CHOICES=(("podcast", "播客"), ("story_speak", "故事对话"), ("story_act", "故事表演")),
+        PICTURE_FLOW_TEXT_CHOICES=(("keep", ""),),
     )
     slots = types.ModuleType("utility.scene_image_slots")
     slots.IMAGE_CHOICE_KEYS = ("clip_image",)
@@ -67,6 +67,45 @@ class BackendChoiceTest(unittest.TestCase):
         self.assertEqual(cc({"backend": "minimax"})["backend"], "qn")
 
 
+    def test_legacy_narrative_does_not_select_picture_content(self):
+        clean = self.ns["_clean_choice"]
+        self.assertEqual(clean({"narrative": "tech"})["content_mode"], "keep")
+        self.assertEqual(clean({"narrative": "exec"})["content_mode"], "keep")
+        self.assertEqual(clean({"content_mode": "story_act"})["content_mode"], "story_act")
+        for task in ("keep", "restyle", "extract"):
+            self.assertNotIn("task", clean({"task": task}))
+
+
+class PictureContentPromptTest(unittest.TestCase):
+    def test_style_only_preserves_cast_and_does_not_apply_scene_text(self):
+        import config_prompt
+
+        prompt, _ = config_prompt.build_picture_content_edit_prompt(
+            {"visual": "scene-only text"}, [{"role": "host", "name": "Host", "image_no": 2}],
+            content_mode="keep", visual_style="Realistic", scene_style="梦幻 (Dream)",
+        )
+        self.assertIn("same people, identities, poses, action and objects", prompt)
+        self.assertIn("Scene style / 场景风格: Dream", prompt)
+        self.assertNotIn("scene-only text", prompt)
+        self.assertNotIn("portrait of", prompt)
+
+    def test_cast_edit_only_shows_host_with_portrait(self):
+        import config_prompt
+
+        rows = [{"role": "host", "name": "woman/mature/chinese/Host", "image_no": 0},
+                {"role": "person", "name": "man/mature/chinese/Guest", "image_no": 2}]
+        for backend, ref in (("qn", "Picture"), ("moss", "image"), ("", "Image")):
+            for mode in ("podcast", "story_speak", "story_act"):
+                args = dict(content_mode=mode, visual_style="Realistic", backend=backend)
+                prompt, _ = config_prompt.build_picture_content_edit_prompt({}, rows, **args)
+                self.assertIn("Keep any narration off-screen", prompt)
+                self.assertIn(f"{ref} 2 is the portrait of Guest", prompt)
+                self.assertNotIn("portrait of Host", prompt)
+                visible = [dict(rows[0], image_no=3), rows[1]]
+                prompt, _ = config_prompt.build_picture_content_edit_prompt({}, visible, **args)
+                self.assertIn(f"{ref} 3 is the portrait of Host", prompt)
+
+
 class DialogWiringTest(unittest.TestCase):
     def test_backend_var_saved_and_row_hidden_for_portrait(self):
         self.assertIn('backend_var = tk.StringVar(value=picture_edit_backend(last.get("backend")))', DLG)
@@ -77,7 +116,7 @@ class DialogWiringTest(unittest.TestCase):
         self.assertIn("for _v, _t in PICTURE_EDIT_BACKENDS:", DLG)
 
     def _on_submit(self, backend, mode="modify", picked=("grok", "Profile 1")):
-        body = DLG.split("    def on_submit(scope: str = \"scene\") -> None:", 1)[1].split("\n    def ", 1)[0]
+        body = DLG.split("    def on_submit(scope: str = \"scene\") -> None:", 1)[1].split("\n    if mode != \"modify\":", 1)[0]
         ns = _module_ns()
         self.addCleanup(ns["_restore"])
         calls = []
@@ -119,8 +158,7 @@ class ComfyPathTest(unittest.TestCase):
     def test_comfy_paths_exist_for_every_edit_type(self):
         go = DLG.split("    def on_go(", 1)[1].split("\n    def on_submit", 1)[0]
         self.assertIn("comfy = config_prompt.comfy_backend(backend)", go)
-        for call in ("build_comfy_cover_step_prompt", "build_comfy_cast_fix_prompt",
-                     "build_comfy_picture_edit_prompt", "build_comfy_upscale_prompt"):
+        for call in ("build_comfy_cover_step_prompt", "build_picture_content_edit_prompt", "build_comfy_upscale_prompt"):
             self.assertIn(call + "(", go)
         flows = Path(ROOT, "gui/workflow/wf_prompt_flows.py").read_text(encoding="utf-8")
         self.assertIn("generate_image_qwen_edit(", flows)

@@ -1127,9 +1127,8 @@ class FinalizePublishMixin:
         self.workflow.save_scenes_to_json()
         self.refresh_gui_scenes()
 
-    def _load_project_look_into_controls(self):
+    def _load_project_look_into_controls(self, pc):
         """字体和风格记在项目上，不跟某一场走。"""
-        pc = project_manager.PROJECT_CONFIG or {}
         font_key = (pc.get("title_font") or pc.get("language") or "").strip()
         if font_key not in config.FONT_LIST:
             font_key = "zh" if "zh" in config.FONT_LIST else next(iter(config.FONT_LIST))
@@ -1147,7 +1146,8 @@ class FinalizePublishMixin:
         scene_style = config_prompt.normalize_scene_style(pc.get("scene_style"))
         self.scene_style.set(scene_style or config_prompt.SCENE_STYLE_LABELS[0])
         if hasattr(self, "story_style"):
-            self.story_style.set(config_prompt.story_style_label(config_prompt.project_story_style()))
+            scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
+            self.story_style.set(config_prompt.story_style_label(config_prompt.scene_story_style(scene)))
         region = (pc.get("setting_region") or "").strip()
         if region not in config_prompt.SETTING_PLACES:
             region = ""
@@ -1194,6 +1194,8 @@ class FinalizePublishMixin:
 
     def _save_project_look(self, event=None):
         """把字体、风格写回项目配置。"""
+        if getattr(self, "_loading_config", False):
+            return
         pc = project_manager.PROJECT_CONFIG
         if not isinstance(pc, dict):
             return
@@ -1214,12 +1216,6 @@ class FinalizePublishMixin:
         scene_style = config_prompt.normalize_scene_style(self.scene_style.get())
         if (pc.get("scene_style") or "") != scene_style:
             pc["scene_style"] = scene_style
-            changed = True
-        story_style = config_prompt.normalize_story_style(self.story_style.get()) if hasattr(self, "story_style") else ""
-        if story_style:
-            project_manager.remember_story_style(story_style)
-        if story_style and pc.get("story_style") != story_style:
-            pc["story_style"] = story_style
             changed = True
         region = (self.setting_region.get() or "").strip()
         era = (self.setting_era.get() or "").strip()

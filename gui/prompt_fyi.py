@@ -165,7 +165,7 @@ def pack_fyi_note(parent, *, history=None, initial_text: str = "", pady=(8, 0),
     return box, get_text, include_var, get_history
 
 def pack_background_block(parent, region: str, era: str, person: str, *, style: str = "", form: str = "", actor_var=None,
-                          initial: bool = True, pady=(8, 0), wrap: int = 560, compact: bool = False):
+                          initial: bool = True, pady=(8, 0), wrap: int = 560, compact: bool = False, scene_style=None):
     """背景三行块。勾选框只管前两行（地域 · 时代、人物）；第三行灰字是始终写入的画面风格。
 
     t376u: ``compact=True``（生场视频）= 窄版：括号说明、场景风格各自折到下一行，宽度约为原来一半。
@@ -205,7 +205,7 @@ def pack_background_block(parent, region: str, era: str, person: str, *, style: 
         _gray()
     gray = {"foreground": "gray40", "justify": tk.LEFT}
     always = "始终写入：画面风格 " + ((style or "").strip() or "（未选）")
-    scene = config_prompt.scene_style_short()  # ??????????????
+    scene = config_prompt.scene_style_short(scene_style)  # ??????????????
     if compact:  # t376u: 画面风格 / 场景风格各占一行
         st = (style or "").strip() or "（未选）"
         if " (" in st:  # 「三维卡通 (Pixar-Art-Cartoon)」：英文名也折到下一行

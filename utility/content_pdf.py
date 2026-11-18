@@ -262,49 +262,80 @@ def _style_or_current(style) -> str:
         return ""
 
 
-def actor_portrait_path(role: str, name: str, avatar_dir: str = "", style: str | None = None) -> str:
-    """同 ``wf_actors._actor_entry_portrait``：讲员在 config.AVATAR_PATH，人物在项目 avatar 目录。找不到返回 ""。"""
+def _portrait_stem_variants(stem: str) -> tuple[str, ...]:
     import config
 
-    name = (name or "").strip()
-    if not name:
+    return tuple(dict.fromkeys((stem, config.chinese_convert(stem, "zh"), config.chinese_convert(stem, "tw"))))
+
+
+def actor_portrait_has_backup(folder: str, stem: str) -> bool:
+    if not os.path.isdir(folder):
+        return False
+    prefixes = tuple(f"{variant}.bak".lower() for variant in _portrait_stem_variants(stem))
+    return any(name.lower().startswith(prefixes) for name in os.listdir(folder))
+
+
+def find_actor_portrait_in(root: str, stem: str, style: str, *, local_first=False) -> str:
+    if not root or not stem:
         return ""
-    style = _style_or_current(style)
-    if role == "host":
-        # 讲员：avatar/<风格>/ → avatar/Realistic/ → avatar/，每一层先全名、再前三段。
-        names = [name]
-        bits = [b for b in name.split("/") if b]
-        if len(bits) >= 3:
-            names.append("/".join(bits[:3]))
-        return config.find_avatar_png([portrait_stem(n) for n in names], style)
-    # 项目人物：<项目>/avatar/<风格>/ → <项目>/avatar/ → 故事预览存图的 avatar/story/<风格>/ → avatar/story/。
-    # （故事预览里项目还没有 avatar 目录时，人物图贴进 AVATAR_PATH/story；不退到通用头像库。）
+    import config
+    from utility.portrait_candidates import match_style_folder
+
+    folder = match_style_folder(root, config.visual_style_token(style))
+    styled = os.path.join(root, folder) if folder else ""
+    roots = (root, styled) if local_first else (styled, root)
+    stems = _portrait_stem_variants(stem)
+    return next((path for directory in roots if directory for variant in stems
+                 if (path := config.find_image_by_stem(directory, variant))), "")
+
+
+def project_avatar_folders(avatar_dir: str) -> list[str]:
+    if not avatar_dir:
+        return []
+    parent = os.path.dirname(os.path.normpath(avatar_dir))
+    if os.path.basename(parent).lower() == "media":
+        return [avatar_dir, os.path.join(os.path.dirname(parent), "avatar")]
+    return [avatar_dir]
+
+
+def actor_portrait_path(role: str, name: str, avatar_dir: str = "", style: str | None = None) -> str:
+    """Look up the project override before legacy and shared portraits."""
+    import config
+    from utility.actor_edit_fields import split_actor_edit_body
+
+    name, _ = split_actor_edit_body(name)
     stem = portrait_stem(name)
     if not stem:
         return ""
-    token = config.visual_style_token(style)
-    story_dir = os.path.join(config.AVATAR_PATH, "story")
-    folders = []
-    for base in ([avatar_dir] if avatar_dir else []) + [story_dir]:
-        folders += ([os.path.join(base, token)] if token else []) + [base]
-    for folder in folders:
-        path = config.find_image_by_stem(folder, stem)  # .png / .jpg / .jpeg / .webp，.png 优先
+    style = _style_or_current(style)
+    for folder in project_avatar_folders(avatar_dir):
+        path = find_actor_portrait_in(folder, stem, style, local_first=True)
         if path:
             return path
-    return ""
+        if actor_portrait_has_backup(folder, stem):
+            return ""
+    if role == "host":
+        names = [name]
+        bits = [bit for bit in name.split("/") if bit]
+        if len(bits) >= 3:
+            names.append("/".join(bits[:3]))
+        return config.find_avatar_png([portrait_stem(value) for value in names], style)
+    return find_actor_portrait_in(os.path.join(config.AVATAR_PATH, "story"), stem, style)
 
 
 def actor_portrait_dest(role: str, name: str, avatar_dir: str = "", style: str | None = None) -> str:
-    """粘贴肖像写入的路径：讲员 ``avatar/<风格>/<stem>.png``，项目人物 ``<项目>/avatar/<stem>.png``。"""
+    """Choose a project-local destination when the caller supplies one."""
     import config
 
-    name = (name or "").strip()
+    from utility.actor_edit_fields import split_actor_edit_body
+
+    name, _ = split_actor_edit_body(name)
     if not name:
         return ""
     stem = portrait_stem(name)
     if not stem:
         return ""
-    if role == "host":
+    if role == "host" and len(project_avatar_folders(avatar_dir)) < 2:
         folder = config.avatar_style_dest_dir(_style_or_current(style))
         os.makedirs(folder, exist_ok=True)
         return os.path.join(folder, stem + ".png")

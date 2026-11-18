@@ -1,3 +1,3 @@
-NO SUBTITLES: subtitles / captions mean the speaking content (dialogue, narration, self-talk); it is heard as voice only and is never written on screen, in any language. This is not about text already in the image. （字幕 = 讲话内容，只用声音，不上屏；不是图片里已有的文字。）
+NO SUBTITLES: MOST IMPORTANT / CRITICAL RULE — Do not add subtitles or captions in any language. Dialogue and narration are audio only. Never display their words, translations, or automatic captions in the video. 【最重要的规则】禁止在视频中添加任何语言的字幕。对白和旁白只通过声音呈现，严禁将原话、译文或自动字幕显示在画面上。
 
 integrated_multimodal_description: x

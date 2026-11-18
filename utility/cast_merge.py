@@ -117,21 +117,23 @@ def _same_stem(a: str, b: str) -> bool:
     return na == nb
 
 
-def merge_portrait_files(paths, dest: str) -> dict:
+def merge_portrait_files(paths, dest: str, *, preferred: str = "", fallback: bool = True) -> dict:
     """t281: 合并时的肖像。``paths`` = 被并的人现在的肖像（第一个选中的在前；没有的写 ""），``dest`` = 合并后这一位的肖像。
 
-    留第一个选中的人的；他没有就用后面第一个有的 → 复制成 dest（dest 原来有别的图先 .bakN）。
+    优先用显式选的 preferred，否则用第一个人的肖像。fallback 允许取后面第一个有图的人。
+    复制到 dest，已有肖像先用 .bakN 备份。
     其他人的肖像（包括被用掉的那张原图，只要它不是 dest）都改名 .bakN 备份，一张都不删。
     返回 {"kept": 用的哪张, "dest": 写好的路径, "backups": [备份]}。"""
     import os
 
     from utility.portrait_candidates import apply_portrait_choice, backup_existing
 
-    have = [p for p in (paths or []) if p and os.path.isfile(p)]
+    paths = list(paths or [])
+    have = [p for p in paths if p and os.path.isfile(p)]
     out = {"kept": "", "dest": "", "backups": []}
-    if not have or not dest:
+    keep = preferred or (have[0] if fallback and have else (paths[0] if paths else ""))
+    if not keep or not dest:
         return out
-    keep = have[0]
     out["kept"] = keep
     out["dest"] = keep if _same_stem(keep, dest) else apply_portrait_choice(keep, dest)
     for p in have:

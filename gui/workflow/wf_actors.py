@@ -19,7 +19,7 @@ from utility.actor_edit_fields import (
     ACTOR_GENDERS as _ACTOR_GENDERS,
     ACTOR_RACES as _ACTOR_RACES,
     actor_edit_combo_values,
-    actor_paren_is_motion,
+    clean_actor_note,
     format_actor_edit_fields,
     parse_actor_edit_fields,
 )
@@ -85,14 +85,16 @@ class ActorsMixin:
         self._actor_buttons = []
         self._actor_drag_index = None
         self._actor_drag_moved = False
-        if not entries:
-            ttk.Label(row, text="（没有人物）").pack(side=tk.TOP, anchor=tk.W)
         for entry in entries:
-            if entry.get("role") == "host" and project_manager.actor_is_absent(entry.get("body") or ""):
+            if project_manager.actor_is_absent(entry.get("body") or ""):
                 continue
             self._pack_actor_button(row, entry)
         # t164u: 固定 4 行（一场最多 4 个说话人），一个人一行
-        shown = len(self._actor_buttons) + (0 if entries else 1)
+        if not self._actor_buttons:
+            empty = ttk.Label(row, text="（没有人物 · 双击添加）", cursor="hand2")
+            empty.pack(side=tk.TOP, anchor=tk.W)
+            empty.bind("<Double-Button-1>", self._add_actor_to_empty_scene)
+        shown = max(1, len(self._actor_buttons))
         self._actor_fillers = []
         for _ in range(max(0, ACTOR_ROWS - shown)):
             filler = tk.Frame(row, height=self._actor_row_height())
@@ -102,6 +104,19 @@ class ActorsMixin:
             row._actor_fit_bound = True
             row.bind("<Configure>", lambda _e: self._fit_actor_labels(), add="+")
         self._fit_actor_labels()
+
+    def _add_actor_to_empty_scene(self, _event=None) -> str:
+        scene = self.workflow.get_scene_by_index(self.current_scene_index)
+        if not isinstance(scene, dict):
+            return "break"
+        picked = askchoice("增加人物", [("person", "增加人物"), ("host", "增加讲员")], self.root)
+        if picked and picked[1] == "host":
+            self._review_actor_host()
+        elif picked:
+            body = self._ask_manual_person(self.root)
+            if body:
+                self._replace_opened_actor(None, "person", body)
+        return "break"
 
     def _actor_row_height(self) -> int:
         try:
@@ -160,14 +175,13 @@ class ActorsMixin:
 
     def _pack_actor_button(self, row, entry: dict) -> None:
         body = (entry.get("body") or "").strip()
-        base, motion = project_manager.split_actor_motion(body)
-        # t164u: 一行显示这个人的完整原文（和 actor 里存的一样）
+        base, _motion = project_manager.split_actor_motion(body)
         # t279: 编号只显示短的：人物N → N，讲员 → H（存的 actor 文字、<N> 都不变）
         sid = project_manager.actor_display_id(entry)
         if entry.get("role") == "host":
-            text = f"H：{body}" if base else "H"
+            text = f"H：{base}" if base else "H"
         else:
-            text = f"{sid}：{body}" if sid else body
+            text = f"{sid}：{base}" if sid else base
         # 可以 Tab / 点一下获得焦点（蓝框 + 浅蓝底），再按 Delete / BackSpace 删除。
         chip = tk.Frame(
             row, bg="white", relief="sunken", bd=1, cursor="fleur", takefocus=1,
@@ -403,12 +417,7 @@ class ActorsMixin:
         if project_manager.actor_is_absent(body):
             return ""
         if entry.get("role") == "host":
-            # 讲员：avatar/<风格>/ → avatar/Realistic/ → avatar/，每一层先全名、再前三段（同 actor.pdf）。
-            names = [body]
-            bits = [part for part in body.split("/") if part]
-            if len(bits) >= 3:
-                names.append("/".join(bits[:3]))
-            return config.find_avatar_png([self._portrait_stem(n) for n in names], self._portrait_style())
+            return self._narrator_portrait_path(body)
         return self._person_portrait_path(body)
 
     def _portrait_style(self) -> str:
@@ -523,24 +532,16 @@ class ActorsMixin:
         return dest
 
     def _narrator_portrait_path(self, name: str) -> str:
-        """voices.json 的 name 把 / 换成 _：avatar/<风格>/ → avatar/Realistic/ → avatar/ 里的 png。"""
-        stem = WorkflowGUI._portrait_stem(name)
-        if not stem:
-            return ""
-        return config.find_avatar_png([stem], self._portrait_style())
+        from utility.content_pdf import actor_portrait_path
+
+        return actor_portrait_path("host", name, self._project_avatar_dir(), self._portrait_style())
 
     def _narrator_portrait_dest(self, name: str) -> str:
-        """讲员贴图存到 avatar/<当前风格>/（不动根目录和其他风格的图）。"""
-        stem = self._portrait_stem(name)
-        if not stem:
-            return ""
-        folder = config.avatar_style_dest_dir(self._portrait_style())
-        os.makedirs(folder, exist_ok=True)
-        return os.path.join(folder, stem + ".png")
+        return self._person_portrait_dest(name)
 
     def _project_avatar_dir(self) -> str:
         pid = self.get_pid()
-        path = os.path.join(config.get_project_path(pid), "avatar")
+        path = config.get_project_avatar_path(pid)
         os.makedirs(path, exist_ok=True)
         return path
 
@@ -574,6 +575,9 @@ class ActorsMixin:
             rows = self._scene_actor_rows()
         except Exception:
             rows = []
+        for scene in getattr(getattr(self, "workflow", None), "scenes", None) or []:
+            if isinstance(scene, dict):
+                rows = [*rows, *project_manager.actor_entries(scene.get("actor") or "")]
         for row in rows:
             if row.get("role") != "person":
                 continue
@@ -591,21 +595,9 @@ class ActorsMixin:
         return os.path.join(self._project_avatar_dir(), stem + ".png")
 
     def _person_portrait_path(self, name: str) -> str:
-        """项目人物：<项目>/avatar/<风格>/ → <项目>/avatar/（贴图仍存在 <项目>/avatar/）。不退到通用头像库。"""
-        dest = self._person_portrait_dest(name)
-        if not dest:
-            return ""
-        folder, stem = os.path.dirname(dest), os.path.splitext(os.path.basename(dest))[0]
-        token = config.visual_style_token(self._portrait_style())
-        story_dir = os.path.join(config.AVATAR_PATH, "story")  # 故事预览没有项目 avatar 目录时存在这里
-        levels = []
-        for base in (folder, story_dir):
-            levels += ([os.path.join(base, token)] if token else []) + [base]
-        for level in levels:
-            path = config.find_image_by_stem(level, stem)  # .png / .jpg / .jpeg / .webp，.png 优先
-            if path:
-                return path
-        return ""
+        from utility.content_pdf import actor_portrait_path
+
+        return actor_portrait_path("person", name, self._project_avatar_dir(), self._portrait_style())
 
     @staticmethod
     def _backup_portrait(path: str) -> None:
@@ -633,7 +625,7 @@ class ActorsMixin:
         return removed
 
     def _project_portrait_candidates(self, name: str, own_path: str = "") -> tuple:
-        """t443u: 人物窗左右键翻的候选肖像：项目 avatar（和 avatar/<风格>/）里别的图，不含这一位自己的。"""
+        """t443u: 人物窗Alt+左／右翻的候选肖像：项目 avatar（和 avatar/<风格>/）里别的图，不含这一位自己的。"""
         from utility.portrait_candidates import project_candidates
 
         try:
@@ -839,7 +831,7 @@ class ActorsMixin:
         review: bool = False,
         ignore: bool = False,
     ) -> str:
-        """头像预览。左右键换人；Ctrl+V 粘贴图片，旧图先备份。拷贝图案。
+        """头像预览。Ctrl+左／右换人；Alt+左／右换肖像；Ctrl+V 粘贴图片，旧图先备份。拷贝图案。
 
         t329u：「删除肖像」按钮 / Delete 键删掉当前这一位关联的那张（就是显示的、粘贴写的那张），
         改名成 .bakN 备份。返回 "ok"（确认 / 拷贝图案 / 关窗）、"deleted"（删过肖像）、
@@ -860,9 +852,9 @@ class ActorsMixin:
         dlg.grab_set()
         dlg.resizable(False, False)
 
-        from gui.actor_portrait_widgets import PersonEditBlock, PortraitBrowser, focus_in_text_field
+        from gui.actor_portrait_widgets import PersonEditBlock, PortraitBrowser
 
-        # t443u: 图放在最上面；左右键翻候选肖像（人物），不换人
+        # t443u: 图放在最上面；Alt+左／右翻候选肖像（人物），不换人
         image_label = ttk.Label(dlg, anchor="center")
         image_label.pack(padx=16, pady=(12, 2), fill=tk.X)
         caption_var = tk.StringVar()
@@ -873,8 +865,6 @@ class ActorsMixin:
         opened_motion = ""
         if actor_entry:
             _opened_body, opened_motion = project_manager.split_actor_motion((actor_entry.get("body") or "").strip())
-        if opened_motion:
-            ttk.Label(dlg, text=f"这一场：（{opened_motion}）", wraplength=640).pack(pady=(0, 4))
         voice_row = ttk.Frame(dlg)
         voice_row.pack(pady=(0, 8))
         ttk.Label(voice_row, text="声音").pack(side=tk.LEFT, padx=(0, 8))
@@ -883,10 +873,39 @@ class ActorsMixin:
         voice_box.pack(side=tk.LEFT)
         hear_btn = ttk.Button(voice_row, text="听声音")
         hear_btn.pack(side=tk.LEFT, padx=(8, 0))
-        # t116u / t400u / t443u: 人物可编辑：性别 / 年龄段 / 民族 / 名字，下一行是括号描述（和 STORY 预览共用 PersonEditBlock）
-        edit_block = PersonEditBlock(dlg)
+        # 人物身份与本场表现分开编辑。
+        edit_block = PersonEditBlock(dlg, show_note=False)
         edit_block.pack(pady=(0, 8), before=voice_row)
-        edit_g, edit_a, edit_r, edit_n, edit_note = edit_block.vars
+        edit_g, edit_a, edit_r, edit_n, _ = edit_block.vars
+        edit_note = tk.StringVar(dlg, value=opened_motion)
+        if actor_entry and not review:
+            note_row = ttk.Frame(dlg)
+            note_row.pack(fill=tk.X, padx=12, pady=(0, 6))
+            ttk.Label(note_row, text="本场表现").pack(side=tk.LEFT, padx=(0, 6))
+            ttk.Entry(note_row, textvariable=edit_note).pack(side=tk.LEFT, fill=tk.X, expand=True)
+            presets = {
+                "走进／走出": "开场时不在画面中，走进场景说话，讲完后走出画面",
+                "左侧淡入／淡出": "在画面左侧淡入，讲完后在左侧淡出",
+                "右侧淡入／淡出": "在画面右侧淡入，讲完后在右侧淡出",
+                "中央淡入／淡出": "在画面中央淡入，讲完后在中央淡出",
+                "左下圆形小窗": "在画面左下角的圆形小窗中淡入，讲完后淡出",
+            }
+            preset = ttk.Combobox(note_row, values=tuple(presets), state="readonly", width=17)
+            preset.set("进出场预设")
+            preset.pack(side=tk.LEFT, padx=(6, 0))
+
+            def insert_preset(_event=None):
+                text = edit_note.get().strip()
+                for phrase in presets.values():
+                    text = text.replace(phrase + "。", "").replace(phrase, "").strip()
+                edit_note.set("。".join(part for part in (text.rstrip("。"), presets[preset.get()]) if part))
+                preset.set("进出场预设")
+
+            preset.bind("<<ComboboxSelected>>", insert_preset)
+
+        def scene_note():
+            return clean_actor_note(edit_note.get().translate(str.maketrans("|;；", "，，，")))
+
         hint_var = tk.StringVar(value=hint)
         ttk.Label(dlg, textvariable=hint_var, wraplength=640).pack(pady=(0, 8))
         holder = {
@@ -902,31 +921,15 @@ class ActorsMixin:
             "result": "ok",  # t329u: 关窗 = 留下
             "deleted": False,
         }
-        host_hint = "左右键在讲员里换。讲员是 D:\\AI_MEDIA\\avatar 里那一份固定名单。最左表示这场没有讲员，名单里不写。拷贝图案拷当前图，并问怎么进出画面。场景里写了讲员就出镜，没写就是画外旁白。确认照现在选的写进这一场并关掉。要删掉某一位，在人物栏点一下选中，再按 Delete。全改讲员把选定范围内每一场的讲员换成当前这一位，讲稿收成只在开头标〈1〉。增加人物时可以换掉某一位，或不换就放在最后。已经四个人时，放在最后会换掉第四个。"
-        person_hint = "左右键翻这个项目 avatar 目录里别的头像图，「用这张」或确认 = 设为这一位的肖像（原来的改名 .bak 备份，那张图本身不动）。人物图片在项目的 avatar 目录。增加人物时可以换掉某一位，或不换就放在最后。已经四个人时，放在最后会换掉第四个。没有图片时不拷贝。Ctrl+V 可以贴上形象。确认照现在选的写进这一场并关掉。要删掉某一位，在人物栏点一下选中，再按 Delete。"
+        person_hint = "Ctrl+←／→ 换人物 · Alt+←／→ 换肖像\nCtrl+V 贴图 · 确认保存本场设置"
+        host_hint = person_hint.replace("换人物", "换讲员")
 
         def _fill_edit(name: str) -> None:
-            fields = edit_block.fill(name)
-            shown = format_actor_edit_fields(
-                fields["gender"], fields["age"], fields["race"], fields["name"], fields["note"]
-            )
-            if shown:
-                name_var.set(shown)
+            edit_block.fill(name)
+            name_var.set(edit_block.ident())
 
         def _person_body_from_fields() -> str:
-            """按当前编辑栏拼回人物字符串；原来是进出方式且没写描述时，进出方式原样保留。"""
-            body = format_actor_edit_fields(
-                edit_g.get(), edit_a.get(), edit_r.get(), edit_n.get(), edit_note.get()
-            )
-            if actor_entry:
-                _base, orig = project_manager.split_actor_motion(
-                    (actor_entry.get("body") or "").strip()
-                )
-                if body and actor_paren_is_motion(orig) and not parse_actor_edit_fields(body)["note"]:
-                    body = project_manager._with_actor_motion(
-                        project_manager.split_actor_motion(body)[0], orig
-                    )
-            return body
+            return project_manager._with_actor_motion(edit_block.ident(), scene_note())
 
         def _on_edit_change(*_a) -> None:
             if edit_block.guard or holder.get("mode") != "person" or not holder["names"]:
@@ -944,7 +947,7 @@ class ActorsMixin:
                     original = (actor_entry.get("body") or "").strip() or original
             holder["override_name"] = "" if body == original else body
             if body:
-                name_var.set(body)
+                name_var.set(ident)
             # 只有身份变了才换默认声音；改括号描述不重置已选的声音
             if ident == holder.get("voice_ident"):
                 return
@@ -1074,21 +1077,14 @@ class ActorsMixin:
             name_var.set(name)
             show_voice(name)
             if holder.get("mode") == "person":
-                fill = name
-                if actor_entry and actor_entry.get("role") == "person":
-                    opened, _p = project_manager.split_actor_motion(
-                        (actor_entry.get("body") or "").strip()
-                    )
-                    if opened == name:
-                        fill = (actor_entry.get("body") or "").strip() or name
-                _fill_edit(fill)
+                _fill_edit(name)
                 holder["voice_ident"] = format_actor_edit_fields(
                     edit_g.get(), edit_a.get(), edit_r.get(), edit_n.get(), ""
                 )
             reset_browser(name)
 
         def reset_browser(name: str) -> None:
-            """t443u: 大图显示这一位现在的肖像；人物（不是审核）可以左右键翻项目里别的头像图。"""
+            """t443u: 大图显示这一位现在的肖像；人物（不是审核）可以Alt+左／右翻项目里别的头像图。"""
             path = holder["path_for"](name) if name else ""
             if holder.get("mode") == "person" and not review and name:
                 cands, source = self._project_portrait_candidates(name, path)
@@ -1096,16 +1092,16 @@ class ActorsMixin:
                 cands, source = [], ""
             browser.reset(path or "", cands, source)
 
-        def shift(step: int) -> None:
-            if holder.get("mode") == "person":
-                if not review:
-                    browser.step(step)  # t443u: 人物：翻候选肖像，不换人
-                return
-            names_now = holder["names"]  # 讲员：照旧在讲员名单里换
-            if review or len(names_now) < 2:
-                return
-            nxt = max(0, min(holder["index"] + step, len(names_now) - 1))
-            show_at(nxt)
+        def shift(step: int) -> str:
+            if not review:
+                browser.step(step)
+            return "break"
+
+        def shift_person(step: int) -> str:
+            names_now = holder["names"]
+            if not review and len(names_now) > 1:
+                show_at((holder["index"] + step) % len(names_now))
+            return "break"
 
         def apply_picked(name: str) -> bool:
             """t443u: 正在看的候选图复制成 name 的肖像（原来的改名 .bak 备份；那张图本身不动）。"""
@@ -1141,63 +1137,55 @@ class ActorsMixin:
                 show_at(holder["index"])
             return "break"
 
-        def gen_portrait() -> None:
-            """t280: 生成肖像（和 STORY 人物预览同一个模块 utility/portrait_gen）：Strata 按所有场景里这一位的描述
-            + 地域 / 时代 / 舞台 + 风格写提示词 → Grok 文生图（LLM 手动窗口，可贴图）→ 存成肖像（原来的 .bak）→ 显示。"""
-            if holder.get("mode") != "person" or not holder["names"]:
-                messagebox.showinfo(title, "讲员的形象按音色表固定，不生成。", parent=dlg)
-                return
-            name = holder["names"][holder["index"]]
-            body = project_manager.split_actor_motion((_person_body_from_fields() or name or "").strip())[0]
-            dest = holder["dest_for"](body) if body else ""
-            if not body or len([b for b in body.split("/") if b.strip()]) < 4 or not dest:
-                messagebox.showwarning(title, "先填好 性别 / 年龄 / 族裔 / 名字。", parent=dlg)
-                return
+        def process_portrait() -> None:
+            from gui.actor_portrait_widgets import choose_portrait_action
             from utility import portrait_gen
 
+            source = browser.picked() or browser.current
+            picked = choose_portrait_action(
+                dlg, has_image=bool(source and os.path.isfile(source)), can_process=not review
+            )
+            if picked is None:
+                return
+            action, backend, backend_label, fyi = picked
+            if action == "delete":
+                delete_portrait()
+                return
+            name = holder["names"][holder["index"]] if holder["names"] else ""
+            is_host = holder["mode"] == "host"
+            body = name if is_host else project_manager.split_actor_motion(
+                (_person_body_from_fields() or name or "").strip()
+            )[0]
+            dest = holder["dest_for"](body) if body else ""
+            if not dest or (not is_host and len([part for part in body.split("/") if part.strip()]) < 4):
+                messagebox.showwarning(title, "请先选定讲员或填好人物资料。", parent=dlg)
+                return
             ctx = self._portrait_gen_context()
-            try:
-                gen_btn.state(["disabled"])
-            except tk.TclError:
-                pass
-            hint_var.set("生成肖像：Strata 写提示词 → Grok 出图（手动窗口里可以贴图）…")
+            label = "修改肖像" if action == "edit" else "生成肖像"
+            portrait_btn.state(["disabled"])
+            hint_var.set(f"{label} · {backend_label}…")
 
             def job():
-                return portrait_gen.generate_portrait(body, ctx.get("scenes") or [], dest,
-                                                      setting=ctx.get("setting") or "", style=ctx.get("style") or "",
-                                                      ratio=ctx.get("ratio") or "")
+                if action == "edit":
+                    return portrait_gen.edit_portrait(source, dest, fyi=fyi, backend=backend)
+                return portrait_gen.generate_portrait(
+                    body, ctx.get("scenes") or [], dest,
+                    setting=ctx.get("setting") or "", style=ctx.get("style") or "",
+                    ratio=ctx.get("ratio") or "", backend=backend, fyi=fyi,
+                )
 
             def done(res):
-                try:
-                    if not dlg.winfo_exists():
-                        return
-                    gen_btn.state(["!disabled"])
-                except tk.TclError:
-                    return
+                portrait_btn.state(["!disabled"])
                 if res.get("ok"):
-                    reset_browser(body)
-                    hint_var.set(f"已生成肖像：{res.get('path')}")
+                    current = holder["names"][holder["index"]] if holder["names"] else ""
+                    if current == name and (holder["mode"] == "host") == is_host:
+                        reset_browser(body)
+                    hint_var.set(f"{label}完成：{res.get('path')}")
                 else:
                     hint_var.set(person_hint)
-                    messagebox.showwarning(title, res.get("error") or "没有生成。", parent=dlg)
+                    messagebox.showwarning(title, res.get("error") or f"{label}未完成。", parent=dlg)
 
             portrait_gen.run_in_background(dlg, job, done)
-
-        def ask_motion_choice() -> str:
-            dlg.grab_release()
-            picked = askchoice(
-                "这个人怎么进出画面",
-                [
-                    ("走进走出", "从容自然地 - 走进画面，讲完走出"),
-                    ("淡入淡出", "淡入画面，讲完淡出"),
-                    ("茶叙式",   "边品茶, 边讲述 - 淡入画面，讲完淡出"),
-                    ("跳进跳出", "跳进画面，讲完跳出"),
-                    ("骑马进出", "自然地 - 骑马走进画面，讲完骑马走出")
-                ],
-                dlg,
-            )
-            dlg.grab_set()
-            return picked[0] if picked else ""
 
         def apply_choice(name: str, motion: str) -> None:
             """把打开时的那一格换成现在选定的人。收成性别、年龄段、民族，名字放最后。"""
@@ -1259,16 +1247,6 @@ class ActorsMixin:
             else:
                 names_now = holder["names"]
                 name = (names_now[holder["index"]] if names_now else "") or ""
-            motion = ""
-            _kept_body, kept_motion = ("", "")
-            if actor_entry:
-                _kept_body, kept_motion = project_manager.split_actor_motion((actor_entry.get("body") or "").strip())
-            if holder.get("mode") == "host" and name and not project_manager.actor_is_absent(name):
-                motion = kept_motion or ask_motion_choice()
-                if not motion:
-                    return
-            elif holder.get("mode") == "person":
-                motion = kept_motion
             if not name or project_manager.actor_is_absent(name):
                 portrait = ""
             elif holder.get("override_name") and holder.get("mode") == "host":
@@ -1279,7 +1257,7 @@ class ActorsMixin:
                 self.copy_image_to_clipboard(portrait, silent=True)
             elif name and not project_manager.actor_is_absent(name):
                 show_auto_close_popup(self.root, "剪贴板", f"{name} 没有参考图，没有拷贝", duration_ms=1000)
-            apply_choice(name, motion)
+            apply_choice(name, scene_note())
             holder["result"] = "ok"
             dlg.destroy()
 
@@ -1292,11 +1270,25 @@ class ActorsMixin:
                     focus = None
                 if isinstance(focus, (tk.Entry, ttk.Entry, ttk.Combobox, tk.Text)):
                     return None  # 在名字框里按 Delete 是删字
+            if portrait_btn.instate(["disabled"]):
+                return "break"
             names_now = holder["names"]
             name = (names_now[holder["index"]] if names_now else "") or ""
             if not name or project_manager.actor_is_absent(name):
                 return "break"
-            removed = self._remove_portrait_files(name, holder["path_for"])
+            from utility.content_pdf import project_avatar_folders
+
+            local_dirs = {os.path.normcase(os.path.realpath(folder))
+                          for folder in project_avatar_folders(self._project_avatar_dir())}
+
+            def local_portrait(actor_name):
+                path = holder["path_for"](actor_name)
+                if not path:
+                    return ""
+                folder = os.path.normcase(os.path.dirname(os.path.realpath(path)))
+                return path if folder in local_dirs or os.path.dirname(folder) in local_dirs else ""
+
+            removed = self._remove_portrait_files(name, local_portrait)
             if not removed and not review:
                 show_auto_close_popup(self.root, title, f"{name} 没有肖像可删", duration_ms=1000)
                 return "break"
@@ -1347,10 +1339,7 @@ class ActorsMixin:
             else:
                 names_now = holder["names"]
                 name = (names_now[holder["index"]] if names_now else "") or ""
-            kept_motion = ""
-            if actor_entry:
-                _b, kept_motion = project_manager.split_actor_motion((actor_entry.get("body") or "").strip())
-            apply_choice(name, kept_motion)
+            apply_choice(name, scene_note())
             holder["result"] = "ok"
             dlg.destroy()
 
@@ -1374,18 +1363,13 @@ class ActorsMixin:
         def add_person() -> None:
             dlg.grab_release()
             try:
-                before = list(holder["names"])
-                self._add_manual_scene_person(dlg, actor_entry)
+                added_body = self._add_manual_scene_person(dlg, actor_entry)
             finally:
-                try:
+                if dlg.winfo_exists():
                     dlg.grab_set()
-                except tk.TclError:
-                    pass
-            if holder.get("mode") != "person":
-                return
-            holder["names"] = self._project_person_names()
-            added = [name for name in holder["names"] if name not in before]
-            show_at(holder["names"].index(added[-1]) if added else holder["index"])
+            if added_body:
+                holder["result"] = "ok"
+                dlg.destroy()
 
         def ask_force_host_speaking() -> None:
             if holder.get("mode") != "host":
@@ -1433,10 +1417,6 @@ class ActorsMixin:
                 force_btn.pack_forget()
             if not add_btn.winfo_ismapped():
                 add_btn.pack(side=tk.LEFT, padx=6, before=confirm_btn)
-            try:  # t280: 生成肖像只给人物（讲员形象按音色表）
-                gen_btn.state(["disabled"] if holder["mode"] == "host" else ["!disabled"])
-            except (tk.TclError, NameError):
-                pass
 
         def toggle_domain() -> None:
             if holder["mode"] == "host":
@@ -1472,11 +1452,8 @@ class ActorsMixin:
         use_btn = ttk.Button(btns, text="用这张", command=use_picked)
         if not review:
             use_btn.pack(side=tk.LEFT, padx=6)
-        gen_btn = ttk.Button(btns, text="生成肖像", command=gen_portrait)  # t280
-        if not review:
-            gen_btn.pack(side=tk.LEFT, padx=6)
-        delete_btn = ttk.Button(btns, text="删除肖像", command=delete_portrait)
-        delete_btn.pack(side=tk.LEFT, padx=6)
+        portrait_btn = ttk.Button(btns, text="肖像处理", command=process_portrait)
+        portrait_btn.pack(side=tk.LEFT, padx=6)
         confirm_btn = ttk.Button(btns, text="确认", command=confirm)
         confirm_btn.pack(side=tk.LEFT, padx=6)
         if ignore:
@@ -1492,8 +1469,10 @@ class ActorsMixin:
         voice_box.bind("<<ComboboxSelected>>", on_voice_picked)
         image_label.bind("<Button-1>", lambda _e: shift(1))
         image_label.bind("<Button-3>", lambda _e: shift(-1))
-        dlg.bind("<Left>", lambda _e: None if focus_in_text_field(dlg) else shift(-1))
-        dlg.bind("<Right>", lambda _e: None if focus_in_text_field(dlg) else shift(1))
+        dlg.bind("<Alt-Left>", lambda _e: shift(-1))
+        dlg.bind("<Alt-Right>", lambda _e: shift(1))
+        dlg.bind("<Control-Left>", lambda _e: shift_person(-1))
+        dlg.bind("<Control-Right>", lambda _e: shift_person(1))
         dlg.bind("<Control-v>", paste)
         # t343u: Enter = 确认（原来调 finish 时多传了一个参数，按 Enter 会报错）；Esc = 忽略（重新提取时）/ 停止 / 取消。
         dlg.bind("<Return>", lambda _e: confirm())
@@ -1643,7 +1622,6 @@ class ActorsMixin:
         box = tk.Toplevel(parent)
         box.title("增加人物")
         box.transient(parent)
-        box.grab_set()
         box.resizable(False, False)
         result = {"body": ""}
         gender = tk.StringVar(value="woman")
@@ -1678,6 +1656,32 @@ class ActorsMixin:
             wraplength=360,
         ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
+        available = tuple(name for name in self._project_person_names() if not self._scene_has_person(name))
+        existing = tk.StringVar(box)
+        if available:
+            ttk.Label(frm, text="现有人物").grid(row=6, column=0, sticky="w", pady=(10, 4))
+            picker = ttk.Combobox(frm, textvariable=existing, values=available, state="readonly", width=32)
+            picker.grid(row=6, column=1, columnspan=2, sticky="w", pady=(10, 4))
+
+            def select_existing(_event=None):
+                fields = parse_actor_edit_fields(existing.get())
+                gender.set(fields["gender"])
+                bucket.set(fields["age"])
+                race.set(fields["race"])
+                person_name.set(fields["name"])
+
+            def step_existing(delta):
+                index = picker.current()
+                picker.current((index + delta if index >= 0 else 0) % len(available))
+                select_existing()
+                return "break"
+
+            picker.bind("<<ComboboxSelected>>", select_existing)
+            box.bind("<Control-Left>", lambda _e: step_existing(-1))
+            box.bind("<Control-Right>", lambda _e: step_existing(1))
+            picker.current(0)
+            select_existing()
+
         def ok() -> None:
             body = (
                 f"{gender.get().strip() or 'woman'}/"
@@ -1697,6 +1701,8 @@ class ActorsMixin:
         box.bind("<Return>", lambda _e: ok())
         box.bind("<Escape>", lambda _e: box.destroy())
         box.protocol("WM_DELETE_WINDOW", box.destroy)
+        box.wait_visibility()
+        box.grab_set()
         box.focus_set()
         box.wait_window()
         return result["body"]
@@ -1722,7 +1728,7 @@ class ActorsMixin:
                 return index
         return len(rows) - 1
 
-    def _add_manual_scene_person(self, parent, after_entry: dict | None = None) -> None:
+    def _add_manual_scene_person(self, parent, after_entry: dict | None = None) -> str | None:
         scene = self.workflow.get_scene_by_index(self.current_scene_index) if getattr(self, "workflow", None) else None
         if not scene:
             messagebox.showinfo("增加人物", "先打开一场。", parent=parent)
@@ -1781,6 +1787,7 @@ class ActorsMixin:
                     break
                 seen += 1
         self._set_actor_text(project_manager.format_actor_entries(rows), save_scene=True)
+        return body
 
     def _ask_apply_narrator_to_all_scenes(self, name: str, parent=None) -> None:
         """上面的讲员换了以后，问要不要把每一场已有的讲员换成这一位。"""
@@ -1822,7 +1829,7 @@ class ActorsMixin:
             self._set_actor_text(current.get("actor") or "")
 
     def review_project_narrator(self, current: str | None = None, on_confirm=None, actor_entry=None, parent=None) -> None:
-        """左右键翻讲员头像。默认写回项目 narrator；传入 on_confirm 则交给调用方。"""
+        """Alt+左／右翻讲员头像。默认写回项目 narrator；传入 on_confirm 则交给调用方。"""
         win = parent or self.root
         pc = project_manager.PROJECT_CONFIG
         if parent is None and not isinstance(pc, dict):
@@ -1852,7 +1859,7 @@ class ActorsMixin:
             current=(current or "").strip(),
             dest_for=self._narrator_portrait_dest,
             path_for=self._narrator_portrait_path,
-            hint="← 最左是不出现：不进画面，也不说话。拷贝图案拷当前图，并问怎么进出画面。",
+            hint="Ctrl+←／→ 换讲员 · 确认保存",
             allow_empty=True,
             on_confirm=chosen,
             ask_motion=True,

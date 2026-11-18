@@ -123,7 +123,7 @@ class Portrait(unittest.TestCase):
                 self.assertEqual(im.size, (16, 16))
             self.assertTrue(any(".bak" in n for n in os.listdir(tmp)))  # 原来的先备份
             self.assertEqual(img_llm.calls[0][1].get("cli_kind"), "text_image")
-            self.assertEqual(img_llm.calls[0][1].get("extra", {}).get("image_backend"), "grok")
+            self.assertEqual(img_llm.calls[0][1].get("extra", {}).get("image_backend"), "gemini")
             self.assertEqual(img_llm.calls[0][0], res["prompt"])
 
     def test_cancel_writes_nothing(self):
@@ -193,6 +193,8 @@ p = sap.StoryActorPanel(root, text="H woman/mature/chinese/秦 | man/youth/chine
 row = p._rows_from_chips()[1]
 before = p.portrait_path(row)
 d = sap.ActorEditDialog(p, row, allow_host=False, on_done=lambda r: None)
+from gui import actor_portrait_widgets
+actor_portrait_widgets.choose_portrait_backend = lambda _parent: ('gemini', 'Gemini')
 d._gen_portrait(runner=lambda w, job, done: done(job()))
 after = seen["dest"]  # t281: 生成的存进频道肖像库 <频道>/avatar/<风格>/，不直接换这一位的肖像
 out = {"before": before, "after": os.path.basename(after), "seen": {k: seen[k] for k in ("body", "n", "setting", "style")},

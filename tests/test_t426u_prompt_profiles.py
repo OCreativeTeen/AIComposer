@@ -283,8 +283,7 @@ class SendHooksTest(unittest.TestCase):
         q = cp.ensure_portrait_reference_rule(q)
         q = cp.ensure_h3_monologue_no_lipsync_rules(q, has_monologue=False)
         q = cp.strip_repeated_no_subtitle_rules(q)
-        self.assertEqual(q, p)
-        self.assertNotIn(cp.VIDEO_NO_SUBTITLE_CRITICAL_LINE, q)
+        self.assertEqual(q, cp.VIDEO_NO_SUBTITLE_CRITICAL_LINE + "\n\n" + p)
         self.assertEqual(cp.restore_video_locked_rules(p, p), p)
 
     def test_other_prompts_still_get_first_line(self):
@@ -298,7 +297,7 @@ class DialogWiringTest(unittest.TestCase):
             self.src = f.read()
 
     def test_profile_selected_and_used(self):
-        self.assertIn("_pp_select(is_minimax=_cfg_mm.is_minimax(backend), fyi_only=fyi_only, story_on=story_on", self.src)
+        self.assertIn('_pp_select(is_minimax=_cfg_mm.is_minimax(backend) and not timing and not actor_actions,', self.src)
         self.assertIn("and _use_actor and not _pp_profile:", self.src)
         self.assertIn("prompt = _pp_build(_pp_ctx)", self.src)
         self.assertIn('box["v"] = refine_h3(_pp_ctx)', self.src)

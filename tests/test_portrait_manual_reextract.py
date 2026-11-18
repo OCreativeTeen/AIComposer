@@ -108,6 +108,24 @@ class ManualReextractTest(unittest.TestCase):
     def _baks(self):
         return sorted(glob.glob(os.path.join(self.avatar, "*.bak*")))
 
+    def test_explicit_end_frame_reaches_generator_and_missing_frame_never_falls_back(self):
+        end = _img(os.path.join(self.tmp, "end.png"), (10, 200, 10))
+        scene = _talk({"clip_image": self.scene_img, "clip_image_last": end, "actor_refs": [dict(self.a)]})
+        inputs = []
+
+        def generate(image, actor, prompt):
+            inputs.append(image)
+            return ""
+
+        kwargs = dict(generate=generate, existing="replace", portrait_path=self._path, portrait_dest=self._dest)
+        result = review_portraits_for_scene(scene, self.avatar, source_image=end, **kwargs)
+        self.assertEqual(result["source"], end)
+        self.assertEqual(inputs, [end])
+        os.remove(end)
+        result = review_portraits_for_scene(scene, self.avatar, source_image=end, **kwargs)
+        self.assertEqual(result["reason"], "no_scene_clip_image")
+        self.assertEqual(inputs, [end])
+
     def test_existing_portrait_is_reextracted_and_ok_replaces_with_backup(self):
         old = self._seed(self.a)
         out = self._run([self.a])

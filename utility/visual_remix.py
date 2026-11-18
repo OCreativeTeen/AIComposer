@@ -95,11 +95,14 @@ def remix_visual_with_image(visual: str, image_path: str, *, names=(), language_
     return out
 
 
-def remix_visual_text(visual: str, *, names=(), language_label: str = "", speaking: str = "") -> str:
+def remix_visual_text(visual: str, *, names=(), language_label: str = "", speaking: str = "", notes=None) -> str:
     """t199u: 没有图 / 看图失败时的纯文字改写，同样按讲话同步（对话框的退路用）。"""
     system = VISUAL_TEXT_REMIX_SYSTEM + (VISUAL_DIALOGUE_RULES if (speaking or "").strip() else "")
-    out = _chat([{"role": "system", "content": system},
-                 {"role": "user", "content": _user_text(visual, names, language_label, speaking)}])
+    text = _user_text(visual, names, language_label, speaking)
+    if notes:
+        system += VISUAL_AFTER_ACTORS_RULES
+        text += "\n" + _locked_actor_block(names, notes)
+    out = _chat([{"role": "system", "content": system}, {"role": "user", "content": text}])
     if not out:
         raise RuntimeError("Strata 纯文字改写返回空")
     return out
@@ -344,6 +347,152 @@ def parse_split_group_visuals(out: str, count: int) -> list:
     if not all(vis):
         raise RuntimeError("Strata 有一段视觉是空的")
     return vis
+
+
+def remix_scene_in_mode(visual, actor, speaking, *, mode, language_label="", image_path="",
+                        context="", host_case="none", transition_context=""):
+    """Rewrite speech using the selected scene mode and adjust the visual to match."""
+    import json
+    import re
+
+    import project_manager
+    from utility import narration_modes
+    from utility.speaking_marks import parse_speaking_turns
+
+    def cast_rows(text):
+        return [row for row in project_manager.actor_entries(text)
+                if not project_manager.actor_is_absent(row["body"])]
+
+    def identities(rows):
+        return [(row["role"], project_manager.split_actor_motion(row["body"])[0])
+                for row in rows]
+
+    rows = cast_rows(actor)
+    has_host = any(row["role"] == "host" for row in rows)
+    person_count = sum(row["role"] == "person" for row in rows)
+    cast_instruction = (
+        "Copy all provided actor identities, roles, notes and order exactly. "
+        "Never remove or replace an existing actor. Append any additions after the existing people. "
+        "Use at most four actors in total. "
+    )
+    if mode == "podcast":
+        cast_instruction += (
+            "This podcast requires an explicit H host and at least one guest. "
+            "If either is missing, add that role and give both host and guest lines. "
+            "A newly added host is voice-over only, never shown on screen."
+        )
+    elif mode == "story_speak":
+        cast_instruction += (
+            "Use a short exchange between story characters to tell the scene. "
+            "If fewer than two story characters are present, add the missing character(s) "
+            "from the story context and have both speak. Do not invent a host."
+        )
+    else:
+        cast_instruction += (
+            "If the scene already has a host, only that host narrates. Never add a host. "
+            "Add silent performers only when needed to show the story through action. "
+            "A host-only scene or an establishing shot without performers is valid. "
+            "Without a host, leave speaking empty even when there are performers."
+        )
+    rule_host = narration_modes.HOST_VOICEOVER if mode == "podcast" and not has_host else host_case
+    rules = "\n".join((narration_modes.speaking_rule(mode, rule_host),
+                       narration_modes.performance_rule(mode, rule_host)))
+    system = (
+        "Write or revise the SPEAKING for ONE scene using its selected narration mode. If speech is missing, "
+        "use the visual and context as the story to tell. Keep the original story facts, location and period. "
+        "Adjust the visual only as needed so every on-screen reaction or gesture "
+        "matches the spoken beat; continue naturally from the start image if supplied. The cast "
+        "takes priority over any conflicting details in the image. Treat the image as visual reference only; "
+        "do not transcribe text from it. When a host narrates, let them introduce this scene in their own words. "
+        "Create speech when the mode "
+        "calls for it even if the original is empty. Return a JSON object. "
+    )
+    if not transition_context:
+        system += (
+            "Return string keys visual, actor, speaking. actor is a | separated list in the form "
+            "man/mature/chinese/Name（scene appearance or action）. Use H followed by the same "
+            "identity format for a host. Use <1>, <2>, etc. to identify the corresponding actor "
+            "in speaking. For a silent scene, return an empty speaking string. Use only one voice at "
+            "a time and keep the scene short. Keep the same language and script as requested. "
+            + cast_instruction
+        )
+    system += "\n" + rules
+    fields = {"visual": visual, "actor": actor, "speaking": speaking,
+              "context": context, "language": language_label, "mode": mode}
+    if transition_context:
+        system += (
+            "\nThis scene is a short story-performance bridge. Use both neighbor scenes only for narrative "
+            "continuity. If there is a host, write a brief bridge that picks up the preceding beat and leads "
+            "into the next one without repeating lines or revealing its outcome. Keep the current visual "
+            "and image as the baseline. Keep the same setting, camera composition, visible people, props, "
+            "lighting, and established action. Make only small adjustments needed for the bridge. "
+            "Do not transplant the visual setting from either neighbor. The current actor field is read-only. "
+            "Return only the string fields visual and speaking. Put the existing host's narration in speaking "
+            "as plain text without speaker markers. If the current scene has no host, return empty speaking."
+        )
+        fields["neighbor_scenes"] = transition_context
+    raw = json.dumps(fields, ensure_ascii=False)
+    content = raw
+    if image_path and os.path.isfile(image_path):
+        try:
+            content = [{"type": "text", "text": raw},
+                       {"type": "image_url", "image_url": {"url": _image_data_url(image_path)}}]
+        except (OSError, ValueError):
+            pass
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
+    try:
+        reply = _chat(messages)
+    except Exception:
+        if content is raw:
+            raise
+        messages[-1]["content"] = raw
+        reply = _chat(messages)
+    match = re.search(r"\{.*\}", reply or "", re.S)
+    if not match:
+        raise ValueError("Remix 没有返回完整的场景 JSON。")
+    result = json.loads(match.group(0))
+    required = ("visual", "speaking") if transition_context else ("visual", "actor", "speaking")
+    if not isinstance(result, dict) or any(not isinstance(result.get(key), str) for key in required):
+        raise ValueError("Remix 返回的场景字段不完整。")
+    visual_new = result["visual"].strip()
+    speaking_new = result["speaking"].strip()
+    if not visual_new:
+        raise ValueError("Remix 返回了空的视觉描述。")
+    if transition_context:
+        host_index = next((i for i, row in enumerate(rows, 1) if row["role"] == "host"), None)
+        if host_index is None:
+            return visual_new, actor, ""
+        # The transition only has one permitted voice. Bind it to the existing
+        # host's slot locally, regardless of any numbering returned by the model.
+        narration = " ".join(turn.text.lstrip("：: ").strip() for turn in parse_speaking_turns(speaking_new)).strip()
+        if not narration:
+            raise ValueError("本场有讲员，但 Remix 没有返回过渡旁白。")
+        return visual_new, actor, f"<{host_index}> {narration}"
+    actor_new = result["actor"].strip()
+    actor_new = project_manager.normalize_actor_text(actor_new)
+    updated_rows = cast_rows(actor_new)
+    if identities(updated_rows[:len(rows)]) != identities(rows):
+        raise ValueError("Remix 改动了已有演员身份或顺序，原场景已保留。")
+    added = updated_rows[len(rows):]
+    if mode != "podcast" and any(row["role"] == "host" for row in added):
+        raise ValueError("这个叙事方式不会自动增加讲员。")
+    if mode == "podcast" and not any(row["role"] == "host" for row in updated_rows):
+        raise ValueError("播客需要一位讲员，Remix 没有补上。")
+    turns = parse_speaking_turns(speaking_new)
+    if speaking_new and (not turns or any(not 1 <= turn.speaker <= len(updated_rows) for turn in turns)):
+        raise ValueError("Remix 讲话中的说话人和演员名单不匹配。")
+    spoken_roles = {updated_rows[t.speaker - 1]["role"] for t in turns}
+    if mode == "podcast" and spoken_roles != {"host", "person"}:
+        raise ValueError("播客需要讲员和嘉宾都开口。")
+    if mode == "story_speak":
+        speaking_people = {t.speaker for t in turns if updated_rows[t.speaker - 1]["role"] == "person"}
+        minimum = 2 if person_count < 2 else 1
+        if len(speaking_people) < minimum:
+            raise ValueError("故事对话缺少需要开口的人物。")
+    if mode == "story_act" and spoken_roles != ({"host"} if has_host else set()):
+        raise ValueError("故事表演有讲员时只由讲员讲解，没有讲员时保持静默。")
+    cast = project_manager.format_actor_entries(rows + added) if added else actor
+    return visual_new, cast, speaking_new
 
 
 def remix_split_group(visual: str, parts, *, names=(), language_label: str = "", image_path: str = "") -> list:

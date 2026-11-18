@@ -6,7 +6,7 @@
 - 卡片获得焦点后按 Ctrl+V：把剪贴板里的图存成这一位的形象图。Delete：删掉这一位（点一下卡片选中，再按 Delete；编辑窗里没有删除按钮）。
 - t280: 单击 = 只选这一枚；Ctrl+单击 = 加选 / 取消选（选中的卡片蓝底）。Delete 删掉所有选中的（先问一次）；讲员也可以删。
   「人物合并」（在「动态生成人物」下面）：选了 2 个以上人物才能按；讲员不参加合并。
-- t280: 人物预览窗里「生成肖像」：Strata 按所有场景里这一位的描述 + 地域 / 时代 / 舞台写提示词，Grok 文生图（utility/portrait_gen）。
+- t280: 人物预览窗里「生成肖像」：Strata 按所有场景里这一位的描述 + 地域 / 时代 / 舞台写提示词，可选 Gemini 或 ComfyUI 文生图（utility/portrait_gen）。
 
 名单用和场景 ``actor`` 字段相同的文字格式（t280 新写法：``H xxx | woman/mature/chinese/封氏``；旧的 讲员： / 人物N： 照样认），
 解析 / 拼写都走 project_manager 里现成的函数，所以和工作流里的名单完全一样。
@@ -21,12 +21,7 @@ from tkinter import ttk, messagebox
 
 import config
 import project_manager
-from utility.actor_edit_fields import format_actor_edit_fields, parse_actor_edit_fields
-
-GENDERS = ["woman", "man", "girl", "boy"]
-AGES = ["kids", "youth", "teenager", "mature", "senior"]
-ETHNICITIES = ["chinese", "english"]
-
+from utility.actor_edit_fields import clean_actor_note, format_actor_edit_fields, parse_actor_edit_fields
 
 def portrait_stem(name: str) -> str:
     """同 ``wf_actors._portrait_stem``：/ 换成 _，去掉文件名不允许的字符。"""
@@ -149,6 +144,19 @@ class StoryActorPanel(ttk.Frame):
 
     def _normalize(self, text: str) -> str:
         return project_manager.normalize_actor_text(text or "", self.max_present, project_manager.CAST_MAX_PEOPLE)
+
+    def cast_with_portrait_fyi(self, text: str) -> str:
+        from utility.cast_merge import default_key
+
+        notes = {default_key(row): project_manager.split_actor_motion(row["body"])[1]
+                 for row in cast_rows(self._text) if row["role"] == "person"}
+        rows = cast_rows(text)
+        for row in rows:
+            note = notes.get(default_key(row))
+            if note:
+                base, _ = project_manager.split_actor_motion(row["body"])
+                row["body"] = project_manager._with_actor_motion(base, note)
+        return project_manager.format_actor_entries(rows)
 
     def set_text(self, text: str, *, notify: bool = True) -> None:
         self._text = self._normalize(text)
@@ -366,28 +374,40 @@ class StoryActorPanel(ttk.Frame):
             messagebox.showinfo("人物合并", "先选 2 个以上人物（单击选一个，Ctrl+单击加选）。讲员不参加合并。", parent=self)
             return None
         rows = self._rows_from_chips()
-        return CastMergeDialog(self, [rows[i] for i in idx], on_done=lambda body, ix=tuple(idx): self._apply_merge(list(ix), body))
+        selected = [self._chips[i] for i in idx]
 
-    def _apply_merge(self, indexes: list, body: str) -> None:
+        def confirm(body, portrait):
+            if any(chip not in self._chips for chip in selected):
+                messagebox.showwarning("人物合并", "演员表已更新，请重新选择要合并的人物。", parent=self)
+                return False
+            indexes = [self._chips.index(chip) for chip in selected]
+            return self._apply_merge(indexes, body, portrait=portrait)
+
+        return CastMergeDialog(self, [rows[i] for i in idx], on_done=confirm)
+
+    def _apply_merge(self, indexes: list, body: str, *, portrait: str = "") -> bool:
         from utility import cast_merge
 
         rows = self._rows_from_chips()
-        body = (body or "").strip()
+        body = project_manager.normalize_cast_text(body or "")
         if not body or len(indexes) < 2:
-            return
-        # 名单里已经有一个和新名字一样的人（没选上）：也并进来，免得出现两个同样的人
+            return False
         new_key = cast_merge.default_key({"role": "person", "body": body})
-        for i, r in enumerate(rows):
-            if i not in indexes and r.get("role") != "host" and cast_merge.default_key(r) == new_key:
-                indexes = indexes + [i]
+        if any(i not in indexes and cast_merge.default_key(row) == new_key for i, row in enumerate(rows)):
+            messagebox.showwarning("人物合并", "该身份已在演员表中。请改名，或把这一位也选进合并。", parent=self)
+            return False
         picked = [dict(rows[i]) for i in indexes]
-        self._merge_assets(picked, body)  # t281: 肖像和声音也并过来
+        try:
+            self._merge_assets(picked, body, portrait=portrait)
+        except OSError as exc:
+            messagebox.showerror("人物合并", f"保存肖像失败：{exc}", parent=self)
+            return False
         if callable(self._on_merge):
-            try:
-                self._on_merge(picked, body)
-            except Exception as exc:  # noqa: BLE001
-                print(f"人物栏：合并时同步场景失败 {exc}")
-        self.set_text(project_manager.format_actor_entries(cast_merge.merge_cast_rows(rows, indexes, body)))
+            self._on_merge(picked, body)
+        _, fyi = project_manager.split_actor_motion(picked[0]["body"])
+        cast_body = project_manager._with_actor_motion(body, fyi)
+        self.set_text(project_manager.format_actor_entries(cast_merge.merge_cast_rows(rows, indexes, cast_body)))
+        return True
 
     def _chip_of(self, widget):
         while widget is not None and widget not in self._chips:
@@ -456,17 +476,15 @@ class StoryActorPanel(ttk.Frame):
             self._edit_actor(self._chips.index(chip))
         return "break"
 
-    def _merge_assets(self, picked: list, body: str) -> dict:
-        """t281: 合并时肖像 / 声音也并：留第一个选中的人的，他没有就用后面第一个有的；
-        别的肖像改名 .bakN 备份（不删）；声音表里旧的记录留着，只给合并后的人记上。"""
+    def _merge_assets(self, picked: list, body: str, *, portrait: str = "") -> dict:
+        """Save the first selected portrait or an explicitly chosen replacement."""
         from utility import cast_merge
 
-        out = {}
-        try:
-            out["portrait"] = cast_merge.merge_portrait_files(
-                [self.portrait_path(r) for r in picked], self.portrait_dest({"role": "person", "body": body}))
-        except Exception as exc:  # noqa: BLE001
-            print(f"人物合并：肖像没有并好 {exc}")
+        out = {"portrait": cast_merge.merge_portrait_files(
+            [self.portrait_path(row) for row in picked],
+            self.portrait_dest({"role": "person", "body": body}),
+            preferred=portrait, fallback=False,
+        )}
         try:
             out["voice"] = cast_merge.merge_voice_settings(
                 project_manager.PROJECT_CONFIG, [r.get("body") for r in picked], body)
@@ -564,11 +582,29 @@ class StoryActorPanel(ttk.Frame):
                 return config.find_avatar_png([portrait_stem(n) for n in names], self._style_now()) or ""
             except Exception:  # noqa: BLE001
                 return ""
-        return config.find_image_by_stem(self._person_folder(), portrait_stem(body)) or ""
+        from utility.content_pdf import find_actor_portrait_in, project_avatar_folders
+
+        stem = portrait_stem(body)
+        for folder in project_avatar_folders(self._person_folder()):
+            path = find_actor_portrait_in(folder, stem, self._style_now(), local_first=True)
+            if path:
+                return path
+        return ""
+
+    def portrait_choices(self, row: dict, own: str) -> tuple:
+        if row.get("role") == "host":
+            return [], ""
+        from utility.portrait_candidates import library_candidates
+
+        token = config.visual_style_token(self._style_now())
+        paths, label = library_candidates(config.AVATAR_PATH, token, row.get("body") or "",
+                                          channel_root=self.channel_avatar_dir())
+        own_key = os.path.normcase(os.path.abspath(own)) if own else ""
+        return [p for p in paths if os.path.normcase(os.path.abspath(p)) != own_key], label
 
     def library_dest(self, row: dict) -> str:
         """t281: 「生成肖像」存的地方 = 频道的肖像库 program/<频道>/avatar/<画面风格>/<性别_年龄_族裔_名字>.png
-        （左右键翻的候选就从这里读；风格文件夹名按已有的对上，不分大小写，没有就新建）。
+        （Alt+左／右翻的候选就从这里读；风格文件夹名按已有的对上，不分大小写，没有就新建）。
         不知道频道时存进通用库 D:\\AI_MEDIA\\avatar\\<画面风格>\\。"""
         from utility.portrait_candidates import match_style_folder
 
@@ -652,7 +688,11 @@ class StoryActorPanel(ttk.Frame):
             else:
                 rows.append(new_row)
         else:
-            self._notify_row("edit", rows[index], new_row)
+            old_row = rows[index]
+            old_base, _ = project_manager.split_actor_motion(old_row["body"])
+            new_base, _ = project_manager.split_actor_motion(new_row["body"])
+            if old_row["role"] != new_row["role"] or old_base != new_base:
+                self._notify_row("edit", old_row, new_row)
             rows[index] = new_row
         cap = project_manager.CAST_MAX_PEOPLE  # t279: 人物栏最多 10 个人物（讲员另算，只有 1 个）
         kept, n_person = [], 0
@@ -670,83 +710,71 @@ class StoryActorPanel(ttk.Frame):
 
 
 class CastMergeDialog(tk.Toplevel):
-    """t280: 人物合并窗：性别 / 年龄段 / 族裔 三个下拉 + 名字（按第一个选中的人预填）。确定 = on_done(新的 id)；取消什么都不做。"""
+    """Edit the first selected actor's identity and preview their portrait."""
 
     def __init__(self, panel, rows: list, *, on_done):
+        from gui.actor_portrait_widgets import PersonEditBlock, PortraitBrowser
+
         super().__init__(panel.winfo_toplevel())
-        self.panel = panel
         self.on_done = on_done
         self.title("人物合并")
         self.transient(panel.winfo_toplevel())
         self.resizable(False, False)
-        first = (rows[0].get("body") if rows else "") or ""
-        g, a, e, n = self.prefill(first)
+
+        first, *others = rows
         frm = ttk.Frame(self, padding=12)
         frm.pack(fill=tk.BOTH, expand=True)
-        names = "\n".join("· " + chip_text(r) for r in rows)
-        ttk.Label(frm, text="把这些人合并成一个人（所有场景都改成这一位）：", font=("TkDefaultFont", 10, "bold")).pack(anchor="w")
-        ttk.Label(frm, text=names, justify=tk.LEFT, foreground="#333").pack(anchor="w", pady=(4, 8))
-        grid = ttk.Frame(frm)
-        grid.pack(anchor="w")
-        self.gender_var = tk.StringVar(value=g)
-        self.age_var = tk.StringVar(value=a)
-        self.eth_var = tk.StringVar(value=e)
-        self.name_var = tk.StringVar(value=n)
-        for col, (lbl, var, vals) in enumerate((("性别", self.gender_var, GENDERS), ("年龄段", self.age_var, AGES),
-                                                ("族裔", self.eth_var, ETHNICITIES))):
-            ttk.Label(grid, text=lbl).grid(row=0, column=col, sticky="w", padx=(0, 6))
-            ttk.Combobox(grid, textvariable=var, values=vals, width=11, state="readonly").grid(
-                row=1, column=col, sticky="w", padx=(0, 6))
-        ttk.Label(grid, text="名字").grid(row=0, column=3, sticky="w")
-        self.name_entry = ttk.Entry(grid, textvariable=self.name_var, width=18)
-        self.name_entry.grid(row=1, column=3, sticky="w")
-        ttk.Label(frm, text="合并后放在第一个选中的人的位置；每一场原来的括号说明保留。", foreground="#555").pack(anchor="w", pady=(8, 0))
+        ttk.Label(frm, text=f"保留：{chip_text(first)}").pack(anchor="w")
+        ttk.Label(frm, text="替换：" + "、".join(chip_text(row) for row in others),
+                  wraplength=520).pack(anchor="w", pady=(0, 8))
+
+        image = ttk.Label(frm, anchor="center")
+        image.pack(fill=tk.X)
+        caption = tk.StringVar()
+        ttk.Label(frm, textvariable=caption, wraplength=520).pack()
+        self.browser = PortraitBrowser(image, caption, size=(320, 320))
+        current = panel.portrait_path(first)
+        candidates, source = panel.portrait_choices(first, current)
+        self.browser.reset(current, candidates, source)
+
+        self.fields = PersonEditBlock(frm, show_note=False)
+        self.fields.pack(pady=(8, 0))
+        identity = _cast_identity_fields(first.get("body") or "")
+        self.fields.fill(format_actor_edit_fields(
+            identity["gender"], identity["age"], identity["race"], identity["name"]
+        ))
+        ttk.Label(frm, text="合并后的身份会替换所有选中的人物。每场的表演备注会保留。").pack(pady=(8, 0))
         btns = ttk.Frame(frm)
         btns.pack(pady=(10, 0))
         ttk.Button(btns, text="确定", command=self._ok).pack(side=tk.LEFT, padx=6)
         ttk.Button(btns, text="取消", command=self.destroy).pack(side=tk.LEFT, padx=6)
+        self.bind("<Alt-Left>", lambda _e: self._step(-1))
+        self.bind("<Alt-Right>", lambda _e: self._step(1))
         self.bind("<Return>", lambda _e: self._ok())
         self.bind("<Escape>", lambda _e: self.destroy())
-        try:
-            self.grab_set()
-        except tk.TclError:
-            pass
-        self.name_entry.focus_set()
+        self.grab_set()
+        self.fields.identity_inputs[-1].focus_set()
 
-    @staticmethod
-    def prefill(body: str) -> tuple:
-        """``woman/mature/chinese/名字（…）`` → (性别, 年龄段, 族裔, 名字)；不认识的用默认值。"""
-        from utility.cast_merge import split_id
-
-        base = project_manager.split_actor_motion((body or "").strip())[0]
-        parts = [p.strip() for p in base.split("/")]
-        parsed = split_id(base)
-        g = parts[0] if parts and parts[0] in GENDERS else (parsed.get("gender") if parsed.get("gender") in GENDERS else "woman")
-        a = parts[1] if len(parts) > 1 and parts[1] in AGES else (parsed.get("age") if parsed.get("age") in AGES else "mature")
-        e = parts[2] if len(parts) > 2 and parts[2] in ETHNICITIES else (parsed.get("eth") if parsed.get("eth") in ETHNICITIES else "chinese")
-        n = parts[3] if len(parts) > 3 and parts[3] else (parsed.get("name") or "")
-        return g, a, e, n
-
-    def body(self) -> str:
-        name = (self.name_var.get() or "").replace("|", "").replace("/", "").strip()
-        return f"{self.gender_var.get()}/{self.age_var.get()}/{self.eth_var.get()}/{name}" if name else ""
+    def _step(self, delta: int) -> str:
+        self.browser.step(delta)
+        return "break"
 
     def _ok(self) -> None:
-        body = self.body()
-        if not body:
+        body = self.fields.ident().replace("|", "")
+        if not self.fields.n.get().replace("|", "").strip():
             messagebox.showwarning("人物合并", "先填名字。", parent=self)
             return
-        self.destroy()
-        self.on_done(body)
+        if self.on_done(body, self.browser.picked()):
+            self.destroy()
 
 
 class ActorEditDialog(tk.Toplevel):
     """一位讲员 / 人物的预览与修改。t443u: 和魔法工作流的「人物」窗同一套部件（gui/actor_portrait_widgets）：
     最上面是大图；性别 / 年龄 / 民族 / 名字；声音。
-    左右键不换人：人物翻 D:\\AI_MEDIA\\avatar\\<画面风格>\\ 里的图，「用这张」或确认 = 设为这一位的形象图。"""
+    Alt+左／右不换人：人物翻 D:\\AI_MEDIA\\avatar\\<画面风格>\\ 里的图，「用这张」或确认 = 设为这一位的形象图。"""
 
     def __init__(self, panel: StoryActorPanel, row, *, allow_host: bool, on_done):
-        from gui.actor_portrait_widgets import PersonEditBlock, PortraitBrowser, focus_in_text_field
+        from gui.actor_portrait_widgets import PersonEditBlock, PortraitBrowser
 
         super().__init__(panel.winfo_toplevel())
         self.panel = panel
@@ -754,6 +782,7 @@ class ActorEditDialog(tk.Toplevel):
         self.is_new = row is None
         row = row or {"role": "person", "body": "woman/mature/chinese"}
         self._opened = dict(row)
+        self._person_portrait = panel.portrait_path(row) if row.get("role") != "host" else ""
         self.title("新增人物" if self.is_new else "人物")
         self.transient(panel.winfo_toplevel())
         self.resizable(True, True)
@@ -807,6 +836,13 @@ class ActorEditDialog(tk.Toplevel):
         self.voice_box = ttk.Combobox(self.voice_frm, textvariable=self.voice_var, values=(), width=18, state="readonly")
         self.voice_box.pack(side=tk.LEFT)
 
+        _, saved_fyi = project_manager.split_actor_motion(full)
+        self.portrait_fyi = tk.StringVar(value=saved_fyi if row.get("role") != "host" else "")
+        self.fyi_frm = ttk.Frame(frm)
+        ttk.Label(self.fyi_frm, text="肖像 FYI").pack(side=tk.LEFT, padx=(0, 8))
+        self.fyi_entry = ttk.Entry(self.fyi_frm, textvariable=self.portrait_fyi)
+        self.fyi_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
         self.hint_var = tk.StringVar()
         self.hint_lbl = ttk.Label(frm, textvariable=self.hint_var, wraplength=620, foreground="#555")
 
@@ -820,8 +856,10 @@ class ActorEditDialog(tk.Toplevel):
 
         self.img_lbl.bind("<Button-1>", lambda _e: self.browser.step(1))
         self.img_lbl.bind("<Button-3>", lambda _e: self.browser.step(-1))
-        self.bind("<Left>", lambda _e: None if focus_in_text_field(self) else self._step(-1))
-        self.bind("<Right>", lambda _e: None if focus_in_text_field(self) else self._step(1))
+        self.bind("<Alt-Left>", lambda _e: self._step(-1))
+        self.bind("<Alt-Right>", lambda _e: self._step(1))
+        self.bind("<Control-Left>", lambda _e: self._step_person(-1))
+        self.bind("<Control-Right>", lambda _e: self._step_person(1))
         for sequence in ("<Control-v>", "<Control-V>", "<<Paste>>"):
             self.bind(sequence, self._paste_event)
             # A widget binding runs before Entry/Combobox's default text paste.
@@ -839,26 +877,61 @@ class ActorEditDialog(tk.Toplevel):
         self.browser.step(delta)  # 没有候选图就什么都不做
         return "break"
 
+    def _step_person(self, delta: int) -> str:
+        role = self.role_var.get()
+        choices = [row for row in self.panel._rows_from_chips() if row.get("role") == role]
+        if role == "host":
+            names = config.narrator_person_options()
+            choices = [{"role": "host", "body": name} for name in names if name]
+        if not choices:
+            return "break"
+
+        def identity(row):
+            return project_manager.split_actor_motion(row.get("body") or "")[0]
+
+        current = identity(self._row())
+        index = next((i for i, row in enumerate(choices) if identity(row) == current), None)
+        picked = choices[(index + delta) % len(choices)] if index is not None else choices[0 if delta > 0 else -1]
+        if role == "host":
+            self.host_var.set(identity(picked))
+        else:
+            _, note = project_manager.split_actor_motion(picked.get("body") or "")
+            self.portrait_fyi.set(note)
+            self._person_portrait = self.panel.portrait_path(picked)
+            self.person_frm.fill(identity(picked))
+        self._ident = None
+        self.voice_var.set("")
+        self._on_fields()
+        return "break"
+
     def _row(self) -> dict:
         if self.role_var.get() == "host":
             return {"role": "host", "label": "讲员", "body": (self.host_var.get() or "").strip()}
         return {
             "role": "person",
             "label": self._opened.get("label") or "人物",
-            "body": self.person_frm.ident().replace("|", ""),
+            "body": project_manager._with_actor_motion(
+                self.person_frm.ident().replace("|", ""), self._portrait_fyi_text()
+            ),
         }
 
+    def _portrait_fyi_text(self) -> str:
+        # These separators delimit actors in the serialized cast.
+        return clean_actor_note(self.portrait_fyi.get().translate(str.maketrans("|;；", "，，，")))
+
     def _sync(self) -> None:
-        for w in (self.host_frm, self.person_frm, self.voice_frm, self.hint_lbl, self.btns):
+        for w in (self.host_frm, self.person_frm, self.voice_frm, self.fyi_frm, self.hint_lbl, self.btns):
             w.pack_forget()
         if self.role_var.get() == "host":
             self.host_frm.pack(pady=(0, 6))
-            self.hint_var.set("讲员的形象在 D:\\AI_MEDIA\\avatar\\<风格>\\ 里按音色表名字固定；Ctrl+V 可以换图。")
+            self.hint_var.set("Ctrl+左／右切换讲员。讲员的形象在 D:\\AI_MEDIA\\avatar\\<风格>\\ 里按音色表名字固定；Ctrl+V 可以换图。")
         else:
             self.person_frm.pack(pady=(0, 6))
-            self.hint_var.set("左右键翻 D:\\AI_MEDIA\\avatar\\<画面风格>\\ 里的图（不换人），「用这张」或确认 = 设为这一位的形象图；"
+            self.hint_var.set("Ctrl+左／右切换现有人物。Alt+左／右翻 D:\\AI_MEDIA\\avatar\\<画面风格>\\ 里的图（不换人），「用这张」或确认 = 设为这一位的形象图；"
                               "原来的改名 .bak 备份。Ctrl+V 贴图。")
         self.voice_frm.pack(pady=(4, 6))
+        if self.role_var.get() == "person":
+            self.fyi_frm.pack(fill=tk.X, padx=18, pady=(0, 6))
         self.hint_lbl.pack(pady=(0, 6))
         self.btns.pack(pady=(4, 0))
         self._ident = None
@@ -874,23 +947,12 @@ class ActorEditDialog(tk.Toplevel):
         self._refresh_voice()
         self._show_portrait()
 
-    def _candidates(self, row: dict) -> tuple:
-        if row.get("role") == "host":
-            return [], ""
-        from utility.portrait_candidates import library_candidates
-
-        token = config.visual_style_token(self.panel._style_now())
-        own = self.panel.portrait_path(row)
-        paths, label = library_candidates(config.AVATAR_PATH, token, row.get("body") or "",
-                                          channel_root=self.panel.channel_avatar_dir())
-        own_key = os.path.normcase(os.path.abspath(own)) if own else ""
-        return [p for p in paths if os.path.normcase(os.path.abspath(p)) != own_key], label
-
     def _show_portrait(self) -> None:
         row = self._row()
-        cands, label = self._candidates(row)
-        self.browser.reset(self.panel.portrait_path(row), cands, label,
-                           empty_text="（没有形象图）  ← → 翻图库 / Ctrl+V 贴图")
+        current = self.panel.portrait_path(row) if row["role"] == "host" else self._person_portrait
+        cands, label = self.panel.portrait_choices(row, current)
+        self.browser.reset(current, cands, label,
+                           empty_text="（没有形象图）  Alt+←／→ 翻图库 / Ctrl+V 贴图")
 
     def _use_picked(self) -> bool:
         src = self.browser.picked()
@@ -904,7 +966,7 @@ class ActorEditDialog(tk.Toplevel):
         from utility.portrait_candidates import apply_portrait_choice
 
         try:
-            apply_portrait_choice(src, dest)
+            self._person_portrait = apply_portrait_choice(src, dest)
         except OSError as exc:
             messagebox.showerror("形象图", f"设为形象图失败：{exc}", parent=self)
             return False
@@ -959,39 +1021,50 @@ class ActorEditDialog(tk.Toplevel):
         self.browser.pos = k
         self.browser.show()
 
-    def _paste_event(self, _event) -> str:
+    def _paste_event(self, event) -> str | None:
+        if event.widget is self.fyi_entry:
+            return None
         return self._paste()
 
     def _paste(self) -> str:
-        if self.panel.paste_portrait(self._row(), parent=self):
+        row = self._row()
+        if self.panel.paste_portrait(row, parent=self):
+            if row["role"] == "person":
+                self._person_portrait = self.panel.portrait_dest(row)
             self._show_portrait()
         return "break"
 
     def _gen_portrait(self, *, runner=None) -> None:
-        """t280: 生成肖像：Strata 写提示词（所有场景里这一位的描述 + 地域 / 时代 / 舞台 + 风格）→ Grok 文生图
+        """t280: 生成肖像：Strata 写提示词（所有场景里这一位的描述 + 地域 / 时代 / 舞台 + 风格）→ Gemini 或 ComfyUI 文生图
         → 存成这一位的形象图（原来的 .bak 备份）→ 显示。讲员不用（讲员形象按音色表）。"""
         row = self._row()
         if row.get("role") == "host":
             messagebox.showinfo("生成肖像", "讲员的形象按音色表固定，不生成。", parent=self)
             return
         body = project_manager.split_actor_motion((row.get("body") or "").strip())[0]
-        dest = self.panel.library_dest(row)  # t281: 存进频道肖像库（当前画面风格），左右键能翻到
+        dest = self.panel.library_dest(row)  # t281: 存进频道肖像库（当前画面风格），Alt+左／右能翻到
         if not body or len([b for b in body.split("/") if b.strip()]) < 4 or not dest:
             messagebox.showwarning("生成肖像", "先填好 性别 / 年龄 / 族裔 / 名字。", parent=self)
             return
         from utility import portrait_gen
+        from gui.actor_portrait_widgets import choose_portrait_backend
 
+        picked = choose_portrait_backend(self)
+        if picked is None:
+            return
+        backend, backend_label = picked
+        fyi = self._portrait_fyi_text()
         ctx = self.panel.portrait_context()
         try:
             self.gen_btn.state(["disabled"])
         except tk.TclError:
             pass
-        self.hint_var.set("生成肖像：Strata 写提示词 → Grok 出图（手动窗口里可以贴图）…")
+        self.hint_var.set(f"生成肖像：Strata 写提示词 → {backend_label} 出图…")
 
         def job():
             return portrait_gen.generate_portrait(body, ctx.get("scenes") or [], dest,
                                                   setting=ctx.get("setting") or "", style=ctx.get("style") or "",
-                                                  ratio=ctx.get("ratio") or "")
+                                                  ratio=ctx.get("ratio") or "", backend=backend, fyi=fyi)
 
         def done(res):
             try:
@@ -1017,7 +1090,18 @@ class ActorEditDialog(tk.Toplevel):
         if not (row.get("body") or "").strip():
             messagebox.showwarning("人物", "先选 / 填好这一位。", parent=self)
             return
-        self._use_picked()  # t443u: 正在看图库里的候选图 → 先设为这一位的形象图
+        if row["role"] == "person":
+            if self.browser.picked():
+                if not self._use_picked():
+                    return
+            elif self._person_portrait:
+                from utility.portrait_candidates import apply_portrait_choice
+
+                try:
+                    apply_portrait_choice(self._person_portrait, self.panel.portrait_dest(row))
+                except OSError as exc:
+                    messagebox.showerror("形象图", f"保存肖像失败：{exc}", parent=self)
+                    return
         self._save_voice(row)
         self.destroy()
         self.on_done(row)

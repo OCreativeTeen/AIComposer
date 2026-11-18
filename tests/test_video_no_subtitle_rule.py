@@ -43,14 +43,20 @@ class NoSubtitleRuleTest(unittest.TestCase):
     def setUp(self):
         _install_stubs()
 
+    def test_h3_evolution_starts_from_reference_and_reaches_target_after_five_seconds(self):
+        timing = cp.video_style_evolution_rule("Realistic, Dream")
+        prompt = _h3(style="Realistic", style_evolution=timing)
+        self.assertIn(timing, prompt)
+        self.assertIn("Open on <Picture 1> in its original style", prompt)
+        self.assertIn("4–5 seconds", prompt)
+        self.assertNotIn(cp.ART_STYLE_LOCK_PREFIX, prompt)
+
     def test_rule_wording_defines_subtitles_as_speaking_not_image_text(self):
         rule = cp.VIDEO_NO_SUBTITLE_CRITICAL_LINE
         self.assertTrue(rule.startswith("NO SUBTITLES:"))
-        self.assertIn("speaking content", rule)
-        self.assertIn("never written on screen", rule)
-        self.assertIn("not about text already in the image", rule)
-        self.assertNotIn("说明文字", rule)  # 这是窗口里「保留 / 关键字作背景」选项的名字
-        self.assertEqual(rule.count("字幕"), 1)
+        self.assertIn("MOST IMPORTANT / CRITICAL RULE", rule)
+        self.assertIn("Dialogue and narration are audio only", rule)
+        self.assertIn("禁止在视频中添加任何语言的字幕", rule)
         self.assertNotIn("\n", rule)
 
     def test_h3_states_rule_once_at_top_and_nowhere_else(self):

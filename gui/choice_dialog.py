@@ -160,6 +160,10 @@ def ask_speaking_concise_review_dialog(
     initial_edit: Optional[str] = None,
     extra_label: Optional[str] = None,
     extra_initial: str = "",
+    speaking_initial: Optional[str] = None,
+    remix_label: str = "Remix",
+    extra_remix_actions=(),
+    include_remix_history: bool = False,
     remix_all_fn: Optional[Callable] = None,
 ):
     """弹窗：只读「原文」+ 可编辑定稿区；「Remix」对原文调用 ``remix_fn``；「确定」返回定稿。
@@ -198,7 +202,7 @@ def ask_speaking_concise_review_dialog(
 
     ttk.Label(
         main,
-        text="定稿（可手工修改；Remix 基于当前编辑区全文重新摘要）",
+        text="定稿（可手工修改）",
         font=("Arial", 10, "bold"),
     ).pack(anchor=tk.W)
     edit_w = scrolledtext.ScrolledText(
@@ -220,32 +224,50 @@ def ask_speaking_concise_review_dialog(
         extra_w.pack(fill=tk.BOTH, expand=False, pady=(2, 8))
         extra_w.insert("1.0", extra_initial or "")
 
+    speaking_w = None
+    if speaking_initial is not None:
+        ttk.Label(main, text="讲话（可编辑；静默场景留空）", font=("Arial", 10, "bold")).pack(anchor=tk.W)
+        speaking_w = scrolledtext.ScrolledText(main, wrap=tk.WORD, height=4, width=72, font=("Arial", 10))
+        speaking_w.pack(fill=tk.BOTH, expand=False, pady=(2, 8))
+        speaking_w.insert("1.0", speaking_initial)
+
     btn_bar = ttk.Frame(main)
     btn_bar.pack(fill=tk.X, pady=(4, 0))
 
+    remix_history = []
+
     def reset_from_original() -> None:
+        if remix_state["busy"]:
+            return
+        remix_history.clear()
         edit_w.delete("1.0", tk.END)
         edit_w.insert("1.0", edit_seed)
         if extra_w is not None:
             extra_w.delete("1.0", tk.END)
             extra_w.insert("1.0", extra_initial or "")
+        if speaking_w is not None:
+            speaking_w.delete("1.0", tk.END)
+            speaking_w.insert("1.0", speaking_initial)
 
     remix_state = {"busy": False}
 
-    def do_remix() -> None:
+    def do_remix(action, button, label) -> None:
         # t161u: Remix 在后台线程跑（工人线程不碰 Tk），按钮显示忙；结果用 after 轮询拿回来
         import queue
 
         if remix_state["busy"]:
             return
-        raw = original_content #edit_w.get("1.0", tk.END)
+        raw = edit_w.get("1.0", tk.END).strip() if speaking_w is not None else original_content
+        fields = (raw, extra_w.get("1.0", tk.END).strip(), speaking_w.get("1.0", tk.END).strip()) if speaking_w is not None else (raw,)
         q: "queue.Queue" = queue.Queue()
         remix_state["busy"] = True
-        remix_btn.config(text="Remix 中…", state=tk.DISABLED)
+        for rem, _ in remix_buttons:
+            rem.config(state=tk.DISABLED)
+        button.config(text=f"{label} 中…")
 
         def work() -> None:
             try:
-                q.put(("ok", remix_fn(raw)))
+                q.put(("ok", action(*fields)))
             except Exception as e:  # noqa: BLE001
                 q.put(("err", e))
 
@@ -262,38 +284,54 @@ def ask_speaking_concise_review_dialog(
             try:
                 if not dlg.winfo_exists():
                     return
-                remix_btn.config(text="Remix", state=tk.NORMAL)
+                for rem, _ in remix_buttons:
+                    rem.config(state=tk.NORMAL)
+                button.config(text=label)
             except tk.TclError:
                 return
             if kind == "err":
                 messagebox.showerror("Remix 失败", f"{val}\n定稿保持不变。", parent=dlg)
                 return
-            extra = None
+            remix_history.append(label)
+            extra = speaking = None
             if isinstance(val, tuple):
-                val, extra = (val + (None,))[:2]
+                val, extra, speaking = (val + (None, None))[:3]
             edit_w.delete("1.0", tk.END)
             edit_w.insert("1.0", (val or "").strip())
             if extra_w is not None and extra is not None:
                 extra_w.delete("1.0", tk.END)
                 extra_w.insert("1.0", str(extra).strip())
+            if speaking_w is not None and speaking is not None:
+                speaking_w.delete("1.0", tk.END)
+                speaking_w.insert("1.0", str(speaking).strip())
 
         threading.Thread(target=work, daemon=True).start()
         dlg.after(150, poll)
 
     def on_ok() -> None:
+        if remix_state["busy"]:
+            return
         text = edit_w.get("1.0", tk.END).strip()
         if not text:
             messagebox.showwarning("审阅", "定稿正文不能为空。", parent=dlg)
             return
-        result[0] = (text, extra_w.get("1.0", tk.END).strip()) if extra_w is not None else text
+        if speaking_w is not None:
+            fields = (text, extra_w.get("1.0", tk.END).strip(), speaking_w.get("1.0", tk.END).strip())
+            result[0] = (*fields, tuple(remix_history)) if include_remix_history else fields
+        else:
+            result[0] = (text, extra_w.get("1.0", tk.END).strip()) if extra_w is not None else text
         dlg.destroy()
 
     def on_cancel() -> None:
         dlg.destroy()
 
     ttk.Button(btn_bar, text="还原原文", command=reset_from_original).pack(side=tk.LEFT, padx=(0, 6))
-    remix_btn = ttk.Button(btn_bar, text="Remix", command=do_remix)
-    remix_btn.pack(side=tk.LEFT, padx=(0, 6))
+    remix_buttons = []
+    for label, action in ((remix_label, remix_fn), *extra_remix_actions):
+        button = ttk.Button(btn_bar, text=label)
+        button.configure(command=lambda fn=action, btn=button, text=label: do_remix(fn, btn, text))
+        button.pack(side=tk.LEFT, padx=(0, 6))
+        remix_buttons.append((button, label))
     if remix_all_fn is not None:  # t207u: 从这一场到本集最后一场；开始后关掉本窗（不写回本窗定稿）
         def do_remix_all() -> None:
             if remix_state["busy"]:
@@ -301,7 +339,7 @@ def ask_speaking_concise_review_dialog(
             if remix_all_fn(dlg):
                 dlg.destroy()
 
-        ttk.Button(btn_bar, text="Remix (全集)", command=do_remix_all).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(btn_bar, text=f"{remix_label} (全集)", command=do_remix_all).pack(side=tk.LEFT, padx=(0, 6))
 
     btn_row2 = ttk.Frame(main)
     btn_row2.pack(fill=tk.X, pady=(10, 0))

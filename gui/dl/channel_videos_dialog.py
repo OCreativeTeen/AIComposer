@@ -1075,6 +1075,16 @@ class ChannelVideosDialogImpl:
                     except Exception:
                         pass
 
+            def _seed_project_portraits(pid, cfg, source_pid=""):
+                from utility.story_portraits import adopt_project_portraits
+
+                try:
+                    copied = adopt_project_portraits(pid, self.channel_path or "", vd, cfg, source_pid=source_pid)
+                    if copied:
+                        print(f"肖像：已复制 {len(copied)} 张到项目 {pid} 的 media/avatar")
+                except OSError as exc:
+                    messagebox.showwarning("项目肖像", f"复制肖像失败：{exc}", parent=parent)
+
             def _open_bound_project(
                 cfg: dict,
                 cfg_pid: str,
@@ -1155,6 +1165,7 @@ class ChannelVideosDialogImpl:
                         _story_stage.carry(vd, _vpp)
                 except Exception as exc:  # noqa: BLE001
                     print(f"⚠️ 故事舞台没有写进项目：{exc}")
+                _seed_project_portraits(cfg_pid, launch_cfg)
                 opened = _launch_gui_wf_from_list_json(target_path, target_ix, pid=cfg_pid, parent=parent)
                 if not opened:
                     _launch_gui_wf_open_pid(cfg_pid, parent=parent)
@@ -1180,6 +1191,7 @@ class ChannelVideosDialogImpl:
                     ch_path, list_path, tc
                 )
                 old_pid = (superseded_pid or "").strip()
+                _seed_project_portraits(_pid, selected_config, old_pid)
 
                 if viewing_topic_list:
                     # 当前列表已是主题分表：项目信息写回这一条，不另建一行。

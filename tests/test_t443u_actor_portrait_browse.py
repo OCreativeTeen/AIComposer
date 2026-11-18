@@ -143,19 +143,26 @@ class WiringTest(unittest.TestCase):
     def test_both_dialogs_share_widgets(self):
         wf = (ROOT / "gui/workflow/wf_actors.py").read_text(encoding="utf-8")
         dlg = wf[wf.index("    def _open_portrait_dialog("):wf.index("    def _scene_actor_rows(")]
-        self.assertIn("PersonEditBlock(dlg)", dlg)
+        self.assertIn('PersonEditBlock(dlg, show_note=False)', dlg)
         self.assertIn("PortraitBrowser(image_label", dlg)
         self.assertLess(dlg.index("image_label.pack("), dlg.index("ttk.Label(dlg, textvariable=name_var"))
         shift = dlg[dlg.index("def shift("):dlg.index("def apply_picked(")]
-        self.assertLess(shift.index("browser.step(step)"), shift.index("show_at(nxt)"))
-        self.assertIn("focus_in_text_field(dlg) else shift(-1)", dlg)
+        picture, person = shift.split("def shift_person(")
+        self.assertIn("browser.step(step)", picture)
+        self.assertNotIn("show_at(", picture)
+        self.assertIn("show_at(", person)
+        self.assertNotIn("browser.step(", person)
+        self.assertIn('dlg.bind("<Control-Left>"', dlg)
+        self.assertIn('dlg.bind("<Control-Right>"', dlg)
+        self.assertIn('dlg.bind("<Alt-Left>"', dlg)
+        self.assertIn('dlg.bind("<Alt-Right>"', dlg)
         self.assertIn("apply_picked(name)", dlg[dlg.index("def confirm("):])
         self.assertIn("project_candidates(", wf)
         story = (ROOT / "gui/dl/story_actor_panel.py").read_text(encoding="utf-8")
         ed = story[story.index("class ActorEditDialog"):]
-        self.assertIn("PersonEditBlock(frm)", ed)
+        self.assertIn("PersonEditBlock(frm, show_note=False)", ed)
         self.assertIn("PortraitBrowser(self.img_lbl", ed)
-        self.assertIn("library_candidates(config.AVATAR_PATH", ed)
+        self.assertIn("library_candidates(config.AVATAR_PATH", story)
         self.assertLess(ed.index("self.img_lbl.pack("), ed.index("role_row.pack("))
         self.assertIn("self._use_picked()", ed[ed.index("def _ok("):])
 

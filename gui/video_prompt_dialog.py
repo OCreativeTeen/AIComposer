@@ -336,8 +336,10 @@ def open_video_prompt_dialog(
         picked_text = saved_choice.get("text")
         if picked_text in {k for k, _ in config_prompt.FLOW_CAPTION_CHOICES}:
             saved_text = picked_text
-    # 叙事风格 = 主窗口「全场内容 · 故事风格」（project story_style，唯一存值）；旧的 video_prompt.narrative 只在迁移时读一次。
-    style_var = tk.StringVar(value=config_prompt.project_story_style())
+    def current_scene_style():
+        return config_prompt.scene_story_style(next(iter(get_scenes() or ()), None))
+
+    style_var = tk.StringVar(value=current_scene_style())
     narrative_var = tk.StringVar(value=config_prompt.story_style_narrative(style_var.get()))
     text_var = tk.StringVar(value=saved_text)
     # 视频长度：不进提示词，作为 extra 参数交给 CLI自动（Grok Imagine 视频时长）。记在 video_prompt["duration"]。
@@ -407,7 +409,8 @@ def open_video_prompt_dialog(
     style_box = ttk.LabelFrame(narrative_row, text="叙事风格（= 故事风格）", padding=(8, 4))
     style_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
     for value, label in config_prompt.STORY_STYLE_CHOICES:
-        ttk.Radiobutton(style_box, text=label, value=value, variable=style_var).pack(anchor=tk.W)
+        ttk.Radiobutton(style_box, text=label, value=value, variable=style_var,
+                        command=lambda key=value: on_story_style(key) if on_story_style else None).pack(anchor=tk.W)
     # t334u: 叙事风格的说明不放在框里（框太高、把下面挤下去），放到这一行最右边单独一列（见下面运镜之后）
     style_note = ttk.Label(narrative_row, foreground="#1f5fbf", wraplength=300, justify=tk.LEFT)
 
@@ -415,15 +418,10 @@ def open_video_prompt_dialog(
         key = config_prompt.normalize_story_style(style_var.get()) or config_prompt.DEFAULT_STORY_STYLE
         narrative_var.set(config_prompt.story_style_narrative(key))
         style_note.config(text=config_prompt.story_style_mode_text(key, bool(actor_var.get())))
-        if on_story_style is not None:
-            try:
-                on_story_style(key)  # 写回 project story_style，并同步主窗口的「故事风格」
-            except Exception as exc:  # noqa: BLE001
-                print(f"视频提示：故事风格没有同步：{exc}")
 
     def _resync_style(_e=None) -> None:
         """主窗口那边改了故事风格：窗口拿到焦点时跟上。"""
-        key = config_prompt.project_story_style()
+        key = current_scene_style()
         if key != style_var.get():
             style_var.set(key)
 
@@ -432,11 +430,6 @@ def open_video_prompt_dialog(
         text=config_prompt.story_style_mode_text(style_var.get(), bool(actor_var.get()))))
     dlg.bind("<FocusIn>", _resync_style, add="+")
     style_note.config(text=config_prompt.story_style_mode_text(style_var.get(), bool(actor_var.get())))
-    if on_story_style is not None:
-        try:
-            on_story_style(style_var.get())  # 迁移：旧项目只有 video_prompt.narrative 时，这里写成 story_style
-        except Exception as exc:  # noqa: BLE001
-            print(f"视频提示：故事风格没有同步：{exc}")
     text_box = ttk.LabelFrame(narrative_row, text="说明文字", padding=(8, 4))
     text_box.pack(side=tk.LEFT, anchor=tk.N)
     for value, label in config_prompt.FLOW_CAPTION_CHOICES:
@@ -647,6 +640,9 @@ def open_video_prompt_dialog(
                 print("ℹ️ 没勾人物：地域 · 时代 · 舞台 · 讲员不写进提示词，也不加图里没有的人")
             _host = ""
         frames = "two" if is_transition else frame_var.get()
+        target_style = ", ".join(filter(None, (style, config_prompt.scene_style_short(_look.get("scene_style")))))
+        timing = (config_prompt.video_style_evolution_rule(target_style)
+                  if evolve_var.get() == "to_style" and frames != "two" else "")
         field_kw = dict(
             use_visual=bool(visual_var.get()),
             use_speaking=use_sp,
@@ -659,6 +655,7 @@ def open_video_prompt_dialog(
             # 不看有没有勾「人物」，也没有「不知道」：规则里永远是 a / b / c 中的一种。
             host_portrait=config_prompt.video_host_portrait(scenes, get_actor_portraits, style),
         )
+        scene_mode = config_prompt.scene_story_style(scenes[0]) if scenes and on_story_style else style_var.get()
         try:
             if fyi_only:
                 prompt = config_prompt.build_video_fyi_only_prompt(
@@ -677,8 +674,8 @@ def open_video_prompt_dialog(
                     transition=transition,
                     language=language or "",
                     host_narrator=_host,
-                    narrative=narrative_var.get(),
-                    story_style=style_var.get(),
+                    narrative=config_prompt.story_style_narrative(scene_mode),
+                    story_style=scene_mode,
                     text=text_var.get(),
                     **field_kw,
                 )
@@ -693,8 +690,8 @@ def open_video_prompt_dialog(
                     host_narrator=_host,
                     camera=camera_var.get(),
                     motion=motion_var.get(),
-                    narrative=narrative_var.get(),
-                    story_style=style_var.get(),
+                    narrative=config_prompt.story_style_narrative(scene_mode),
+                    story_style=scene_mode,
                     text=text_var.get(),
                     **field_kw,
                 )
@@ -741,6 +738,10 @@ def open_video_prompt_dialog(
                     images.append(end)
                 else:
                     missing.append("终止画面")
+        actor_actions = list(dict.fromkeys(
+            action for scene in scenes if isinstance(scene, dict)
+            for action in config_prompt.actor_scene_actions(config_prompt._scene_speakers(scene))
+        )) if _use_actor else []
         # t426u: MiniMax 无讲话档（M0 忠实动画 / M1 无讲话场景）用自己的提示词模板（prompt_profiles），别的组合照旧
         _pp_profile = ""
         _pp_ctx = None
@@ -749,7 +750,8 @@ def open_video_prompt_dialog(
 
             _scene_audio0 = bool(get_image("clip_audio")) if get_image is not None else False
             _amode0 = audio_mode_var.get() if (_cfg_mm.is_minimax(backend) and _scene_audio0 and not story_on) else "none"
-            _pp_profile = _pp_select(is_minimax=_cfg_mm.is_minimax(backend), fyi_only=fyi_only, story_on=story_on,
+            _pp_profile = _pp_select(is_minimax=_cfg_mm.is_minimax(backend) and not timing and not actor_actions,
+                                     fyi_only=fyi_only, story_on=story_on,
                                      use_speaking=use_sp, audio_mode=_amode0, frames=frames,
                                      transition=bool(is_transition))
         except Exception as exc:  # noqa: BLE001
@@ -823,7 +825,7 @@ def open_video_prompt_dialog(
             # t150u: <Picture k> = 第 n 个说话人的肖像（参考图工作流才有）；notes = Strata 看图写的人物括号描述
             _pics = {n: k for k, (n, _nm, _p) in enumerate(portrait_refs, 2)} if (portrait_refs and _mm_r2v) else None
             _h3_args = dict(
-                frames=frames, transition=_tr, style=style,
+                frames=frames, transition=_tr, style=style, style_evolution=timing,
                 region=bg_region if _bg_on else "", era=bg_era if _bg_on else "",
                 language=language or "", camera=camera_var.get(), audio_mode=_amode, start_image=_start,
                 seconds=_secs, use_visual=bool(visual_var.get()), use_speaking=use_sp,
@@ -947,6 +949,19 @@ def open_video_prompt_dialog(
             if _timeline:
                 extra["speaker_timeline"] = [list(x) for x in _timeline]  # t150u
 
+        prompt = config_prompt.strip_video_no_subtitle_lines(prompt)
+        if timing:
+            base_timing = config_prompt.video_style_evolution_rule(style)
+            prompt = prompt.replace(base_timing, timing)
+            if timing not in prompt:
+                prompt += "\n\n" + timing
+
+        def _with_actor_actions(body: str) -> str:
+            missing_actions = [action for action in actor_actions if action not in body]
+            return body + "\n\n" + "\n".join(missing_actions) if missing_actions else body
+
+        prompt = _with_actor_actions(prompt)
+
         def _deliver(final_prompt: str) -> None:
             if callable(deliver):  # t172u: 全集提交：交回给批量，不关窗口
                 deliver(final_prompt, images, extra)
@@ -974,8 +989,9 @@ def open_video_prompt_dialog(
         _need_presence = bool(_pres is not None and _pres["refs"])  # t392u: 参考图工作流有肖像 → 先看谁在场景图里
         _polish_on = bool(polish_var.get())
         if not _polish_on and not _need_presence:
-            _log_prompt(prompt, prompt, "没用 Strata")
-            _deliver(prompt)
+            final = config_prompt.ensure_video_no_subtitle_first_line(prompt)
+            _log_prompt(prompt, final, "没用 Strata")
+            _deliver(final)
             return
         # t166u: 本机 Strata 先把提示词打磨精简（后台线程）；失败 / 超时就用原提示词。重试用窗口里已打磨的提示词，不再打磨。
         import threading
@@ -1005,7 +1021,7 @@ def open_video_prompt_dialog(
             _pres["pics"] = {n: k for k, (n, _nm, _p) in enumerate(kept, 2)} or None
             images[1:] = [p for _n, _nm, p in kept]
             extra["portrait_refs"] = len(kept)
-            return _h3_build(None)
+            return config_prompt.strip_video_no_subtitle_lines(_h3_build(None))
 
         _orig_images, _orig_nrefs = list(images), extra.get("portrait_refs")
 
@@ -1028,7 +1044,7 @@ def open_video_prompt_dialog(
                 return
             if _h3_build is not None and _h3_people:  # t150u: 先看图写人物描述，再打磨
                 def _rb(notes):
-                    box["pre"] = _h3_build(notes)  # t156u: 打磨前的那版（带人物描述）
+                    box["pre"] = config_prompt.strip_video_no_subtitle_lines(_h3_build(notes))  # t156u: 打磨前的那版（带人物描述）
                     return box["pre"]
 
                 box["v"] = polish_h3_with_people(_rb, _h3_people, _start, _h3_visual, backend)
@@ -1046,6 +1062,10 @@ def open_video_prompt_dialog(
                 final = config_prompt.restore_video_locked_rules(box.get("pre") or prompt, final)
             except Exception as exc:  # noqa: BLE001
                 print(f"⚠️ 关键字 / 画风句核对跳过：{exc}")
+            if timing and timing not in final:
+                final = box.get("pre") or prompt
+                why = "Strata 改动了画风演进时序，使用原提示词"
+            final = config_prompt.ensure_video_no_subtitle_first_line(_with_actor_actions(final))
             print(f"视频提示：{why}")
             _log_prompt(box.get("pre") or prompt, final, why)
             _deliver(final)

@@ -36,12 +36,13 @@ ACTOR_RACES = ("chinese", "english")
 
 
 def split_actor_edit_body(body: str) -> tuple[str, str]:
-    """拆出末尾括号，规则与 project_manager.split_actor_motion 相同。"""
+    """Separate the actor identity from all trailing parenthetical notes."""
     body = (body or "").strip()
-    found = re.search(r"[（(]([^）)]*)[）)]\s*$", body)
-    if not found:
-        return body, ""
-    return body[: found.start()].strip(), found.group(1).strip()
+    notes = []
+    while match := re.search(r"[（(]([^（()）]*)[）)]\s*$", body):
+        notes.append(match.group(1).strip())
+        body = body[:match.start()].strip()
+    return body, "，".join(note for note in reversed(notes) if note)
 
 
 def actor_paren_is_motion(text: str) -> bool:

@@ -39,15 +39,13 @@ class Labels(unittest.TestCase):
         self.assertEqual(af.ref_who({"role": "person", "name": "man/youth/chinese/门子"}, pos=4),
                          "man/youth/chinese/门子 (actor position 4)")
 
-    def test_reference_images_note(self):
-        t = cp.picture_reference_images_note([HOST, FENG, MENZI], task="edit", narrative="x")
-        self.assertIn("Image 2 = H man/mature/chinese (actor position 1)", t)
-        self.assertIn("Image 3 = woman/mature/chinese/封氏 (actor position 2)", t)
-        self.assertIn("第3张图是woman/mature/chinese/封氏（actor 第2位）的形象图", t)
-        self.assertIn("man/youth/chinese/门子 (actor position 3)", t)
-        self.assertNotIn("人物1", t)
-        self.assertNotIn("「man", t)
-        self.assertNotIn("「woman", t)
+    def test_picture_edit_names_reference_portraits(self):
+        prompt, _ = cp.build_picture_content_edit_prompt(
+            {}, [HOST, FENG, MENZI], content_mode="story_act", visual_style="水彩",
+        )
+        self.assertIn("Image 2 is the portrait of the host", prompt)
+        self.assertIn("Image 3 is the portrait of 封氏", prompt)
+        self.assertIn("Use scene context for this person: 门子", prompt)
 
     def test_cast_fix_prompt(self):
         t = cp.build_cast_fix_prompt({"visual": "v", "actor": "H man/mature/chinese | woman/mature/chinese/封氏"},
@@ -123,6 +121,17 @@ class MergeAssets(unittest.TestCase):
     def test_nothing(self):
         self.assertEqual(cm.merge_portrait_files(["", None], "x.png")["kept"], "")
 
+    def test_first_selected_without_portrait_does_not_use_other_actor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            other = os.path.join(tmp, "other.png")
+            dest = os.path.join(tmp, "merged.png")
+            with open(other, "wb") as file:
+                file.write(b"other portrait")
+            result = cm.merge_portrait_files(["", other], dest, fallback=False)
+            self.assertEqual(result["dest"], "")
+            self.assertTrue(os.path.isfile(other))
+            self.assertFalse(os.path.exists(dest))
+
     def test_voices(self):
         pc = {"actor_voices": {"man/youth/chinese/门子乙": "v2", "man/youth/chinese/门子丙": "v3"}}
         r = cm.merge_voice_settings(pc, ["man/youth/chinese/门子", "man/youth/chinese/门子乙", "man/youth/chinese/门子丙"],
@@ -179,7 +188,8 @@ os.makedirs(os.path.join(ch, "avatar", "realistic"))
 Image.new("RGB", (4, 4), "gray").save(os.path.join(ch, "avatar", "realistic", "woman_mature_chinese_甲.png"))
 people = tempfile.mkdtemp(prefix="_tmp_t281_")
 seen = {}
-def fake_generate(body, scenes, dest, *, setting="", style="", ratio="", **kw):
+def fake_generate(body, scenes, dest, *, setting="", style="", ratio="", backend="", **kw):
+    assert backend == "comfyui"
     seen.update(dest=dest, ratio=ratio, style=style, setting=setting)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     Image.new("RGB", (10, 10), "green").save(dest)
@@ -192,6 +202,8 @@ p = sap.StoryActorPanel(root, text="man/youth/chinese/门子", person_dir=lambda
 row = p._rows_from_chips()[0]
 lib = p.library_dest(row)
 d = sap.ActorEditDialog(p, row, allow_host=False, on_done=lambda r: None)
+from gui import actor_portrait_widgets
+actor_portrait_widgets.choose_portrait_backend = lambda _parent: ('comfyui', 'ComfyUI（Qwen）')
 d._gen_portrait(runner=lambda w, job, done: done(job()))
 b = d.browser
 shown = b.items[b.pos] if b.items else ""

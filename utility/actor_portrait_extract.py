@@ -427,6 +427,7 @@ def review_portraits_for_scene(
     avatar_dir: str = "",
     *,
     covers=(),
+    source_image: str | None = None,
     style: str = "",
     generate=None,
     review=None,
@@ -438,7 +439,7 @@ def review_portraits_for_scene(
     portrait_path=None,
     portrait_dest=None,
 ) -> dict:
-    """这一场的人物一位一位来（只用这一场自己的 clip_image，不用封面）。
+    """这一场的人物一位一位来（手动提交使用指定的 source_image，自动提取使用场景自己的 clip_image）。
 
     - 已确认过（``confirmed`` 里有）：跳过。
     - 已有肖像：``existing="review"`` 时不调 Grok，先 ``review(actor, path, "existing")``；
@@ -477,8 +478,8 @@ def review_portraits_for_scene(
         out["reason"] = "all_confirmed"
         out["results"] = [dict(a, status=STATUS_SKIPPED, dest="") for a in actors] + silent_rows
         return out
-    image = scene_clip_image_source(scene, covers)
-    if not image:
+    image = scene_clip_image_source(scene, covers) if source_image is None else source_image
+    if not image or not os.path.isfile(image):
         out["reason"] = "no_scene_clip_image"
         return out
     out["source"] = image

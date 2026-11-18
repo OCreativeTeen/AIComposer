@@ -184,7 +184,7 @@ class ConfigMixin:
             self.promo_scroll_duration = promo_scroll_duration
             
             if hasattr(self, "scene_language"):
-                self._load_project_look_into_controls()
+                self._load_project_look_into_controls(config_data)
             self._refresh_narrator_button()
             try:  # 全集生成的笔记本列表：后台刷新，失败只记一行
                 from utility import notebooklm_cdp
@@ -282,7 +282,6 @@ class ConfigMixin:
                 (self.scene_dialogue_mode.get() or "").strip() or config_data.get("dialogue_mode")
             ),
             'scene_style': config_prompt.normalize_scene_style(self.scene_style.get()),
-            'story_style': config_prompt.normalize_story_style(self.story_style.get()) or config_data.get('story_style') or config_prompt.DEFAULT_STORY_STYLE,
             'title_font': (self.scene_language.get() or "").strip() or config_data.get("title_font"),
             'setting_region': (self.setting_region.get() or "").strip(),
             'setting_era': (self.setting_era.get() or "").strip(),
@@ -332,8 +331,6 @@ class ConfigMixin:
                     (self.scene_dialogue_mode.get() or "").strip() or config_data.get("dialogue_mode")
                 ),
                 'scene_style': config_prompt.normalize_scene_style(self.scene_style.get()),
-                'story_style': config_prompt.normalize_story_style(self.story_style.get()) or config_data.get('story_style') or config_prompt.DEFAULT_STORY_STYLE,
-            'story_style': config_prompt.normalize_story_style(self.story_style.get()) or config_data.get('story_style') or config_prompt.DEFAULT_STORY_STYLE,
             'title_font': (self.scene_language.get() or "").strip() or config_data.get("title_font"),
                 'setting_region': (self.setting_region.get() or "").strip(),
                 'setting_era': (self.setting_era.get() or "").strip(),
@@ -464,11 +461,10 @@ class ConfigMixin:
             field.bind('<KP_Enter>', self.on_scene_field_return_commit)
             field.bind('<FocusOut>', self.on_scene_field_focus_out)
 
-        for field in (self.shared_language, self.scene_visual_style, self.scene_dialogue_mode, self.scene_style, self.story_style, self.scene_language, self.setting_era):
+        for field in (self.shared_language, self.scene_visual_style, self.scene_dialogue_mode, self.scene_style, self.scene_language, self.setting_era):
             field.bind("<<ComboboxSelected>>", self._save_project_look)
-            field.bind("<FocusOut>", self._save_project_look)
+        self.story_style.bind("<<ComboboxSelected>>", self._save_scene_story_style)
         self.setting_region.bind("<<ComboboxSelected>>", self._on_setting_region_selected)
-        self.setting_region.bind("<FocusOut>", self._save_project_look)
         
         # 讲话：仅在此框 — Ctrl+S 在光标处加分节符 <s>（t373u，不再拆场）；Ctrl+←/→ 移动片段；Ctrl+M 合并下一场景讲话并删下一场景（仅讲话，不碰音视频）
         self.scene_speaking.bind("<Control-s>", self._on_speaking_ctrl_s_insert_segment_mark)

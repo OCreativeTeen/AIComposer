@@ -698,12 +698,10 @@ def _strip_actor_label(part: str) -> str:
 
 
 def split_actor_motion(body: str) -> tuple[str, str]:
-    """名字后面的（走进走出）这类进出方式拆出来。"""
-    body = (body or "").strip()
-    found = re.search(r"[（(]([^）)]*)[）)]\s*$", body)
-    if not found:
-        return body, ""
-    return body[: found.start()].strip(), found.group(1).strip()
+    """Separate identity and scene notes, including consecutive notes."""
+    from utility.actor_edit_fields import split_actor_edit_body
+
+    return split_actor_edit_body(body)
 
 
 ACTOR_ABSENT = "不出现"
@@ -918,8 +916,6 @@ def normalize_actor_text(text: str, max_present: int = ACTOR_MAX_PRESENT, max_pe
             host = _host_voice_in(part, voices) or _strip_host_age_number(_base)
             if not host or actor_is_absent(host):
                 continue
-            if "已经在画面" in (motion or ""):
-                motion = ""
             present.append(f"H {_with_actor_motion(host, motion)}")  # t280: 新写法 H + 空格
             continue
         body = _person_body(part)
@@ -932,8 +928,6 @@ def normalize_actor_text(text: str, max_present: int = ACTOR_MAX_PRESENT, max_pe
             continue
         person_n += 1
         _pb, note = split_actor_motion(_strip_actor_label(part))  # t158u: 保留（这一场的样子）
-        if "已经在画面" in (note or ""):
-            note = ""
         present.append(_with_actor_motion(body, note))  # t280: 人物不写「人物N：」，位置就是第几个人
     return " | ".join(present + absent)
 
@@ -955,10 +949,11 @@ def actor_entries(text: str, max_present: int = ACTOR_MAX_PRESENT, max_people: i
     normalized = normalize_actor_text(text, max_present, max_people)
     for part in _actor_segments(normalized):
         if _is_host_segment(part, voices):
+            base, note = split_actor_motion(_strip_actor_label(part))
             rows.append({
                 "role": "host",
                 "label": "讲员",
-                "body": _host_voice_in(part, voices) or _strip_actor_label(part),
+                "body": _with_actor_motion(_host_voice_in(part, voices) or base, note),
             })
             continue
         person_n += 1
@@ -1805,6 +1800,19 @@ def project_config_from_list_item(item: dict, list_path: str = "", index: int = 
     ):
         if k not in cfg and item.get(k) is not None:
             cfg[k] = copy.deepcopy(item[k])
+    # Recover older profiles that were saved while the place controls were empty.
+    # Treat region and era as a pair so the story's era cannot cross into another region.
+    story_region = (item.get("setting_region") or "").strip()
+    project_region = (cfg.get("setting_region") or "").strip()
+    if not project_region and story_region:
+        cfg["setting_region"] = story_region
+        cfg["setting_era"] = (item.get("setting_era") or "").strip()
+    elif story_region and project_region == story_region and not (cfg.get("setting_era") or "").strip():
+        cfg["setting_era"] = (item.get("setting_era") or "").strip()
+    if not (cfg.get("story_stage") or "").strip():
+        from utility.story_stage import carry
+
+        carry(item, cfg)
     if list_path:
         pass  # 列表路径由 topic_category 动态解析，不落盘
     cfg.pop("channel_list_json", None)

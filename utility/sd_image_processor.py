@@ -1714,7 +1714,7 @@ def build_qwen_edit_prompt(workflow: Dict[str, Any], *, base_name: str, ref_name
                            prompt: str, seed: int,
                            filename_prefix: str = "qwen_edit",
                            negative=None, width=None, height=None, base_size=None,
-                           init_denoise=None) -> Dict[str, Any]:
+                           init_denoise=None, quality_restyle: bool = False) -> Dict[str, Any]:
     """填 qwen_edit_3ref_api：底图 + 最多 2 张真实参考；空参考槽删除（不垫底图）。
 
     t356u: width/height 给了 → 采样用 EmptySD3LatentImage 固定画布（Qwen 以前跟着底图比例走，
@@ -1725,6 +1725,9 @@ def build_qwen_edit_prompt(workflow: Dict[str, Any], *, base_name: str, ref_name
     t377u: ``init_denoise``（只给提高分辨率 / 忠实修复用）→ 采样从底图的 VAEEncode 开始，denoise=这个值。
     """
     import copy
+
+    if quality_restyle and init_denoise is not None:
+        raise ValueError("QN 画风重绘不能与忠实修复一起使用")
 
     wf = copy.deepcopy(workflow)
     slots = _qwen_slot_load_ids(wf)
@@ -1758,6 +1761,15 @@ def build_qwen_edit_prompt(workflow: Dict[str, Any], *, base_name: str, ref_name
     if negative is not None:
         wf[neg_id]["inputs"]["prompt"] = (negative or "").strip()
     wf[ks]["inputs"]["seed"] = int(seed)
+    if quality_restyle:
+        sampling = wf[_one_node(wf, "ModelSamplingAuraFlow")]["inputs"]
+        model_node = str(sampling["model"][0])
+        model = wf[model_node]
+        if model.get("class_type") == "LoraLoaderModelOnly":
+            sampling["model"] = model["inputs"]["model"]
+            del wf[model_node]
+        wf[ks]["inputs"].update(steps=20, cfg=2.5, denoise=1.0)
+        wf[ks]["_meta"] = {"title": "Qwen full-quality restyle (20 steps / CFG 2.5)"}
     if width and height:
         w, h = int(width), int(height)
         if w % 16 or h % 16:
@@ -1800,7 +1812,7 @@ def build_qwen_edit_prompt(workflow: Dict[str, Any], *, base_name: str, ref_name
 def generate_image_qwen_edit(prompt: str, images, *, server=None, seed=None,
                              workflow_path=None, timeout_s: float = 1800.0,
                              status=None, negative=None, adapt: bool = True, width=None, height=None,
-                             init_denoise=None):
+                             init_denoise=None, quality_restyle: bool = False):
     """ComfyUI 跑 Qwen(QN) 图片编辑。images[0]=底图，images[1:]=参考（最多 2，可无）。
 
     返回 PIL.Image。server 默认 config.COMFYUI_QN_URL（与 MOSS 同机）。
@@ -1820,10 +1832,7 @@ def generate_image_qwen_edit(prompt: str, images, *, server=None, seed=None,
         if not (width and height) and size_hint:
             width, height = size_hint
     size = (int(width), int(height)) if (width and height) else _moss_latent_size_from_prompt(prompt)
-    import io
     import random
-    import time
-    import uuid
 
     def say(msg):
         print(f"[ComfyUI QN] {msg}")
@@ -1883,22 +1892,93 @@ def generate_image_qwen_edit(prompt: str, images, *, server=None, seed=None,
         workflow, base_name=base_name, ref_names=ref_names, prompt=prompt, seed=seed,
         filename_prefix=f"qwen_edit_{stamp}", negative=negative,
         width=(size[0] if size else None), height=(size[1] if size else None), base_size=base_size,
-        init_denoise=init_denoise,
+        init_denoise=init_denoise, quality_restyle=quality_restyle,
     )
     if init_denoise is not None:
         say(f"忠实修复：从底图开始采样，denoise={float(init_denoise):.2f}")
     ks = _one_node(wf, "KSampler")
-    pos_id = str(wf[ks]["inputs"]["positive"][0])
+    sampler = wf[ks]["inputs"]
+    say(f"采样：{sampler['steps']} 步 / CFG {sampler['cfg']} / denoise {sampler['denoise']}")
+    pos_id = str(sampler["positive"][0])
     slot_keys = sorted(k for k in wf[pos_id]["inputs"] if k.startswith("image"))
     say(f"正面提示词 {len(prompt)} 字；image slots={slot_keys}")
     print("[ComfyUI QN] positive prompt:\n" + prompt[:1200])
+
+    return _run_comfy_image_prompt(base, wf, timeout_s, say)
+
+
+QN_PORTRAIT_API_WORKFLOW = Path(QN_EDIT_API_WORKFLOW).with_name("qwen_portrait_text_api.json")
+
+
+def generate_image_moss_portrait(prompt: str, *, seed=None, timeout_s: float = 1800.0, status=None):
+    """Use the installed MOSS model and a text-only conditioning graph."""
+    import random
+
+    base = (config.COMFYUI_MOSS_URL or "").rstrip("/")
+    if not base:
+        raise RuntimeError("没有设置 ComfyUI 地址（config.COMFYUI_MOSS_URL）")
+
+    with open(MOSS_EDIT_API_WORKFLOW, encoding="utf-8-sig") as file:
+        workflow = json.load(file)
+    sampler = workflow[_one_node(workflow, "KSampler")]["inputs"]
+    sampler["seed"] = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
+    clip = [_one_node(workflow, "CLIPLoader"), 0]
+    for key, value in (("positive", prompt), ("negative", "")):
+        workflow[sampler[key][0]] = {
+            "class_type": "CLIPTextEncode",
+            "inputs": {"clip": clip, "text": value},
+        }
+    width, height = _moss_latent_size_from_prompt(prompt) or (1024, 1024)
+    workflow[sampler["latent_image"][0]]["inputs"].update(width=width, height=height)
+    for node_id, node in list(workflow.items()):
+        if node["class_type"] in {"LoadImage", "ImageScaleToTotalPixels", "GetImageSize"}:
+            del workflow[node_id]
+
+    def say(message):
+        print(f"[ComfyUI MOSS 肖像] {message}")
+        if callable(status):
+            status(message)
+
+    return _run_comfy_image_prompt(base, workflow, timeout_s, say)
+
+
+def generate_image_qwen_portrait(prompt: str, *, seed=None, timeout_s: float = 1800.0, status=None):
+    """Run the Qwen text-to-image graph on the configured Qwen ComfyUI server."""
+    import random
+
+    base = (config.COMFYUI_QN_URL or config.COMFYUI_MOSS_URL).rstrip("/")
+    if not base:
+        raise RuntimeError("没有设置 ComfyUI 地址（config.COMFYUI_QN_URL）")
+
+    def say(message):
+        print(f"[ComfyUI Qwen 肖像] {message}")
+        if callable(status):
+            status(message)
+
+    with QN_PORTRAIT_API_WORKFLOW.open(encoding="utf-8") as file:
+        workflow = json.load(file)
+    sampler = workflow[_one_node(workflow, "KSampler")]["inputs"]
+    sampler["seed"] = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
+    workflow[sampler["positive"][0]]["inputs"]["text"] = prompt
+    size = _moss_latent_size_from_prompt(prompt)
+    if size:
+        latent = workflow[sampler["latent_image"][0]]["inputs"]
+        latent.update(width=size[0], height=size[1])
+    say(f"提交文生图（seed={sampler['seed']}）")
+    return _run_comfy_image_prompt(base, workflow, timeout_s, say)
+
+
+def _run_comfy_image_prompt(base, wf, timeout_s, say):
+    """Submit an image graph, wait for its output, and return a detached PIL image."""
+    import time
+    import uuid
 
     client_id = str(uuid.uuid4())
     r = requests.post(f"{base}/prompt", json={"prompt": wf, "client_id": client_id}, timeout=60)
     if r.status_code != 200:
         raise RuntimeError(f"ComfyUI /prompt HTTP {r.status_code}: {r.text[:800]}")
     prompt_id = r.json()["prompt_id"]
-    say(f"已提交 prompt_id={prompt_id}（seed={seed}，底图 + {len(ref_names)} 参考）")
+    say(f"已提交 prompt_id={prompt_id}")
 
     started = time.monotonic()
     last_say = 0.0
@@ -1917,7 +1997,7 @@ def generate_image_qwen_edit(prompt: str, images, *, server=None, seed=None,
                 raise RuntimeError(
                     f"ComfyUI 运行出错（{err.get('node_type')}）：{str(err.get('exception_message'))[:500]}"
                 )
-            if entry.get("outputs"):
+            if st.get("completed") or entry.get("outputs"):
                 break
         elapsed = time.monotonic() - started
         if elapsed - last_say >= 15:
@@ -1941,4 +2021,4 @@ def generate_image_qwen_edit(prompt: str, images, *, server=None, seed=None,
     ) as resp:
         resp.raise_for_status()
         data = resp.content
-    return Image.open(io.BytesIO(data)).convert("RGB")
+    return Image.open(BytesIO(data)).convert("RGB")

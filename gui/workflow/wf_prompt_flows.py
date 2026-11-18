@@ -52,7 +52,7 @@ class PromptFlowsMixin:
         return mgr, vd, story_raw, ch_path
 
     def _open_picture_prompt_flow(self) -> None:
-        """图片修改：画风改变 + 叙事风格，再在手动窗口里拷当前图和提示词；也可以本集逐场自动处理。"""
+        """图片修改：套用项目画风，按选定的图片内容模式处理当前场或本集。"""
         from gui.picture_prompt_dialog import open_picture_prompt_dialog
 
         if not self.workflow or not self.workflow.get_scene_by_index(self.current_scene_index):
@@ -117,6 +117,8 @@ class PromptFlowsMixin:
                 extra["comfy_negative"] = comfy.get("negative") or ""
                 if comfy.get("size"):
                     extra["comfy_size"] = tuple(comfy["size"])
+                if comfy.get("qn_quality_restyle"):
+                    extra["qn_quality_restyle"] = True
                 if comfy.get("init_denoise") is not None:  # t377u: 提高分辨率 = 从原图开始采样（低 denoise）
                     extra["comfy_init_denoise"] = comfy["init_denoise"]
             self.llm_api.show_manual_window(
@@ -180,12 +182,12 @@ class PromptFlowsMixin:
             get_project_covers=get_project_covers,
             get_scene=current_scene,
             get_style=get_style,
+            get_scene_style=lambda: self.scene_style.get(),
             get_place=get_place,
             open_manual=open_manual,
-            host_narrator=project_manager.project_narrator(),
             saved_choice=(project_manager.PROJECT_CONFIG or {}).get("picture_prompt"),
             save_choice=save_choice,
-            actor_avatar_dir=os.path.join(config.get_project_path(self.get_pid()), "avatar"),
+            actor_avatar_dir=config.get_project_avatar_path(self.get_pid()),
             review_portrait=self._portrait_review_from_worker,
         )
 
@@ -406,7 +408,7 @@ class PromptFlowsMixin:
     def _maybe_auto_extract_steps_from_cover(self, tries: int = 0) -> None:
         """t172u: 新项目从预览导入了封面、本集 2-6 场：按「图片修改」的提取第 N 步，逐场从封面画出这一场的图。
 
-        选项固定：叙事风格 = 提取第 N 步，说明文字 = 关键字作背景，画风改变 = 保持画风，交给 LLM 的图 = 封面。
+        从项目封面提取第 N 步，保留封面画风，说明文字按关键字融入背景。
         提示词用图片修改同一个 build_step_image_clipbody；出图、写回 clip_image 走 _run_picture_batch（可停止）。
         条件不满足就安静跳过。
         """
@@ -748,6 +750,8 @@ class PromptFlowsMixin:
             size = tuple(meta.get("size") or ())
             kw = {"negative": meta.get("negative") or "", "adapt": False,
                   "width": size[0] if len(size) == 2 else None, "height": size[1] if len(size) == 2 else None}
+            if use_qn and meta.get("qn_quality_restyle"):
+                kw["quality_restyle"] = True
             if meta.get("init_denoise") is not None:  # t377u: 提高分辨率 = 从原图开始采样（低 denoise）
                 kw["init_denoise"] = meta["init_denoise"]
             return kw
@@ -874,6 +878,8 @@ class PromptFlowsMixin:
             def build(k, job):
                 """返回 (提示词, 要附的图)。"""
                 meta = job[3] if len(job) > 3 and isinstance(job[3], dict) else {}
+                if meta.get("picture_content_edit"):
+                    return job[1], list(job[2])
                 rows = scene_rows(job)
                 base = [p for p in list(job[2])[:1] if p]
                 first = not sent
@@ -1007,7 +1013,7 @@ class PromptFlowsMixin:
         try:
             import config
 
-            avatar_dir = os.path.join(config.get_project_path(self.get_pid()), "avatar")
+            avatar_dir = config.get_project_avatar_path(self.get_pid())
         except Exception:  # noqa: BLE001
             return None
         try:
@@ -1383,25 +1389,7 @@ class PromptFlowsMixin:
                     print(f"⚠️ 全场内容写回项目失败：{exc}")
 
         def on_story_style(key: str) -> None:
-            """生场视频里选了叙事风格：写 project story_style，同步主窗口「故事风格」，记为上次选择。"""
-            key = config_prompt.normalize_story_style(key)
-            if not key:
-                return
-            if hasattr(self, "story_style"):
-                label = config_prompt.story_style_label(key)
-                if self.story_style.get() != label:
-                    self.story_style.set(label)
-            project_manager.remember_story_style(key)
-            cfg = project_manager.PROJECT_CONFIG
-            if isinstance(cfg, dict):
-                vp = cfg.get("video_prompt")
-                changed = cfg.get("story_style") != key
-                if isinstance(vp, dict) and "narrative" in vp:
-                    cfg["video_prompt"] = {k: v for k, v in vp.items() if k != "narrative"}
-                    changed = True
-                if changed:
-                    cfg["story_style"] = key
-                    save_project_config(parent=self.root)
+            self._save_scene_story_style(value=key)
 
         open_video_prompt_dialog(
             self.root,
@@ -1577,7 +1565,7 @@ class PromptFlowsMixin:
             get_place=get_place,
             main_character="",
             open_manual=open_slides_manual,
-            actor_avatar_dir=os.path.join(config.get_project_path(self.get_pid()), "avatar"),
+            actor_avatar_dir=config.get_project_avatar_path(self.get_pid()),
             get_scene_range=scene_range,
         )
 

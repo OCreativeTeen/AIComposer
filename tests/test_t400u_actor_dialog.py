@@ -30,6 +30,11 @@ class ActorEditFieldsTest(unittest.TestCase):
         self.assertEqual(fields["note"], "")
         self.assertEqual(format_actor_edit_fields(**fields), "男女/29-31歲/東亞")
 
+    def test_two_scene_notes_stay_out_of_actor_identity(self):
+        fields = parse_actor_edit_fields("man/mature/chinese/甄士隱（手執花鋤） (站在右側)")
+        self.assertEqual(fields["name"], "甄士隱")
+        self.assertEqual(fields["note"], "手執花鋤，站在右側")
+
     def test_standard_actor_and_name(self):
         fields = parse_actor_edit_fields("woman/mature/chinese")
         self.assertEqual(fields, {
@@ -107,7 +112,7 @@ class ActorEditFieldsTest(unittest.TestCase):
         self.assertIn("format_actor_edit_fields", src)
         dlg = src[src.index("    def _open_portrait_dialog("):src.index("    def _scene_actor_rows(")]
         # t443u: 编辑栏移到共用部件 gui/actor_portrait_widgets.PersonEditBlock（STORY 预览也用它）
-        self.assertIn("PersonEditBlock(dlg)", dlg)
+        self.assertIn('PersonEditBlock(dlg, show_note=False)', dlg)
         widgets = (ROOT / "gui/actor_portrait_widgets.py").read_text(encoding="utf-8")
         self.assertIn('text="括号描述"', widgets)
         self.assertIn('state="normal"', widgets)

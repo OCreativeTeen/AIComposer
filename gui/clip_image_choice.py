@@ -113,7 +113,7 @@ def pack_project_cover_preview(parent, path, *, paths=None, title: str = "项目
     return box
 
 
-def pack_clip_image_choice(parent, get_path, *, title: str = "交给 LLM 的图", side=tk.LEFT, initial: str = "clip_image"):
+def pack_clip_image_choice(parent, get_path, *, title: str = "交给 LLM 的图", side=tk.LEFT, initial: str = "clip_image", fallback_to_start: bool = True):
     """Pack the picker into ``parent``. ``get_path(key)`` returns a slot file.
 
     Returns ``(frame, chosen, to_save)``: ``chosen()`` is the selected key
@@ -148,14 +148,14 @@ def pack_clip_image_choice(parent, get_path, *, title: str = "交给 LLM 的图"
         ttk.Radiobutton(
             box, text=label, value=key, variable=var, state=("normal" if ok else "disabled")
         ).grid(row=row * 2 + 1, column=col, padx=(0 if col == 0 else 8, 0), sticky="w")
-    if initial in available:
+    if initial in available or not fallback_to_start:
         var.set(initial)
     box._photos = photos  # keep references
     box._choice_var = var
 
     def to_save() -> str:
         picked = var.get()
-        if initial not in available and picked == "clip_image":
+        if fallback_to_start and initial not in available and picked == "clip_image":
             return initial  # fell back for this scene only; keep the saved choice
         return picked
 

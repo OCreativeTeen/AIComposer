@@ -1598,7 +1598,7 @@ class LLMApi:
         extra_params = dict(extra) if isinstance(extra, dict) else {}
         shown_params = {k: v for k, v in extra_params.items()
                         if k not in ("image_backend", "video_backend", "orientation", "text_backend", "portrait_refs", "chrome_account",
-                                     "comfy_backend", "comfy_negative", "comfy_size", "comfy_init_denoise")
+                                     "comfy_backend", "comfy_negative", "comfy_size", "comfy_init_denoise", "qn_quality_restyle")
                         and v not in (None, "")}
         if shown_params:
             ttk.Label(
@@ -1902,6 +1902,8 @@ class LLMApi:
                             img = generate_image_moss_edit(prompt, list(image_paths), status=_cli_set_status, **_cf)
                         elif use_qn:
                             from .sd_image_processor import generate_image_qwen_edit
+                            if extra_params.get("qn_quality_restyle"):
+                                _cf["quality_restyle"] = True
                             img = generate_image_qwen_edit(prompt, list(image_paths), status=_cli_set_status, **_cf)
                         else:
                             from . import chrome_account

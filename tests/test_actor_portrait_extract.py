@@ -327,8 +327,8 @@ class ActorPortraitReviewTest(unittest.TestCase):
         dlg = Path(ROOT, "gui/picture_prompt_dialog.py").read_text(encoding="utf-8")
         run = dlg[dlg.index("def _run_portrait_extract"):dlg.index("def on_submit")]
         self.assertNotIn("verify", run)
-        self.assertIn("scene_clip_image_source(scene, covers)", run)
-        self.assertNotIn("chosen_image()", run)
+        self.assertIn("selected_scene_image(scene)", run)
+        self.assertIn("source_image=image", run)
         self.assertIn('existing="replace"', run)  # t343u: 手动 = 每位都重新提取
         self.assertIn("stop_on_failure=False", run)
         self.assertIn("threading.Thread(target=work", run)
@@ -355,7 +355,8 @@ class ActorPortraitReviewTest(unittest.TestCase):
     def test_review_window_delete_button_key_and_outcome(self):
         src = Path(ROOT, "gui/workflow/wf_actors.py").read_text(encoding="utf-8")
         dlg = src[src.index("    def _open_portrait_dialog("):src.index("    def _scene_actor_rows(")]
-        self.assertIn('text="删除肖像", command=delete_portrait', dlg)
+        self.assertIn('text="肖像处理", command=process_portrait', dlg)
+        self.assertIn('if action == "delete":', dlg)
         self.assertIn('dlg.bind("<Delete>", delete_portrait)', dlg)
         self.assertIn('return holder["result"]', dlg)
         self.assertIn('dlg.protocol("WM_DELETE_WINDOW", close_window)', dlg)

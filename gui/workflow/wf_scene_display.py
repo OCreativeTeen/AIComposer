@@ -1,5 +1,4 @@
 """SceneDisplayMixin: methods moved verbatim from GUI_wf.py:WorkflowGUI."""
-import os
 import tkinter as tk
 import tkinter.messagebox as messagebox
 import time
@@ -101,6 +100,24 @@ class SceneDisplayMixin:
                 text = wf.episode_label(wf.scene_group(scene), always_id=True)
         label.config(text=text)
 
+    def _save_scene_story_style(self, _event=None, *, value=None):
+        scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
+        if not isinstance(scene, dict):
+            return
+        raw = self.story_style.get() if value is None else value
+        key = config_prompt.normalize_story_style(raw)
+        if key:
+            changed = scene.get("story_style") != key
+            scene["story_style"] = key
+        elif raw == "沿用项目":
+            changed = "story_style" in scene
+            scene.pop("story_style", None)
+        else:
+            return
+        self.story_style.set(config_prompt.story_style_label(config_prompt.scene_story_style(scene)))
+        if changed:
+            self.workflow.save_scenes_to_json()
+
     def _update_scene_display_impl(self):
         self.scene_label.config(text=f"{self.current_scene_index + 1} / {len(self.workflow.scenes)}")
         self._refresh_marker_label()
@@ -110,6 +127,7 @@ class SceneDisplayMixin:
             self._scene_form_scene = None
             return
         self._scene_form_scene = scene_data
+        self.story_style.set(config_prompt.story_style_label(config_prompt.scene_story_style(scene_data)))
 
         # 设置宣传复选框状态
         clip_animation = scene_data.get("clip_animation", "S2V")
@@ -210,59 +228,110 @@ class SceneDisplayMixin:
         def source_of(sc) -> str:
             return config.chinese_convert((sc.get(src_field) or ""), lang)
 
+        def scene_image(sc):
+            from utility.file_util import get_file_path
+            from utility.project_ref_images import scene_ref_paths
+
+            image = get_file_path(dict(sc), "clip_image")
+            return image or next(iter(scene_ref_paths(sc)), "")
+
         def make_remix(sc):
+            if not is_visual:
+                def remix_text(text):
+                    out = self.llm_api_local.generate_text(system_prompt, (text or "").strip())
+                    return config.chinese_convert(out, lang)
+
+                return remix_text
+
+            from utility.visual_remix import correct_visual_from_image, remix_visual_text
+
+            image = scene_image(sc)
             actor_seed = (sc.get("actor") or "").strip()
+            speech_seed = (sc.get("speaking") or sc.get("voiceover") or "").strip()
 
-            def _remix_text(t: str) -> str:
-                out = self.llm_api_local.generate_text(system_prompt, (t or "").strip())
-                return config.chinese_convert(out, lang)
+            def remix_visual(text, actor=actor_seed, speaking=speech_seed):
+                rows = config_prompt._scene_speakers({"actor": actor})
+                names = [config_prompt._speaker_identity(row)[0] for row in rows]
+                notes = {i: config_prompt.actor_scene_note(row) for i, row in enumerate(rows, 1)}
+                if image:
+                    try:
+                        visual = correct_visual_from_image(text, image, names=names, notes=notes,
+                                                          language_label=lang_label, speaking=speaking)
+                        return config.chinese_convert(visual, lang)
+                    except Exception as exc:
+                        print(f"Remix Visual 看图失败，改用纯文字：{exc}")
+                visual = remix_visual_text(text, names=names, notes=notes, language_label=lang_label,
+                                           speaking=speaking)
+                return config.chinese_convert(visual, lang)
 
-            def _remix(t: str):
-                if not is_visual:
-                    return _remix_text(t)
-                # t161u / t223u Remix path: same remix_scene_full as new-project cover analysis —
-                # actors first (count/seats, actor-is-truth), then visual (keep story plot).
-                try:
-                    from utility.file_util import get_file_path
-                    from utility.visual_remix import remix_scene_full
+            return remix_visual
 
-                    image = get_file_path(sc, "clip_image")
-                    res = remix_scene_full(t, image, actor_text=actor_seed, language_label=lang_label,
-                                           speaking=sc.get("speaking") or "")
-                    print(f"🖼 视觉 Remix：带起始图 {os.path.basename(image)} 交给 Strata 看图改写"
-                          + (f"；补上说话人 {res['missing']}" if res.get("missing") else ""))
-                    return config.chinese_convert(res["visual"], lang), config.chinese_convert(res["actor"], lang)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"⚠️ 视觉 Remix 看图失败，改用纯文字：{exc}")
-                    speaking = (sc.get("speaking") or "").strip()
-                    if not speaking:
-                        return _remix_text(t)  # 没有讲话：和以前一样
-                    try:  # t199u: 纯文字也按讲话同步
-                        from utility.visual_remix import remix_visual_text
+        def remix_speech(text, actor, speaking, *, mode, transition_context=""):
+            from utility.narration_modes import host_case
+            from utility.visual_remix import remix_scene_in_mode
 
-                        names = [config_prompt._speaker_identity(r)[0] for r in config_prompt._scene_speakers(sc)]
-                        return config.chinese_convert(
-                            remix_visual_text(t, names=names, language_label=lang_label, speaking=speaking), lang)
-                    except Exception as exc2:  # noqa: BLE001
-                        print(f"⚠️ 视觉 Remix 按讲话的纯文字改写失败，用原来的纯文字：{exc2}")
-                        return _remix_text(t)
+            host_name = project_manager.actor_host_name(actor)
+            from utility.content_pdf import actor_portrait_path
 
-            return _remix
+            portrait = bool(host_name and actor_portrait_path("host", host_name, avatar_dir, portrait_style))
+            visual, actors, speech = remix_scene_in_mode(
+                text, actor, speaking, mode=mode, language_label=lang_label,
+                image_path=image, context=scene_context, host_case=host_case(bool(host_name), portrait),
+                transition_context=transition_context,
+            )
+            return config.chinese_convert(visual, lang), actors, config.chinese_convert(speech, lang)
+
+        def remix_speaking(text, actor, speaking):
+            return remix_speech(text, actor, speaking, mode=scene_mode)
+
+        def remix_transition(text, actor, speaking):
+            if earlier is None or later is None:
+                raise ValueError("Remix 过渡需要同时有上一场和下一场。")
+            blocks = []
+            for neighbor, label in ((earlier, "上一场"), (later, "下一场")):
+                block = self._scene_prompt_block(neighbor, label)
+                if neighbor.get("story_content"):
+                    block += f"\n故事内容：{neighbor['story_content']}"
+                blocks.append(block)
+            return remix_speech(text, actor, speaking, mode="story_act",
+                                transition_context="\n\n".join(blocks))
 
         def apply_result(sc, confirmed, *, save=True):
             """和「确定」一样写回（视觉时连 人物）；sc 是界面当前场才刷新输入框。"""
             import project_manager
 
             cur = self.workflow.get_scene_by_index(self.current_scene_index)
-            if isinstance(confirmed, tuple):  # t161u: 视觉 + 人物
-                confirmed, new_actor = (tuple(confirmed) + (None,))[:2]
-                new_actor = project_manager.normalize_actor_text(new_actor or "")
-                if new_actor and new_actor != (sc.get("actor") or "").strip():
+            if isinstance(confirmed, tuple):
+                from utility.speaking_marks import parse_speaking_turns
+
+                visual, actors, speech, *remix_history = confirmed
+                new_actor = project_manager.normalize_actor_text(actors)
+                rows = [row for row in project_manager.actor_entries(new_actor)
+                        if not project_manager.actor_is_absent(row["body"])]
+                turns = parse_speaking_turns(speech)
+                invalid = speech and (not turns or any(not 1 <= turn.speaker <= len(rows) for turn in turns))
+                if invalid:
+                    raise ValueError("讲话的说话人序号超出演员名单。")
+                if new_actor != (sc.get("actor") or "").strip():
                     sc["actor_before_remix"] = sc.get("actor") or ""
                     sc["actor"] = new_actor
+                    sc.pop("speaking_timing", None)
+                if speech != (sc.get("speaking") or sc.get("voiceover") or "").strip():
+                    sc.pop("speaking_timing", None)
+                    sc.pop("voiceover", None)
+                    sc["speaking"] = speech
+                modes = [action for action in (remix_history[0] if remix_history else ())
+                         if action in ("Remix 过渡", "Remix Speaking")]
+                if modes and modes[-1] == "Remix 过渡":
+                    sc["story_style"] = "story_act"
                     if cur is sc:
-                        self._set_actor_text(new_actor)
-                    print(f"🖼 视觉 Remix：人物 → {new_actor}")
+                        self.story_style.set(config_prompt.story_style_label("story_act"))
+                if cur is sc:
+                    self._set_actor_text(new_actor)
+                    self.scene_speaking.delete("1.0", tk.END)
+                    self.scene_speaking.insert("1.0", project_manager.speaking_box_text(sc))
+                    self._refresh_speech_estimate(sc)
+                confirmed = visual
             confirmed = (confirmed or "").strip()
             if not confirmed:
                 return False
@@ -290,20 +359,39 @@ class SceneDisplayMixin:
             self._remix_all_scenes(targets, text_field, source_of, make_remix, apply_result)
             return True
 
+        extra_actions = []
+        if is_visual:
+            image = scene_image(scene)
+            scene_mode = config_prompt.scene_story_style(scene)
+            scene_context = "\n".join(str(scene[key]) for key in ("caption", "story_content") if scene.get(key))
+            portrait_style = self._portrait_style()
+            avatar_dir = self._project_avatar_dir()
+            index = self.current_scene_index
+            earlier = self.workflow.get_scene_by_index(index - 1) if index > 0 else None
+            later = self.workflow.get_scene_by_index(index + 1)
+            extra_actions.extend((("Remix 过渡", remix_transition), ("Remix Speaking", remix_speaking)))
+
         initial_edit = config.chinese_convert((scene.get(text_field) or ""), lang) if source_field else None
         confirmed = ask_speaking_concise_review_dialog(
             self.root,
             source_of(scene),
             remix_fn=make_remix(scene),
-            title=title,
+            title=f"{title} · {self.story_style.get()}" if is_visual else title,
             initial_edit=initial_edit,
             extra_label="人物（Remix 后的建议，可修改；确定时一起写进 人物 栏）" if is_visual else None,
             extra_initial=(scene.get("actor") or "").strip(),
+            speaking_initial=(scene.get("speaking") or scene.get("voiceover") or "").strip() if is_visual else None,
+            remix_label="Remix Visual" if is_visual else "Remix",
+            extra_remix_actions=extra_actions,
+            include_remix_history=is_visual,
             remix_all_fn=remix_all,
         )
         if confirmed is None:
             return "break"
-        apply_result(scene, confirmed)
+        try:
+            apply_result(scene, confirmed)
+        except ValueError as exc:
+            messagebox.showwarning("Remix", str(exc), parent=self.root)
         return "break"
 
     def _remix_all_scenes(self, targets, text_field, source_of, make_remix, apply_result) -> None:
@@ -333,7 +421,7 @@ class SceneDisplayMixin:
                     q.put(("stopped", n - k + 1, None, None))
                     break
                 q.put(("progress", k, sc, None))
-                if not (raw or "").strip():
+                if text_field != "visual" and not (raw or "").strip():
                     q.put(("fail", k, sc, "原文是空的"))
                     continue
                 try:

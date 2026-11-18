@@ -20,6 +20,8 @@ API 格式：`qwen_edit_3ref_api.json`（扁平图，无 subgraph、无 ComfySwi
 
 质量路径（可选）：去掉节点 `31` 并把 KSampler 改回 `steps=20` `cfg=2.5`（UNET 直接接到 ModelSamplingAuraFlow）。客户端可用 `--steps` / `--cfg` 覆盖采样参数，但默认图已接入 Lightning LoRA。
 
+应用内「修改图片」的写实改图会自动选用质量配置（20 步 / CFG 2.5），在构造本次请求时绕过 Lightning，保留底图参考和固定画布。其他用途继续使用默认配置。
+
 ## 模型路径（Comfy-Org + lightx2v Lightning）
 
 放到 `D:\ComfyUI-Easy-Install\ComfyUI-Easy-Install\ComfyUI\models\...`：

@@ -565,7 +565,7 @@ print(json.dumps(res, ensure_ascii=False))
         finally:
             project_manager.PROJECT_CONFIG = old
         vd = _read("gui", "video_prompt_dialog.py")
-        self.assertIn("style_var = tk.StringVar(value=config_prompt.project_story_style())", vd)
+        self.assertIn("config_prompt.scene_story_style(", vd)
 
 
 class Invariants(unittest.TestCase):

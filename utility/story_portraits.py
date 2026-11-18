@@ -1,12 +1,4 @@
-"""故事人物形象图归位：人物图放在项目自己的 avatar 目录；只有故事还没有项目时才放 AVATAR_PATH/story。
-
-- ``adopt_story_portraits``：运行时用（故事预览打开时 / 建项目后），把这个故事人物在 avatar/story 里的图
-  复制进项目 avatar（不删原图，因为别的故事可能也用这个名字）。
-- 命令行迁移：python -m utility.story_portraits [--apply]
-  默认 dry-run。--apply 时先把 avatar/story 整个备份到 avatar/_backup_story_<时间>，
-  属于唯一一个项目的图搬过去，被多个项目用的图复制到每个项目并保留原图，不属于任何项目的图不动；
-  列表 JSON / scenes.json 里指向搬走文件的绝对路径一并改写（改之前各自备份一份 .bak_portraits_<时间>）。
-"""
+"""Copy STORY portraits to project media/avatar, with a CLI for legacy migration."""
 from __future__ import annotations
 
 import glob
@@ -44,43 +36,70 @@ def person_names(actor_text: str) -> list[str]:
     return out
 
 
-def story_portrait_files(names) -> list[str]:
-    """avatar/story（含风格子目录）里属于这些名字的图。"""
-    root = story_avatar_root()
-    if not os.path.isdir(root):
-        return []
-    stems = {portrait_stem(n) for n in names if n}
-    found = []
-    for d, _dirs, files in os.walk(root):
-        for f in files:
-            stem, ext = os.path.splitext(f)
-            if ext.lower() in _EXTS and stem in stems:
-                found.append(os.path.join(d, f))
-    return sorted(found)
-
-
 def _dest_for(src: str, avatar_dir: str) -> str:
     rel = os.path.relpath(src, story_avatar_root())  # 保留风格子目录
     return os.path.join(avatar_dir, rel)
 
 
-def adopt_story_portraits(avatar_dir: str, actor_texts, *, move: bool = False) -> list[tuple[str, str]]:
-    """把这些名单里人物在 avatar/story 的图放进 avatar_dir（已有同名就不覆盖）。返回 [(源, 目标)]。"""
-    if not avatar_dir:
-        return []
-    names = []
-    for t in actor_texts or []:
-        if isinstance(t, str):
-            names += [n for n in person_names(t) if n not in names]
-    done = []
-    for src in story_portrait_files(names):
-        dest = _dest_for(src, avatar_dir)
-        if os.path.exists(dest):
+def adopt_project_portraits(pid: str, channel_path: str, story: dict, project: dict, *, source_pid=""):
+    """Copy the selected story and channel portraits into the project's media/avatar."""
+    from utility.content_pdf import (
+        actor_portrait_path, find_actor_portrait_in, project_avatar_folders,
+    )
+    from utility.portrait_candidates import channel_avatar_dir
+    from utility.scene_json import _parse_scene_json_list
+
+    channel = project.get("channel") or ""
+    style = project.get("visual_style") or project_manager.current_visual_style()
+    target = config.get_project_avatar_path(pid, channel)
+    project_folders = project_avatar_folders(target)
+    roots = []
+    if source_pid and source_pid != pid:
+        roots += project_avatar_folders(config.get_project_avatar_path(source_pid, channel))
+    roots.append(story_avatar_root())
+    channel_root = channel_avatar_dir(channel_path)
+    texts = []
+    for record in (story, story.get(project_manager.PROJECT_PROFILE_KEY), project):
+        if not isinstance(record, dict):
             continue
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        (shutil.move if move else shutil.copy2)(src, dest)
-        done.append((src, dest))
-    return done
+        texts.append(record.get("story_actors") or "")
+        texts.extend(scene.get("actor") or "" for scene in _parse_scene_json_list(record.get("scene_content")))
+    texts += _scene_actor_texts(os.path.dirname(os.path.dirname(target)))
+    os.makedirs(target, exist_ok=True)
+    copied = []
+    seen = set()
+    for text in texts:
+        for row in project_manager.cast_entries(text):
+            role = row["role"]
+            name, _ = project_manager.split_actor_motion(row["body"])
+            if not name or project_manager.actor_is_absent(name):
+                continue
+            stem = portrait_stem(name)
+            if not stem or stem in seen:
+                continue
+            seen.add(stem)
+            if any(find_actor_portrait_in(folder, stem, style, local_first=True) for folder in project_folders):
+                continue
+            source = next((path for root in roots if (path := find_actor_portrait_in(root, stem, style, local_first=True))), "")
+            if not source:
+                source = find_actor_portrait_in(channel_root, stem, style)
+            if not source and role == "host":
+                source = actor_portrait_path(role, name, style=style)
+            if source:
+                dest = os.path.join(target, stem + os.path.splitext(source)[1])
+                with open(source, "rb") as incoming:
+                    try:
+                        outgoing = open(dest, "xb")
+                    except FileExistsError:
+                        continue
+                    try:
+                        with outgoing:
+                            shutil.copyfileobj(incoming, outgoing)
+                    except OSError:
+                        os.unlink(dest)
+                        raise
+                copied.append((source, dest))
+    return copied
 
 
 # ---------------------------------------------------------------- 迁移 ----
@@ -193,7 +212,7 @@ def migrate(apply: bool = False) -> dict:
     for src, projs in owners.items():
         if not projs:
             continue
-        dests = [_dest_for(src, os.path.join(p, "avatar")) for p in projs]
+        dests = [_dest_for(src, os.path.join(p, "media", "avatar")) for p in projs]
         for dest in dests:
             if apply:
                 os.makedirs(os.path.dirname(dest), exist_ok=True)

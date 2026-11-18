@@ -525,10 +525,11 @@ class LayoutMixin:
         self.scene_style.set(config_prompt.SCENE_STYLE_LABELS[0])
         self.scene_style.pack(side=tk.LEFT, padx=(0, 0))
         # 故事风格（播客 / 故事对话 / 故事表演；旧的主持人节目读作故事表演）：决定生场视频提示里谁说话、讲员出不出镜。
+        ttk.Label(look_row2, text="本场叙事").pack(side=tk.LEFT, padx=(4, 0))
         self.story_style = ttk.Combobox(
             look_row2,
             width=18,
-            values=list(config_prompt.STORY_STYLE_LABELS),
+            values=[*config_prompt.STORY_STYLE_LABELS, "沿用项目"],
             state="readonly",
         )
         self.story_style.set(config_prompt.story_style_label(config_prompt.DEFAULT_STORY_STYLE))

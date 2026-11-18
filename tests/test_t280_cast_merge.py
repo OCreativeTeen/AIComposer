@@ -120,12 +120,17 @@ out["btn2"] = btn.instate(["disabled"])
 p._ctrl_press(E(ch[0]))
 out["after_untoggle"] = p.selected_indexes()
 dlg = p.merge_selected()
-out["prefill"] = [dlg.gender_var.get(), dlg.age_var.get(), dlg.eth_var.get(), dlg.name_var.get()]
+out["prefill"] = [field.get() for field in dlg.fields.vars[:4]]
 dlg.destroy()  # 取消：什么都不做
 out["after_cancel"] = p.get_text()
 out["merged_after_cancel"] = len(merged)
 dlg = p.merge_selected()
-dlg.name_var.set("门子甲")
+dlg.fields.n.set("贾雨村")
+dlg.fields.a.set("mature")
+dlg._ok()
+out["collision_unchanged"] = len(merged) == 0 and dlg.winfo_exists()
+dlg.fields.a.set("youth")
+dlg.fields.n.set("门子甲")
 dlg._ok()
 out["merged"] = merged
 out["text"] = p.get_text()
@@ -156,6 +161,7 @@ class PanelSmoke(unittest.TestCase):
         self.assertEqual(res["after_untoggle"], [2, 1])
         self.assertEqual(res["prefill"], ["man", "youth", "chinese", "门子"])  # 第一个选中的人
         self.assertEqual(res["merged_after_cancel"], 0)
+        self.assertTrue(res["collision_unchanged"])
         self.assertIn("门子", res["after_cancel"])
         self.assertEqual(res["merged"], [[["man/youth/chinese/门子", "woman/kids/chinese/英莲（哭）"], "man/youth/chinese/门子甲"]])
         self.assertEqual(res["text"], "H woman/mature/chinese/秦 | man/youth/chinese/门子甲 | man/mature/chinese/贾雨村")

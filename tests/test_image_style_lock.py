@@ -49,8 +49,9 @@ class LockTextTest(unittest.TestCase):
         self.assertEqual(cp.comfy_style_negative(""), "different art style, restyled")
 
     def test_style_lock_first(self):
-        body = cp.build_picture_flow_prompt(task="keep", text="keep", visual_style=CARTOON, use_visual=False,
-                                            use_speaking=False, use_actor=False, edit_request="天空变黄昏")
+        body, _ = cp.build_picture_content_edit_prompt(
+            SCENE, [], content_mode="keep", visual_style=CARTOON,
+        )
         wrapped = cp.output_aspect_line("1920x1080") + "\n\nNote: FYI\n\n" + body
         self.assertFalse(wrapped.startswith(cp.IMAGE_STYLE_LOCK_PREFIX))
         moved = cp.style_lock_first(wrapped)
@@ -82,12 +83,11 @@ class PortraitExtractTest(unittest.TestCase):
 class GrokGeminiPromptsTest(unittest.TestCase):
     def test_every_builder_starts_with_lock(self):
         prompts = []
-        for task in ("keep", "restyle", "extract"):
-            for flags in ((False, False, False), (True, True, True)):
-                prompts.append(cp.build_picture_flow_prompt(
-                    task=task, text="keep", visual_style=CARTOON, use_visual=flags[0], use_speaking=flags[1],
-                    use_actor=flags[2], scene_content=[SCENE], edit_request="" if any(flags) else "把天空改成黄昏",
-                    actor_images=ROWS[:2] if flags[2] else []))
+        for mode in ("keep", "podcast", "story_speak", "story_act"):
+            prompt, _ = cp.build_picture_content_edit_prompt(
+                SCENE, ROWS[:2], content_mode=mode, visual_style=CARTOON,
+            )
+            prompts.append(prompt)
         for ex in (True, False):
             for keep in (True, False):
                 prompts.append(cp.build_step_image_clipbody(2, visual_style=CARTOON, keep_style=keep, extract_only=ex,
@@ -113,12 +113,6 @@ class GrokGeminiPromptsTest(unittest.TestCase):
         for both in ("more cartoonish", "more realistic", "exaggerated 3D"):
             self.assertIn(both, neg)
 
-    def test_extract_has_no_photo_wording(self):
-        p = cp.build_picture_flow_prompt(task="extract", text="keep", visual_style=CARTOON, scene_content=[SCENE])
-        self.assertIn("same art style", p)
-        self.assertNotIn("Plain empty background. ", p)
-
-
 class ComfyPromptsTest(unittest.TestCase):
     def test_every_comfy_builder_starts_with_lock_and_bans_photo(self):
         rows, _paths = cp.comfy_cast_rows(ROWS, "qn")
@@ -126,22 +120,14 @@ class ComfyPromptsTest(unittest.TestCase):
             cp.build_comfy_cover_step_prompt(2, backend="moss", cropped=True, visual_style=CARTOON),
             cp.build_comfy_cover_step_prompt(2, backend="qn", keep_style=False, visual_style=CARTOON),
             cp.build_comfy_cast_fix_prompt(SCENE, rows, backend="qn", visual_style=CARTOON),
-            cp.build_comfy_picture_edit_prompt(backend="moss", task="extract", visual_style=CARTOON),
-            cp.build_comfy_picture_edit_prompt(backend="qn", task="keep", visual_style=CARTOON, edit_request="x"),
-            cp.build_comfy_picture_edit_prompt(backend="qn", task="restyle", visual_style=CARTOON, scene=SCENE,
-                                               use_visual=True),
+            cp.build_picture_content_edit_prompt(SCENE, [], backend="moss", content_mode="keep", visual_style=CARTOON),
+            cp.build_picture_content_edit_prompt(SCENE, rows, backend="qn", content_mode="story_act", visual_style=CARTOON),
         ]
         for pos, neg in pairs:
             self.assertTrue(pos.startswith(cp.IMAGE_STYLE_LOCK_PREFIX), pos[:120])
             self.assertNotIn("画风锁定", pos)  # ComfyUI: English only
             self.assertIn("photorealistic", neg)
             self.assertIn("live-action", neg)
-
-    def test_people_extract_no_grey_photo_backdrop(self):
-        pos, _neg = cp.build_comfy_picture_edit_prompt(backend="qn", task="extract", visual_style=CARTOON)
-        self.assertNotIn("Plain light grey background", pos)
-        self.assertIn("same art style as Picture 1", pos)
-
 
 class SinkWiringTest(unittest.TestCase):
     def test_lock_moved_first_before_sending(self):

@@ -3,10 +3,14 @@
 "C:\Program Files\Google\Chrome\Application\chrome.exe"   --remote-debugging-port=9222   --user-data-dir="C:\Users\wenju\AppData\Local\HermesChromeCDP"   
 
 
-
-为图片加上必要的安全保护措施 - 去掉所有血迹和伤口
-
 -------------------
+
+asus260   192.168.1.30
+acer      192.168.1.227
+rx9070    192.168.1.140
+-------------------
+
+
 
 allow pasting
 

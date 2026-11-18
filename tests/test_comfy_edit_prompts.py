@@ -112,18 +112,13 @@ def grok_gemini_cases() -> list:
     for text in ("keep", "erase", "keywords", "express"):
         out.append(cp.build_cast_fix_prompt(SCENE, ROWS[:3], visual_style="水彩", fyi="主角换人", text=text))
     out.append(cp.build_cast_fix_prompt({}, ROWS[:1]))
-    for task in ("keep", "restyle", "extract"):
+    for mode in ("keep", "podcast", "story_speak", "story_act"):
         for text in ("keep", "erase", "keywords", "express"):
-            for flags in ((False, False, False), (True, False, False), (True, True, True)):
-                try:
-                    out.append(cp.build_picture_flow_prompt(
-                        task=task, text=text, visual_style="水彩", narrative="story",
-                        use_visual=flags[0], use_speaking=flags[1], use_actor=flags[2], scene_content=[SCENE],
-                        host_narrator="", main_character="", actor_override="",
-                        edit_request="把天空改成黄昏" if not any(flags) else "",
-                        actor_images=ROWS[:2] if flags[2] else [], base_image=True))
-                except ValueError as exc:
-                    out.append("ValueError:" + str(exc))
+            prompt, _ = cp.build_picture_content_edit_prompt(
+                SCENE, ROWS[:2], content_mode=mode, text=text, visual_style="水彩",
+                fyi="把天空改成黄昏" if mode == "keep" else "",
+            )
+            out.append(prompt)
     out.append(cp.output_aspect_line("1920x1080") + "|" + cp.output_aspect_line("1080x1920"))
     out.append(cp.scene_cast_lock_line([SCENE], True, where="picture"))
     return out
@@ -137,7 +132,8 @@ def grok_gemini_cases() -> list:
 #  description for the new actor format: ``H <look>`` = 讲员, no 人物N labels.)
 # (Before t281: a278196cbf3a83d95a9fe4b9afda9eb713abfad6c80e5e37fdd349630743dee6; t281 only renames the reference-portrait
 #  people: ``人物1 = 封氏`` / ``人物1 (封氏)`` -> ``woman/mature/chinese/封氏 (actor position 1)``, 讲员 -> ``H <look>``.)
-GROK_GEMINI_DIGEST = "91bfb6b5ab66bde5ce4ceea80e76cf7cd1c506fec3b2697c0f77e9a087caee2a"
+# The former keep/restyle/extract cases now use the four picture-content modes.
+GROK_GEMINI_DIGEST = "586a98ebf8ff1fb237e820e6aea4c62b751218556ec3b3107df0ec63fd4baa66"
 
 
 def _body(prompt: str) -> str:
@@ -162,10 +158,10 @@ class GrokGeminiUnchangedTest(unittest.TestCase):
     def test_dialog_comfy_branches_are_gated(self):
         src = (ROOT / "gui" / "picture_prompt_dialog.py").read_text(encoding="utf-8")
         self.assertIn("comfy = config_prompt.comfy_backend(backend)", src)
-        for call in ("build_comfy_cover_step_prompt", "build_comfy_cast_fix_prompt", "build_comfy_picture_edit_prompt"):
+        for call in ("build_comfy_cover_step_prompt", "build_picture_content_edit_prompt"):
             self.assertEqual(src.count(call + "("), 1, call)
         # every use of the comfy helpers sits under an ``if comfy`` guard
-        self.assertEqual(src.count("_comfy_step_job(step_no") + src.count("_comfy_step_job(k,"), 3)
+        self.assertEqual(src.count("_comfy_step_job(step_no") + src.count("_comfy_step_job(k,"), 2)
         self.assertGreaterEqual(src.count("if comfy:"), 4)
         # portrait extraction stays Grok-only: no comfy code in _run_portrait_extract
         start = src.index("def _run_portrait_extract")
@@ -262,20 +258,47 @@ class ComfyPromptTest(unittest.TestCase):
         self.assertIn("image 4 shows 甄士隐", m_pos)
 
     def test_general_edit_variants(self):
-        pos, neg = cp.build_comfy_picture_edit_prompt(backend="moss", task="keep", text="keep", edit_request="把天空改成黄昏")
-        self.assertTrue(_body(pos).startswith("把天空改成黄昏\nChange only what is asked"))
+        pos, neg = cp.build_picture_content_edit_prompt(
+            SCENE, [], backend="moss", content_mode="keep", text="keep", fyi="把天空改成黄昏",
+            visual_style="水彩",
+        )
+        self.assertTrue(pos.startswith("把天空改成黄昏"))
+        self.assertIn("Redraw image 1 in the project visual style", pos)
+        self.assertIn("Keep the original content of image 1", pos)
         self.assertIn("extra people", neg)
-        self.assertNotIn("caption", neg)  # keep text: nothing in the negative fights the picture's own words
-        self.assertNotIn("background figures", neg)
-        pos, _ = cp.build_comfy_picture_edit_prompt(backend="qn", task="restyle", text="erase", visual_style="水彩",
-                                                    scene=SCENE, use_visual=True, region="中国", era="清朝")
-        self.assertIn("Edit Picture 1 to show this scene: 雨夜的街上", pos)
-        self.assertIn("Redraw the whole picture in this art style: 水彩", pos)
+        self.assertNotIn("caption", neg)
+
+        pos, _ = cp.build_picture_content_edit_prompt(
+            SCENE, [], backend="qn", content_mode="story_act", text="erase", visual_style="水彩",
+        )
+        self.assertIn("Redraw Picture 1 in the project visual style", pos)
+        self.assertIn("Scene visual context: 雨夜的街上", pos)
         self.assertNotIn("Story_Scene_Content", pos)
         self.assertNotIn("Picture_choices", pos)
-        pos, neg = cp.build_comfy_picture_edit_prompt(backend="moss", task="extract", text="keep")
-        self.assertIn("waist-up portrait of every person in image 1", pos)
-        self.assertIn("scenery", neg)
+
+    def test_qwen_realistic_restyle_uses_full_sampling(self):
+        workflow = json.loads((ROOT / "workflow" / "qwen_edit_3ref_api.json").read_text(encoding="utf-8"))
+        prompt, negative = cp.build_picture_content_edit_prompt(
+            SCENE, [], content_mode="keep", visual_style="写实 (Realistic)",
+            scene_style="梦幻 (Dream)", text="erase", backend="qn",
+        )
+        self.assertIn("full-color photorealistic scene", prompt)
+        self.assertIn("Scene style / 场景风格: Dream", prompt)
+        self.assertIn("pencil sketch", negative)
+        graph = sdp.build_qwen_edit_prompt(
+            workflow, base_name="sketch.png", ref_names=[], prompt=prompt, seed=1,
+            negative=negative, width=1360, height=768, quality_restyle=True,
+        )
+        sampler = graph["37"]["inputs"]
+        self.assertEqual((sampler["steps"], sampler["cfg"], sampler["denoise"]), (20, 2.5, 1.0))
+        self.assertEqual(graph["66"]["inputs"]["model"], ["30", 0])
+        self.assertFalse(any(node["class_type"] == "LoraLoaderModelOnly" for node in graph.values()))
+        self.assertEqual(graph[sampler["latent_image"][0]]["class_type"], "EmptySD3LatentImage")
+        self.assertEqual(graph["39"]["inputs"]["image1"], ["117", 0])
+        self.assertEqual(graph["8"]["inputs"]["image"], "sketch.png")
+        self.assertEqual(graph["36"]["inputs"]["prompt"], negative)
+        self.assertEqual(workflow["37"]["inputs"]["steps"], 4)
+        self.assertIn("31", workflow)
 
     def test_canvas_size(self):
         self.assertEqual(cp.comfy_canvas_size("1920x1080"), (1360, 768))
