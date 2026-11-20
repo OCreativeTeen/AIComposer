@@ -83,6 +83,51 @@ def _scene(speaking, *, extra=None):
     return sc
 
 
+class VideoSpeakerOrderingTest(unittest.TestCase):
+    def test_first_seen_order_preserves_lines_actor_notes_and_monologue(self):
+        from unittest.mock import patch
+
+        import config_prompt as cp
+        import project_manager as pm
+
+        rows = [{"body": actor, "role": "person"} for actor in ("甲（右侧）", "乙（左侧）", "丙（后方）", "丁")]
+        original = {"actor": "stored cast", "speaking": "<2> first <0.5> <3> second <2s> thought <1> third"}
+        with patch.object(cp, "_scene_speakers", return_value=rows), patch.object(
+            pm, "format_actor_entries", side_effect=lambda cast: " | ".join(r["body"] for r in cast), create=True
+        ):
+            result = cp.reorder_video_speakers(original)
+            self.assertIs(cp.reorder_video_speakers(dict(original, speaking="<9> unknown"))["actor"], original["actor"])
+        self.assertEqual(result["actor"], "乙（左侧） | 丙（后方） | 甲（右侧） | 丁")
+        self.assertEqual(result["speaking"], "<1> first <0.5> <2> second <1s> thought <3> third")
+        self.assertTrue(original["speaking"].startswith("<2>"))
+
+
+class StoryPerformanceVideoTest(unittest.TestCase):
+    def test_generation_cast_and_narration_are_scene_local(self):
+        from unittest.mock import patch
+
+        import config_prompt as cp
+        import project_manager as pm
+
+        host = {"role": "host", "body": "woman/mature/chinese（左侧淡入画面）"}
+        extra = {"role": "person", "body": "man/youth/chinese/阿明"}
+        original = {"actor": "full cast", "speaking": "<2> 故事继续。"}
+        with patch.object(cp, "_scene_speakers", return_value=[extra, host]), patch.object(
+            pm, "format_actor_entries", side_effect=lambda rows: rows[0]["body"], create=True
+        ):
+            prepared, has_host = cp.story_performance_video_scenes([original], include_cast=True, audible=True)
+            silent, silent_has_host = cp.story_performance_video_scenes([original], include_cast=False, audible=True)
+        self.assertTrue(has_host)
+        self.assertEqual(prepared[0]["actor"], host["body"])
+        self.assertEqual(prepared[0]["speaking"], "<1> 故事继续。")
+        self.assertFalse(silent_has_host)
+        self.assertEqual(silent[0]["actor"], "")
+        self.assertEqual(silent[0]["speaking"], original["speaking"])
+        self.assertEqual(original["actor"], "full cast")
+        self.assertIn("No one speaks", cp.story_performance_video_rule(False, False, False))
+        self.assertIn("never interact", cp.story_performance_video_rule(True, True, True))
+
+
 class VideoSpeakerSemanticsTest(unittest.TestCase):
     def setUp(self):
         _install_stubs()

@@ -4,13 +4,117 @@ import tkinter as tk
 import tkinter.ttk as ttk
 import tkinter.messagebox as messagebox
 import os
+import re
 import threading
 import config_prompt
 from project_manager import refresh_scene_media
 import project_manager
 from utility.file_util import get_file_path, show_auto_close_popup
+from utility.speaking_marks import parse_speaking_turns
 import utility.llm_api as llm_api
 import copy
+
+# 括号里是动作，括号外是说出来的话。过渡场里人物只留动作时，用这个把话说掉。
+_ACTION_PAREN_RE = re.compile(r"[（(][^（()）]*[）)]")
+
+
+def action_only_text(text: str) -> str:
+    """只留下括号里的动作。说出来的话丢掉。"""
+    return "".join(m.group(0) for m in _ACTION_PAREN_RE.finditer(text or ""))
+
+
+def build_narrator_transition(actor_text: str, speak_action: str, line: str, where: str, narrator: str):
+    """讲员放到第一位。其他人只留括号里的动作，解说由讲员来说。
+
+    场上没有讲员、也没有给出可用的讲员时，返回 None。
+    否则返回 (actor, speak_action)。
+    """
+    rows = [row for row in project_manager.actor_entries(actor_text or "")
+            if not project_manager.actor_is_absent(row.get("body") or "")]
+    host_i = next((i for i, row in enumerate(rows) if row.get("role") == "host"), None)
+    narrator = (narrator or "").strip()
+    if narrator.startswith("H "):
+        narrator = narrator[2:].strip()
+    if host_i is None:
+        if project_manager.actor_is_absent(narrator):
+            return None
+        mapping = {i: i + 1 for i in range(1, len(rows) + 1)}
+        rows.insert(0, {"role": "host", "label": "讲员", "body": narrator})
+        old_host = None
+    elif host_i != 0:
+        old_host = host_i + 1
+        mapping = {old_host: 1}
+        for old in range(1, old_host):
+            mapping[old] = old + 1
+        for old in range(old_host + 1, len(rows) + 1):
+            mapping[old] = old
+        rows.insert(0, rows.pop(host_i))
+    else:
+        mapping = {}
+        old_host = 1
+    actions = []
+    for turn in parse_speaking_turns(speak_action or ""):
+        old = int(turn.speaker)
+        if old_host is not None and old == old_host:
+            continue
+        kept = action_only_text(turn.text)
+        if not kept:
+            continue
+        actions.append((mapping.get(old, old) if mapping else old, kept))
+    narrator_line = re.sub(r"[<＜]\s*\d+\s*s?\s*[>＞]", "", line or "").strip(" \"'“”")
+    parts = []
+    if where != "after":
+        if narrator_line:
+            parts.append(f"<1> {narrator_line}")
+        parts.extend(f"<{n}> {text}" for n, text in actions)
+    else:
+        parts.extend(f"<{n}> {text}" for n, text in actions)
+        if narrator_line:
+            parts.append(f"<1> {narrator_line}")
+    return project_manager.format_actor_entries(rows), "\n".join(parts).strip()
+
+
+_SPEAKER_MARK_RE = re.compile(r"[<＜]\s*(\d+)\s*(s)?\s*[>＞]")
+
+
+def _remap_marks_keep_text(text: str, mapping: dict) -> str:
+    """只改 <N> / <Ns> 的号码。原来的换行和句子留下。停顿 <0.5> 不动。"""
+    if not text or not mapping:
+        return text or ""
+
+    def repl(match):
+        number = int(match.group(1))
+        new = mapping.get(number, number)
+        return f"<{new}{'s' if match.group(2) else ''}>"
+
+    return _SPEAKER_MARK_RE.sub(repl, text)
+
+
+def keep_narrator_first(actor_text: str, speak_action: str, narrator: str):
+    """讲员放到第一位。原来的话整句留下，只改 <N>。没有讲员时返回 None。"""
+    rows = [row for row in project_manager.actor_entries(actor_text or "")
+            if not project_manager.actor_is_absent(row.get("body") or "")]
+    host_i = next((i for i, row in enumerate(rows) if row.get("role") == "host"), None)
+    narrator = (narrator or "").strip()
+    if narrator.startswith("H "):
+        narrator = narrator[2:].strip()
+    if host_i is None:
+        if project_manager.actor_is_absent(narrator):
+            return None
+        mapping = {i: i + 1 for i in range(1, len(rows) + 1)}
+        rows.insert(0, {"role": "host", "label": "讲员", "body": narrator})
+    elif host_i != 0:
+        old_host = host_i + 1
+        mapping = {old_host: 1}
+        for old in range(1, old_host):
+            mapping[old] = old + 1
+        for old in range(old_host + 1, len(rows) + 1):
+            mapping[old] = old
+        rows.insert(0, rows.pop(host_i))
+    else:
+        mapping = {}
+    speech = _remap_marks_keep_text(speak_action or "", mapping)
+    return project_manager.format_actor_entries(rows), speech.strip()
 
 
 class SceneStructureMixin:
@@ -592,7 +696,7 @@ class SceneStructureMixin:
         self.refresh_gui_scenes()
 
     def update_add_scene_insert_buttons_state(self):
-        """当前有场景时可以打开插入过渡。"""
+        """当前有场景时可以打开加过渡。"""
         if not getattr(self, "btn_add_scene", None):
             return
         scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
@@ -617,6 +721,7 @@ class SceneStructureMixin:
             return
         dup = copy.deepcopy(scene)
         dup["id"] = self.workflow.max_id(scene) + 1
+        self.workflow._retarget_actor_versions(dup, scene)
         index = self.current_scene_index if before else self.current_scene_index + 1
         earlier, later, bridge = self._insert_image_sides(before)
         self.workflow.scenes.insert(index, dup)
@@ -627,22 +732,23 @@ class SceneStructureMixin:
         self.refresh_gui_scenes()
 
     def add_scene_insert(self):
-        """在当前这场和上一场、或和下一场之间插入。"""
+        """在当前这场前面或后面单独加一场过渡。解说不写进当前这场。"""
         self._open_ai_insert_dialog()
 
     def _open_ai_insert_dialog(self) -> None:
-        """一个窗口里选择插在上一场和本场之间，还是本场和下一场之间。"""
+        """加在前面或后面，由讲员说，或由这一场的人物说。"""
         self.update_current_scene()
         scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
-        if not scene:
+        if not isinstance(scene, dict):
             return
         total = len(self.workflow.scenes or [])
         has_prev = self.current_scene_index > 0
         has_next = self.current_scene_index + 1 < total
-        place_var = tk.StringVar(value="before" if has_prev else "after")
+        place_var = tk.StringVar(value="before" if has_prev or not has_next else "after")
+        who_var = tk.StringVar(value="narrator")
 
         dlg = tk.Toplevel(self.root)
-        dlg.title("插入过渡")
+        dlg.title("加过渡")
         dlg.transient(self.root)
         dlg.resizable(False, False)
         dlg.withdraw()
@@ -650,330 +756,397 @@ class SceneStructureMixin:
 
         main = ttk.Frame(dlg, padding=12)
         main.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(main, text="插入过渡", font=("Arial", 13, "bold")).pack(anchor=tk.W)
+        actions = ttk.Frame(main)
+        actions.pack(side=tk.BOTTOM, fill=tk.X, pady=(10, 0))
+        ttk.Label(main, text="加过渡", font=("Arial", 13, "bold")).pack(anchor=tk.W)
         ttk.Label(
             main,
-            text="插在当前这场和相邻一场之间，仍在这一集。过渡接的就是选中的这两场。",
-            wraplength=460,
+            text="可以另加一场，也可以只把这一场的讲话加厚。另加一场时，画面和片段从当前这场拷贝。文字用本机模型写。",
+            wraplength=480,
             justify=tk.LEFT,
         ).pack(anchor=tk.W, pady=(4, 8))
 
         ttk.Label(main, text="插在").pack(anchor=tk.W)
-        rb_before = ttk.Radiobutton(
+        ttk.Radiobutton(main, text="另加一场，插在这一场前面", value="before", variable=place_var).pack(anchor=tk.W)
+        ttk.Radiobutton(main, text="另加一场，插在这一场后面", value="after", variable=place_var).pack(anchor=tk.W)
+        ttk.Radiobutton(main, text="加在这一场，承接上一场", value="here_prev", variable=place_var).pack(anchor=tk.W)
+        ttk.Radiobutton(main, text="加在这一场，承接下一场", value="here_next", variable=place_var).pack(anchor=tk.W, pady=(0, 8))
+        ttk.Label(main, text="谁来说").pack(anchor=tk.W)
+        narrator_btn = ttk.Radiobutton(
             main,
-            text="本场和上一场之间" if has_prev else "本场和上一场之间（这是第一场，没有上一场）",
-            value="before",
-            variable=place_var,
+            text="讲员：只有讲员说话。原来的人留着，只留动作",
+            value="narrator",
+            variable=who_var,
         )
-        rb_before.pack(anchor=tk.W)
-        rb_after = ttk.Radiobutton(
+        narrator_btn.pack(anchor=tk.W)
+        people_btn = ttk.Radiobutton(
             main,
-            text="本场和下一场之间" if has_next else "本场和下一场之间（这是最后一场，没有下一场）",
-            value="after",
-            variable=place_var,
+            text="人物：用这一场的人，写短的过渡画面、讲话和动作",
+            value="people",
+            variable=who_var,
         )
-        rb_after.pack(anchor=tk.W, pady=(0, 8))
-        if not has_prev:
-            rb_before.state(["disabled"])
-        if not has_next:
-            rb_after.state(["disabled"])
+        people_btn.pack(anchor=tk.W, pady=(0, 8))
+        hint = ttk.Label(main, wraplength=480, foreground="#555555", justify=tk.LEFT)
+        hint.pack(anchor=tk.W, pady=(0, 8))
 
-        def _before() -> bool:
-            return place_var.get() == "before"
-
-        ttk.Button(
-            main,
-            text="简单拷贝",
-            command=lambda: self._close_and_insert_copy(dlg, _before()),
-        ).pack(fill=tk.X)
-        copy_hint = ttk.Label(main, wraplength=460, foreground="#555555", justify=tk.LEFT)
-        copy_hint.pack(anchor=tk.W, pady=(2, 10))
-
-        box = ttk.LabelFrame(main, text="过渡场景", padding=8)
-        box.pack(fill=tk.X)
-        ttk.Label(
-            box,
-            text="上一场的尾图是这场的起始图，下一场的起始图是这场的终止图。视频要从这两张图之间转过去。下面几组可以一起选。",
-            wraplength=440,
-            justify=tk.LEFT,
-        ).pack(anchor=tk.W, pady=(0, 6))
-        missing_lbl = ttk.Label(
-            box,
-            text="旁边没有场景，不能做过渡。简单拷贝仍可用。",
-            foreground="#8a3b12",
-        )
-        mode_caption = ttk.Label(box, text="时空")
-        space_var = tk.StringVar(value=self._TRANSITION_SPACE[0][0])
-        people_var = tk.StringVar(value=self._TRANSITION_PEOPLE[0][0])
-        speech_var = tk.StringVar(value=self._TRANSITION_SPEECH[0][0])
-        effect_var = tk.StringVar(value=self._TRANSITION_EFFECTS[0][0])
-
-        def _pack_choice_group(title_widget, choices, variable) -> None:
-            title_widget.pack(anchor=tk.W, pady=(8, 0))
-            for key, hint in choices:
-                ttk.Radiobutton(
-                    box, text=f"{key}　{hint}", value=key, variable=variable
-                ).pack(anchor=tk.W)
-
-        _pack_choice_group(mode_caption, self._TRANSITION_SPACE, space_var)
-        _pack_choice_group(ttk.Label(box, text="人物"), self._TRANSITION_PEOPLE, people_var)
-        _pack_choice_group(ttk.Label(box, text="对白"), self._TRANSITION_SPEECH, speech_var)
-        _pack_choice_group(ttk.Label(box, text="特效"), self._TRANSITION_EFFECTS, effect_var)
-
-        actions = ttk.Frame(main)
-        actions.pack(fill=tk.X, pady=(12, 0))
-        insert_btn = ttk.Button(
-            actions,
-            text="插入过渡",
-            command=lambda: self._close_and_insert_transition(
-                dlg,
-                _before(),
-                space_var.get(),
-                people_var.get(),
-                speech_var.get(),
-                effect_var.get(),
-            ),
-        )
-        insert_btn.pack(side=tk.LEFT)
-        ttk.Button(actions, text="取消", command=dlg.destroy).pack(side=tk.RIGHT)
-
-        def _sync_place(*_args) -> None:
-            before = _before()
-            side_ok = has_prev if before else has_next
-            copy_hint.config(
-                text=(
-                    "文字、声音和视频按当前这场拷贝。有上一场时，起始图用上一场的尾图，尾图用当前这场的起始图。"
-                    if before
-                    else "文字、声音和视频按当前这场拷贝。有下一场时，起始图用当前这场的尾图，尾图用下一场的起始图。"
-                )
-            )
-            if side_ok:
-                missing_lbl.pack_forget()
-                insert_btn.state(["!disabled"])
+        def _sync(*_args) -> None:
+            place = place_var.get()
+            here = place in ("here_prev", "here_next")
+            if here:
+                narrator_btn.config(text="讲员：在现有讲话上加讲员的话，原来的话留着")
+                people_btn.config(text="人物：用这一场的人再加几句，原来的话留着")
             else:
-                if not missing_lbl.winfo_ismapped():
-                    missing_lbl.pack(anchor=tk.W, pady=(0, 6), before=mode_caption)
-                insert_btn.state(["disabled"])
+                narrator_btn.config(text="讲员：只有讲员说话。原来的人留着，只留动作")
+                people_btn.config(text="人物：用这一场的人，写短的过渡画面、讲话和动作")
+            if place == "before" and not has_prev:
+                side = "这是第一场，没有上一场。另加一场，就按这一场写一段引入。"
+            elif place == "after" and not has_next:
+                side = "这是最后一场，没有下一场。另加一场，就按这一场写一段收束。"
+            elif place == "before":
+                side = "另加一场，用上一场和这一场来写，插在这一场前面。"
+            elif place == "after":
+                side = "另加一场，用这一场和下一场来写，插在这一场后面。"
+            elif place == "here_prev" and not has_prev:
+                side = "不另加一场。这是第一场，没有上一场。在这一场讲话前面加几句引入，画面只略改。"
+            elif place == "here_next" and not has_next:
+                side = "不另加一场。这是最后一场，没有下一场。在这一场讲话后面加几句收束，画面只略改。"
+            elif place == "here_prev":
+                side = "不另加一场。用上一场的画面和讲话，在这一场讲话前面加几句，把上一场接过来。画面只略改。"
+            else:
+                side = "不另加一场。用下一场的画面和讲话，在这一场讲话后面加几句，好过渡到下一场。画面只略改。"
+            if who_var.get() == "narrator":
+                who = "讲员放在第一位。" if not here else "加上的是讲员的话。"
+            else:
+                who = "人沿用这一场。" if not here else "加上的话用这一场已有的人。"
+            hint.config(text=side + who)
 
-        place_var.trace_add("write", _sync_place)
-        _sync_place()
+        place_var.trace_add("write", _sync)
+        who_var.trace_add("write", _sync)
+        _sync()
 
+        def go() -> None:
+            place = place_var.get()
+            who = who_var.get()
+            dlg.destroy()
+            if place in ("here_prev", "here_next"):
+                self._enrich_current_scene(place == "here_prev", who)
+            else:
+                self._insert_transition_scene(place == "before", who)
+
+        ttk.Button(actions, text="加过渡", command=go).pack(side=tk.LEFT)
+        ttk.Button(actions, text="取消", command=dlg.destroy).pack(side=tk.RIGHT)
         self._place_popup_near(dlg, self.btn_add_scene, below=False)
         dlg.wait_window()
 
-    def _close_and_insert_copy(self, dlg: tk.Toplevel, before: bool) -> None:
-        dlg.destroy()
-        self._insert_scene_copy(before)
-
-    def _close_and_insert_transition(
-        self, dlg: tk.Toplevel, before: bool, space: str, people: str, speech: str, effect: str
-    ) -> None:
-        dlg.destroy()
-        self._insert_transition_scene(before, space, people, speech, effect)
-
-    def _scene_prompt_block(self, scene: dict, title: str) -> str:
+    def _scene_side_block(self, scene, title: str) -> str:
+        if not isinstance(scene, dict):
+            return f"{title}\n（没有这场）"
         lines = [title]
-        for key, label in (
-            ("caption", "标题"),
-            ("visual", "画面"),
-            ("speaking", "讲话"),
-            ("voiceover", "旁白"),
-            ("actor", "人物"),
-        ):
-            value = (scene.get(key) or "").strip() if isinstance(scene, dict) else ""
-            if value:
-                lines.append(f"{label}：{value}")
+        visual = str(scene.get("visual") or "").strip()
+        speech = str(scene.get("speak_action") or "").strip()
+        actor = str(scene.get("actor") or "").strip()
+        if visual:
+            lines.append(f"画面 visual：\n{visual}")
+        if speech:
+            lines.append(f"讲话动作 speak_action：\n{speech}")
+        if actor:
+            lines.append(f"人物 actor：\n{actor}")
         if len(lines) == 1:
             lines.append("（这场没有文字）")
         return "\n".join(lines)
 
-    def _transition_prompt(
-        self, earlier: dict, later: dict, space: str, people: str, speech: str, effect: str
-    ) -> tuple[str, str]:
-        """时空、人物、对白、特效四组选择拼成一场过渡。内容从这两场里看。"""
-        space_text = {
-            "不变": "地方和时间都不要改。人还在原来的地方，也不要换成另一个时段。",
-            "换地方": (
-                "地方要从起始图走到终止图。\n"
-                "前一场在室外、后一场在室内：写出怎么走到门口、怎么进去。\n"
-                "两个地方不一样：写出这一段路。不要顺便改时间。"
-            ),
-            "换时间": (
-                "时间要过去。白天到黑夜，或黑夜到白天，都写在 visual 里。\n"
-                "这种过渡很快。人可以留在场上。不要用对话解释过了多久，也不要顺便换地方。"
-            ),
-            "一起变": (
-                "地方和时间一起变。这是一次大的场面转换，带一点奇幻的跳跃，但这场本身很短。\n"
-                "例如从白天的街上，一下子到夜里的室内。不要把路途慢慢走完。"
-            ),
-        }.get(space) or "按这两场里真正的地方和时间来写。"
-        people_text = {
-            "没有变化": "在场的人保持不变。不要加人，也不要让人离开。不要新造两场里都没有的人。",
-            "自然增减": (
-                "比较两场的人物。变化要平淡。\n"
-                "多出来的人平静地走进来，或被带着进来。例如前一场没有小孩，后一场有，就写这个小孩怎么走进画面。\n"
-                "少掉的人平静地走开、转身、退出画面。\n"
-                "不要用车、碰撞、惊吓这类意外来解释。"
-            ),
-            "意外增减": (
-                "比较两场的人物。人的增减由一个意外带出来。\n"
-                "例如车忽然停下，有人从车上下来；或一声动静把人引进来；少掉的人被意外带走、匆匆离开。\n"
-                "意外要能从这两场里看出来。不要另编一场和这两场无关的事故，也不要新造两场里都没有的人。"
-            ),
-        }.get(people) or "人物按这两场里已经有的人来写。"
-        speech_text = {
-            "不说话": (
-                "speaking 和 voiceover 都留空。不要寒暄，不要嬉笑、叹息，也不要借动作把话说出来。\n"
-                "可以用一段很短的音乐把两场带过去，写在 visual 里。不要写歌词。不用音乐也可以，那就只留画面。"
-            ),
-            "简单寒暄": (
-                "只写一两句没有实际内容的招呼，例如好久不见、进来坐。按这两场来写，不要照抄例子。\n"
-                "不要接上两边正在谈的话题，也不要把后面那场的对话提前说完。\n"
-                "一个人开口：话写在 speaking，voiceover 留空。actor 只放这个人，放在第一位。\n"
-                "两个人都开口：每人只一句。第一人写 speaking，第二人写 voiceover。actor 按这个顺序写这两位。"
-            ),
-            "人声": (
-                "用很短的人声，把人的出现或离开托出来。配合上面选的人物增减。\n"
-                "人走进来、多了一个人，或忽然出现：一声嬉笑、一声招呼、一声轻呼。\n"
-                "人离开或少了一个人：一声叹息、一声短别。声音要跟这个地方相称。\n"
-                "不要写成一段有内容的对话，也不要把后面那场的话提前说完。\n"
-                "一个人出声：写在 speaking，voiceover 留空。actor 只放这个人，放在第一位。\n"
-                "两个人都出声：第一人写 speaking，第二人写 voiceover。actor 按这个顺序写这两位。\n"
-                "人没有增减时，不要硬加一声。speaking 和 voiceover 留空。actor 只保留本来在场的人。"
-            ),
-            "小动作": (
-                "speaking 和 voiceover 都留空。\n"
-                "做一个把两场接上的小动作，声音跟着动作，写在 visual 里。\n"
-                "饭馆里是吃饭、倒酒、碰杯；路上是走几步、停一下。按这两场真正的地方来，不要把话题讲下去。"
-            ),
-            "场景烘托": (
-                "speaking 和 voiceover 都留空。对话在这里暂停。\n"
-                "看两场正在谈的事，把那种气氛在环境里展现一下，并带上相应的声音，写在 visual 里。\n"
-                "谈得沉重或可怕，就阴一点；谈得顺，就有光、鲜花。也可以是风、树叶，或他们看见的风景。\n"
-                "只烘托他们的话题，不要替他们把话说完，也不要另起一个故事。"
-            ),
-        }.get(speech) or "话要少。"
-        effect_text = {
-            "自然转换": (
-                "不加特效。画面从起始图自然走到终止图。\n"
-                "不要写翻书、嗖的一声、擦除、闪白或叠化。"
-            ),
-            "叠化": (
-                "这场很短。起始图慢慢变淡，终止图从里面显出来，两张图有一小段叠在一起。\n"
-                "这个叠化写在 visual 里。"
-            ),
-            "嗖一下": (
-                "这场很短。画面被很快地甩过去，带一声「嗖」的掠过。\n"
-                "这一声写在 visual 里。不要写成慢慢走路。"
-            ),
-            "翻书": (
-                "这场很短。起始图像书页被翻过去，终止图在新的一页上。可以有纸页翻动的声音。\n"
-                "翻页写在 visual 里。"
-            ),
-            "擦除": (
-                "这场很短。终止图从一侧把起始图推开，像一道擦除扫过画面。\n"
-                "擦除写在 visual 里。"
-            ),
-            "闪白": (
-                "这场很短。画面先闪成一片白，再落到终止图。\n"
-                "闪白写在 visual 里。"
-            ),
-        }.get(effect) or (
-            "画面从起始图走到终止图。这场保持短。"
-        )
-        system_prompt = (
-            "写一场过渡，插在用户给出的两场之间。这里只写要写回这一场的文字。\n"
-            "转场一定用两张已经备好的图：上一场的尾图是这场的起始图，下一场的起始图是这场的终止图。\n"
-            "后面生成视频时，画面要从起始图转到终止图。visual 就是给这段视频用的，必须写成这个转场过程，不能写成两张各不相干的静图说明。\n"
-            "时空、人物、对白、特效是四组分开的选择，每一组都要照着做。\n"
-            "某一组选了不变、没有变化或不说话，就不要在那一组里自行加戏。\n"
-            "内容必须来自这两场。不要另起一个故事，不要把两边已经说过的话再讲一遍。\n"
-            "对白选了「不说话」时，可以在 visual 里写一段短音乐把这场带过去。其他对白不要写背景音乐。\n"
-            "动作、表情、音效和转场特效都写在 visual，不要写进 actor。\n"
-            "只要 speaking 或 voiceover 里有字，actor 就必须写上出声的人，并且和这两处对上。\n"
-            "actor 用两场里已有的写法。第一位说 speaking，第二位说 voiceover。只有一个人出声时，actor 只写这一位，voiceover 留空。\n"
-            "speaking 和 voiceover 都空时，不要为了填 actor 而加一个开口的人。\n\n"
-            f"时空：{space}\n{space_text}\n\n"
-            f"人物：{people}\n{people_text}\n\n"
-            f"对白：{speech}\n{speech_text}\n\n"
-            f"特效：{effect}\n{effect_text}\n"
-            "除了自然转换，特效都是很短的一闪，不要写成一场完整的戏。\n\n"
-            "只输出一个 JSON 对象，不要解释。字段是 caption、visual、speaking、voiceover、actor。\n"
-            "用这两场原来的语言。\n"
-            "actor 沿用两场里已有的人。有人出声时，actor 的顺序必须和 speaking、voiceover 一致，不能空着。"
-        )
-        user_prompt = (
-            f"{self._scene_prompt_block(earlier, '前面那场')}\n\n"
-            f"{self._scene_prompt_block(later, '后面那场')}"
-        )
-        return system_prompt, user_prompt
+    def _ask_strata_json(self, system: str, user: str) -> dict:
+        """纯文字走本机 Strata。失败不打开手动窗口。"""
+        api = llm_api.LLMApi(llm_api.STRATA)
+        api.manual_fallback = False
+        try:
+            self.root.config(cursor="watch")
+            self.root.update_idletasks()
+            parsed = api.generate_json(system, user, expect_list=False)
+        except Exception as exc:
+            messagebox.showerror("加过渡", f"本机模型没有返回：{exc}", parent=self.root)
+            return {}
+        finally:
+            try:
+                self.root.config(cursor="")
+            except tk.TclError:
+                pass
+        if isinstance(parsed, list):
+            parsed = parsed[0] if parsed and isinstance(parsed[0], dict) else {}
+        if not isinstance(parsed, dict) or not parsed:
+            detail = (getattr(api, "last_error", "") or "").strip()
+            messagebox.showinfo(
+                "加过渡",
+                "本机模型这次没有返回可用的文字，没有插入。" + (f"\n{detail}" if detail else ""),
+                parent=self.root,
+            )
+            return {}
+        return parsed
 
-    def _insert_transition_scene(
-        self, before: bool, space: str, people: str, speech: str, effect: str
-    ) -> None:
-        """插入一场图片已拷好的过渡场景，并把提示词拷到剪贴板。"""
+    def _insert_transition_scene(self, before: bool, who: str) -> None:
+        """在当前这场前面或后面插入一场。画面从当前这场拷贝，文字另写。"""
         self.update_current_scene()
         scene = self.workflow.get_scene_by_index(self.current_scene_index)
-        if not scene:
+        if not isinstance(scene, dict):
             return
-        other_index = self.current_scene_index - 1 if before else self.current_scene_index + 1
-        if other_index < 0 or other_index >= len(self.workflow.scenes):
-            messagebox.showinfo("过渡", "旁边没有场景，不能做过渡。", parent=self.root)
+        visual = str(scene.get("visual") or "").strip()
+        speech = str(scene.get("speak_action") or "").strip()
+        if not visual and not speech:
+            messagebox.showinfo("加过渡", "这一场没有画面描述，也没有讲话，写不出过渡。", parent=self.root)
             return
-        other = self.workflow.scenes[other_index]
-        earlier, later = (other, scene) if before else (scene, other)
+        earlier, later, _has_other = self._insert_image_sides(before)
+        if who == "narrator":
+            fields = self._narrator_transition_fields(scene, earlier, later, before)
+        else:
+            fields = self._people_transition_fields(scene, earlier, later, before)
+        if not fields:
+            return
         dup = copy.deepcopy(scene)
         dup["id"] = self.workflow.max_id(scene) + 1
-        bits = [
-            name
-            for name, plain in (
-                (space, "不变"),
-                (people, "没有变化"),
-                (speech, "不说话"),
-                (effect, "自然转换"),
-            )
-            if name and name != plain
-        ]
-        dup["caption"] = "过渡" if not bits else "过渡·" + "·".join(bits)
+        dup.pop("speaking", None)
+        dup.pop("voiceover", None)
+        for key, value in fields.items():
+            dup[key] = value
         dup["transition"] = {
-            "插在": "上一场" if before else "下一场",
-            "时空": space,
-            "人物": people,
-            "对白": speech,
-            "特效": effect,
+            "插在": "前面" if before else "后面",
+            "谁": "讲员" if who == "narrator" else "人物",
         }
-        dup["speaking"] = ""
-        dup["voiceover"] = ""
+        self.workflow._retarget_actor_versions(dup, scene)
         index = self.current_scene_index if before else self.current_scene_index + 1
         self.workflow.scenes.insert(index, dup)
-        self.workflow.copy_inserted_scene_media(dup, scene, earlier=earlier, later=later, bridge=True)
+        self.workflow.copy_inserted_scene_media(dup, scene, earlier=earlier, later=later, bridge=False)
         self.workflow.save_scenes_to_json()
         self.current_scene_index = index
         self.refresh_gui_scenes()
-        system_prompt, user_prompt = self._transition_prompt(
-            earlier, later, space, people, speech, effect
+        show_auto_close_popup(
+            self.root,
+            "加过渡",
+            "已在这一场前面加上过渡。" if before else "已在这一场后面加上过渡。",
         )
-        try:
-            parsed = self.llm_api_manual.generate_json(system_prompt, user_prompt, expect_list=False)
-        except Exception as exc:
-            messagebox.showerror("过渡", f"没有拿到结果：{exc}", parent=self.root)
+
+    def _narrator_transition_fields(self, scene: dict, earlier, later, before: bool):
+        """讲员解说。画面不动。人物留着，只留动作。"""
+        narrator = (project_manager.project_narrator() or "").strip()
+        built = build_narrator_transition(
+            scene.get("actor") or "",
+            scene.get("speak_action") or "",
+            " ",
+            "before" if before else "after",
+            narrator,
+        )
+        if built is None:
+            messagebox.showinfo("加过渡", "这个项目还没有讲员。请先在上面选定讲员。", parent=self.root)
+            return None
+        place = "加在前面：从前一场进入这一场" if before else "加在后面：从这一场进入后一场"
+        if before:
+            left, right = earlier, later
+            left_title, right_title = "前一场", "当前这场"
+        else:
+            left, right = earlier, later
+            left_title, right_title = "当前这场", "下一场"
+        system = (
+            "你是讲员，只写说给观众听的旁白。一句到两句口语，用给出的文字同一种语言。"
+            "不要写 <N>，不要写人物标签，不要引号，不要解释。"
+            "只返回 JSON：{\"line\": \"解说原文\"}。\n"
+            "加在前面：前一场已经结束，现在进入这一场。先交代时节、地点、人们来做什么，把两边接上。"
+            "不要把这一场对白里的话抢先说完。没有前一场时，只按这一场做背景介绍。\n"
+            "加在后面：这一场的对白已经说完，要过渡到下一场。不要复述刚才的原话，收住这一场，给下一场留一个由头。"
+            "没有下一场时，只收住这一场。"
+        )
+        user = (
+            f"位置：{place}。\n\n"
+            f"{self._scene_side_block(left, left_title)}\n\n"
+            f"{self._scene_side_block(right, right_title)}"
+        )
+        parsed = self._ask_strata_json(system, user)
+        if not parsed:
+            return None
+        line = str(parsed.get("line") or parsed.get("speaking") or parsed.get("text") or "").strip()
+        built = build_narrator_transition(
+            scene.get("actor") or "",
+            scene.get("speak_action") or "",
+            line,
+            "before" if before else "after",
+            narrator,
+        )
+        if not built or not built[1].strip():
+            messagebox.showinfo("加过渡", "这次没有得到解说原文，没有插入。", parent=self.root)
+            return None
+        actor, speak = built
+        return {"caption": "过渡·讲员", "actor": actor, "speak_action": speak}
+
+    def _people_transition_fields(self, scene: dict, earlier, later, before: bool):
+        """人物过渡：短的画面、讲话和动作。人沿用这一场。"""
+        place = "加在前面：从前一场进入这一场" if before else "加在后面：从这一场进入后一场"
+        actor = str(scene.get("actor") or "").strip()
+        system = (
+            "写一场很短的人物过渡，插在给出的两场之间。文字用两边原来的语言。\n"
+            "起始画面就是「当前这场」的图。visual 写成从这个画面出发的短过程，把两边接上，"
+            "不要写成已经走到结尾的样子，也不要写成两张各不相干的静图说明。\n"
+            "speak_action 又有讲话又有动作。括号里是动作，括号外才是说出来的话。"
+            "<N> 的 N 是「当前这场的人物」里的第 N 位，从 1 数。名单里以 H 开头的讲员如果在第一位，就是 <1>。\n"
+            "人只沿用这一场的人，顺序不要改，不要新造两边都没有的人。不要返回 actor。\n"
+            "话要短，几句就停。不要把两边已经说过的话再讲一遍，也不要把后面那场的对话提前说完。\n"
+            "没有前一场时，只按这一场写一段很短的引入。没有后一场时，只按这一场写一段很短的收束。\n"
+            "只输出一个 JSON 对象，字段是 caption、visual、speak_action。不要解释。"
+        )
+        if before:
+            left, right = earlier, scene
+            left_title, right_title = "前一场", "当前这场"
+        else:
+            left, right = scene, later
+            left_title, right_title = "当前这场", "下一场"
+        user = (
+            f"位置：{place}。画面从「当前这场」开始。\n\n"
+            f"当前这场的人物（<N> 按这个顺序，不要改）：\n{actor or '（没有人物）'}\n\n"
+            f"{self._scene_side_block(left, left_title)}\n\n"
+            f"{self._scene_side_block(right, right_title)}"
+        )
+        parsed = self._ask_strata_json(system, user)
+        if not parsed:
+            return None
+        speech = str(parsed.get("speak_action") or parsed.get("speaking") or "").strip()
+        if not speech:
+            messagebox.showinfo("加过渡", "这次没有得到过渡讲话，没有插入。", parent=self.root)
+            return None
+        visual = str(parsed.get("visual") or "").strip()
+        caption = str(parsed.get("caption") or "").strip() or "过渡·人物"
+        fields = {"caption": caption, "speak_action": speech}
+        if visual:
+            fields["visual"] = visual
+        return fields
+
+    def _enrich_current_scene(self, toward_prev: bool, who: str) -> None:
+        """不另加一场。在这一场讲话前面或后面加几句，画面只略改。"""
+        self.update_current_scene()
+        scene = self.workflow.get_scene_by_index(self.current_scene_index)
+        if not isinstance(scene, dict):
             return
-        if isinstance(parsed, list):
-            parsed = parsed[0] if parsed and isinstance(parsed[0], dict) else {}
-        if not isinstance(parsed, dict):
-            parsed = {}
-        fields = {
-            key: parsed[key]
-            for key in ("caption", "visual", "speaking", "voiceover", "actor")
-            if key in parsed and parsed[key] is not None
-        }
+        if not str(scene.get("visual") or "").strip() and not str(scene.get("speak_action") or "").strip():
+            messagebox.showinfo("加过渡", "这一场没有画面描述，也没有讲话，加不厚。", parent=self.root)
+            return
+        scenes = self.workflow.scenes or []
+        idx = self.current_scene_index
+        if toward_prev and idx > 0:
+            other = scenes[idx - 1]
+        elif (not toward_prev) and idx + 1 < len(scenes):
+            other = scenes[idx + 1]
+        else:
+            other = None
+        actor_text = str(scene.get("actor") or "")
+        speech_now = str(scene.get("speak_action") or "")
+        if who == "narrator":
+            kept = keep_narrator_first(actor_text, speech_now, project_manager.project_narrator() or "")
+            if kept is None:
+                messagebox.showinfo("加过渡", "这个项目还没有讲员。请先在上面选定讲员。", parent=self.root)
+                return
+            actor_text, speech_now = kept
+            fields = self._narrator_enrich_fields(other, toward_prev, actor_text, speech_now, scene.get("visual") or "")
+        else:
+            fields = self._people_enrich_fields(other, toward_prev, actor_text, speech_now, scene.get("visual") or "")
         if not fields:
-            show_auto_close_popup(self.root, "过渡", "已插入过渡场景。这次没有写回文字。")
             return
-        self._apply_scene_import_item(dup, fields)
+        if who == "narrator":
+            scene["actor"] = actor_text
+        scene["speak_action"] = fields["speak_action"]
+        scene.pop("speaking", None)
+        if fields.get("visual"):
+            scene["visual"] = fields["visual"]
         self.workflow.save_scenes_to_json()
         self.refresh_gui_scenes()
-        show_auto_close_popup(self.root, "过渡", "过渡文字已写回这一场。")
+        if toward_prev:
+            note = "已在这一场讲话前面加上承接上一场的话。"
+        else:
+            note = "已在这一场讲话后面加上过渡到下一场的话。"
+        show_auto_close_popup(self.root, "加过渡", note)
+
+    def _visual_touch_rule(self, toward_prev: bool) -> str:
+        where = "承接上一场：开头更像刚从上一场过来。" if toward_prev else "承接下一场：结尾的姿态和视线更朝向下一场，方便过渡过去。"
+        return (
+            "visual 是这一场的画面。只在原来的画面上略改，地点、人物、时间不要换，不要重写整场。"
+            + where
+            + "改动要小。返回完整的 visual，不是只写改了的那一句。原来的画面已经够用时，几乎保持原句也可以。"
+        )
+
+    def _narrator_enrich_fields(self, other, toward_prev: bool, actor_text: str, speech_now: str, visual: str):
+        """在现有讲话前面或后面加讲员的话。原来的话留下。"""
+        place = "加在这一场讲话的最前面，承接上一场" if toward_prev else "加在这一场讲话的最后面，过渡到下一场"
+        system = (
+            "你是讲员。这一场已经有讲话，那些话一句都不要改、不要删，只新写要加进去的旁白。"
+            "一句到两句口语，用给出的文字同一种语言。"
+            "不要写 <N>，不要写人物标签，不要引号，不要解释。\n"
+            "加在前面：把观众从上一场带进这一场。不要把这一场已经要说的话抢先说完。没有上一场时，只按这一场做一段很短的引入。\n"
+            "加在后面：收住这一场，给下一场留一个由头。不要复述刚才的原话，也不要把下一场的对白提前说完。没有下一场时，只收住这一场。\n"
+            + self._visual_touch_rule(toward_prev) + "\n"
+            "只返回 JSON：{\"line\": \"旁白原文\", \"visual\": \"略改后的完整画面\"}。"
+        )
+        current = {"visual": visual, "speak_action": speech_now, "actor": actor_text}
+        if toward_prev:
+            sides = f"{self._scene_side_block(other, '上一场')}\n\n{self._scene_side_block(current, '当前这场')}"
+        else:
+            sides = f"{self._scene_side_block(current, '当前这场')}\n\n{self._scene_side_block(other, '下一场')}"
+        parsed = self._ask_strata_json(system, f"位置：{place}。\n\n{sides}")
+        if not parsed:
+            return None
+        line = str(parsed.get("line") or parsed.get("text") or "").strip()
+        line = re.sub(r"[<＜]\s*\d+\s*s?\s*[>＞]", "", line).strip(" \"'“”")
+        if not line:
+            messagebox.showinfo("加过渡", "这次没有得到要加的旁白，这一场没有改。", parent=self.root)
+            return None
+        block = f"<1> {line}"
+        speak = (block + "\n" + speech_now).strip() if toward_prev and speech_now else (
+            (speech_now + "\n" + block).strip() if speech_now else block
+        )
+        fields = {"speak_action": speak}
+        touched = str(parsed.get("visual") or "").strip()
+        if touched:
+            fields["visual"] = touched
+        return fields
+
+    def _people_enrich_fields(self, other, toward_prev: bool, actor_text: str, speech_now: str, visual: str):
+        """用这一场已有的人，在现有讲话前面或后面再加几句。"""
+        place = "加在这一场讲话的最前面，承接上一场" if toward_prev else "加在这一场讲话的最后面，过渡到下一场"
+        system = (
+            "这一场的讲话动作太短，要加厚，好承接旁边那场。原来的话一句都不要删、不要改写。"
+            "只写要新加的几句，不要把原来的讲话再抄进 added。文字用原来的语言。\n"
+            "加在前面：这几句放在这一场讲话的最前面，把上一场接过来。没有上一场时，只按这一场写很短的引入。\n"
+            "加在后面：这几句放在这一场讲话的最后面，过渡到下一场。没有下一场时，只收住这一场。\n"
+            "括号里是动作，括号外才是说出来的话。"
+            "<N> 的 N 是下面人物名单的第 N 位，从 1 数。名单里以 H 开头的讲员如果在第一位，就是 <1>。\n"
+            "不要新造名单里没有的人。不要返回 actor。不要把旁边那场已经说过的话再讲一遍，也不要把旁边那场还没说的对白提前说完。\n"
+            + self._visual_touch_rule(toward_prev) + "\n"
+            "只输出一个 JSON 对象，字段是 added、visual。不要解释。"
+        )
+        current = {"visual": visual, "speak_action": speech_now, "actor": actor_text}
+        if toward_prev:
+            sides = f"{self._scene_side_block(other, '上一场')}\n\n{self._scene_side_block(current, '当前这场')}"
+        else:
+            sides = f"{self._scene_side_block(current, '当前这场')}\n\n{self._scene_side_block(other, '下一场')}"
+        user = (
+            f"位置：{place}。\n\n"
+            f"当前这场的人物（<N> 按这个顺序，不要改）：\n{actor_text or '（没有人物）'}\n\n"
+            f"{sides}"
+        )
+        parsed = self._ask_strata_json(system, user)
+        if not parsed:
+            return None
+        added = str(parsed.get("added") or "").strip()
+        whole = str(parsed.get("speak_action") or "").strip()
+        if not added and whole and speech_now and speech_now in whole:
+            speak = whole
+        else:
+            added = added or whole
+            if not added:
+                messagebox.showinfo("加过渡", "这次没有得到要加的讲话，这一场没有改。", parent=self.root)
+                return None
+            speak = (added + "\n" + speech_now).strip() if toward_prev and speech_now else (
+                (speech_now + "\n" + added).strip() if speech_now else added
+            )
+        fields = {"speak_action": speak}
+        touched = str(parsed.get("visual") or "").strip()
+        if touched:
+            fields["visual"] = touched
+        return fields
 
     def _on_scene_insert_silence_marker(self, event=None):
         """讲话/旁白框按 Insert：弹出静音时长菜单，在光标处插入 <0.5> 等标记。"""
@@ -1244,6 +1417,22 @@ class SceneStructureMixin:
                 piece.pop(key, None)
             piece["clip_status"] = "ORIG"
             new_scenes.append(piece)
+        pool = list(self.workflow.scenes or [])
+        for piece_i, piece in enumerate(new_scenes):
+            if piece_i == 0:
+                continue
+            from utility.actor_version import retarget_scene_versions
+            import config as _cfg
+
+            try:
+                avatar_dir = _cfg.get_project_avatar_path(self.workflow.pid)
+            except Exception:
+                avatar_dir = ""
+            retarget_scene_versions(
+                pool, piece, copy_from=scene, avatar_dir=avatar_dir,
+                style=project_manager.current_visual_style(),
+            )
+            pool.append(piece)
         self.workflow.replace_scene_with_others(index, new_scenes)
         self.current_scene_index = index
         self.refresh_gui_scenes()
@@ -1325,6 +1514,20 @@ class SceneStructureMixin:
                 piece["start"] = round(base_start + local_start, 2)
                 piece["end"] = round(base_start + local_end, 2)
             piece.pop("duration", None)
+        pool = list(self.workflow.scenes or [])
+        for piece in pieces[1:]:
+            from utility.actor_version import retarget_scene_versions
+            import config as _cfg
+
+            try:
+                avatar_dir = _cfg.get_project_avatar_path(self.workflow.pid)
+            except Exception:
+                avatar_dir = ""
+            retarget_scene_versions(
+                pool, piece, copy_from=scene, avatar_dir=avatar_dir,
+                style=project_manager.current_visual_style(),
+            )
+            pool.append(piece)
         self.workflow.replace_scene_with_others(index, pieces)
         for piece in pieces:
             piece["clip_status"] = "ORIG"
@@ -1346,7 +1549,7 @@ class SceneStructureMixin:
             piece["id"] = raw_id
             caption = item.get("caption", "")
             piece["caption"] = caption
-            piece["speaking"] = caption
+            piece["speak_action"] = caption
             piece["voiceover"] = ""
             if "visual" in item and item.get("visual") is not None:
                 piece["visual"] = item.get("visual")

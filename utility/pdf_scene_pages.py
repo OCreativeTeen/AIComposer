@@ -118,7 +118,7 @@ def prev_scenes_summary(scenes: list, shown: int = PREV_SCENES_SHOWN, with_actor
         sc = scenes[i]
         who = f"actor={_short(sc.get('actor'), 120)} | " if with_actor else ""
         rows.append(f"    scene {i + 1}: {who}visual={_short(sc.get('visual'), 140)} "
-                    f"| speaking={_short(sc.get('speaking'), 120)}")
+                    f"| speak_action={_short(sc.get('speak_action'), 120)}")
     return "\n".join(rows)
 
 
@@ -130,8 +130,12 @@ def page_user_text(k: int, n: int, *, original_page: int, page_text: str, cast_t
         "The attached picture is exactly that page.",
         "Return exactly ONE scene for this page: a JSON array that holds one object with the scene fields of the "
         f"prompt above (this is scene {k} of {n}). Not zero scenes, not two, no text outside the JSON.",
-        "A page with nobody in it is allowed: write an empty actor and no <N> lines for it. Everything else (speaking, "
-        "visual, actor, how people speak and act) follows the narration mode rules above.",
+        "A page with nobody in it is allowed: write an empty actor and no <N> lines for it. The object keys are "
+        "episode, caption, visual, speak_action, actor. Do not write a key named speaking. visual is the place only. "
+        "speak_action holds speech (no parentheses) and a specific action (inside parentheses). "
+        "actor parentheses are this scene's state, fitted to the tone: attitude, clothes, hair, the look on the face, "
+        "and how the hands and body rest. Not a specific action such as raising a child or holding a tray. "
+        "The id before the parentheses stays the same; the parentheses may change when the tone changes.",
     ]
     if (setting or "").strip():
         parts.append("SETTING (chosen by the user, the same for every page): " + setting.strip()

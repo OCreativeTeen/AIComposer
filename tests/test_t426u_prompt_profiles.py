@@ -297,7 +297,7 @@ class DialogWiringTest(unittest.TestCase):
             self.src = f.read()
 
     def test_profile_selected_and_used(self):
-        self.assertIn('_pp_select(is_minimax=_cfg_mm.is_minimax(backend) and not timing and not actor_actions,', self.src)
+        self.assertIn('_pp_select(is_minimax=_cfg_mm.is_minimax(backend) and not timing and not actor_actions and not performance,', self.src)
         self.assertIn("and _use_actor and not _pp_profile:", self.src)
         self.assertIn("prompt = _pp_build(_pp_ctx)", self.src)
         self.assertIn('box["v"] = refine_h3(_pp_ctx)', self.src)

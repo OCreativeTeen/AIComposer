@@ -208,7 +208,7 @@ def segment_prompt(prompt: str, k: int, m: int, start: float, end: float, keep_l
 def run_segmented(*, gen_one, image_path, prompt, audio_path, audio_seconds, dest_dir, base_name,
                   last_image_path=None, status=None, retry_same=1, is_unreachable=None, timeline=None) -> str:
     """gen_one(image, prompt, seconds, audio, last_image, out_path, status) → mp4。返回接好的 mp4。
-    每段失败在同一台重试 retry_same 次；连不上直接抛出（交给双机换另一台整场重来）；
+    每段失败在同一台重试 retry_same 次；连不上也留在这一台，不换机器；
     按了停止：当前段做完就抛 SegmentStopped，不接、不导入。"""
     say = status if callable(status) else (lambda m: print("🎬 " + str(m)))
     sil = detect_silences(audio_path)

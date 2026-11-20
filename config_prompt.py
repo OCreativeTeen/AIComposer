@@ -338,10 +338,10 @@ Narrative style: PODCAST. The speakers talk ABOUT the story as a third party, an
 Goal: the audience follows the story through that conversation.
 Form: the place, the people of the story acting silently, objects, and composition that illustrate the words. The speakers may appear between illustrations. Nobody performs the story.
 """.strip(),
-    "story_act": """
-Narrative style: STORY PERFORMANCE (故事表演), like a silent film. The slides tell a story through what its people do.
-Goal: the audience follows the story through the people's actions, behavior, and expressions.
-Form: every picture shows the story's people in their place, performing: faces, bodies, gestures, and what passes between them carry the moment. Do not replace the people with symbols or diagrams. The people never speak.
+    "story": """
+Narrative style: STORY. Speech and action are both in speak_action. The pictures show the place and the people.
+Goal: the audience follows what the people say and what they do.
+Form: the place, the light and the camera carry the scene. A person's action is the parenthetical turn, not a caption. Do not replace the people with symbols or diagrams.
 """.strip(),
 }
 
@@ -521,7 +521,7 @@ def _slide_flow_inputs_note(visual: bool, speaking: bool, actor: bool, keywords:
     t262: 给了方式（mode，节目生成）时，讲话栏的说明不再说「由人物彼此说出」，谁说话看最前面的方式规则。"""
     lines = ["Each scene gives only these fields:"]
     if visual:
-        lines.append("- ``Shown``: the scene description: place, action, and camera angle.")
+        lines.append("- ``Shown``: the place only: background, light, camera. Not the people's actions.")
     if speaking:
         if mode and narrative == "story":
             text = ("- ``Dialogue`` (讲话): the main content of the scene. Who says it, and whether the people in the "
@@ -612,7 +612,7 @@ def _slide_flow_story_rules(visual: bool, speaking: bool, actor: bool) -> str:
     lines = [
         "Story style: the characters act and talk with each other inside the scene."
         + (" The dialogue comes from ``Dialogue``." if speaking else ""),
-        "``Actors`` is the cast. Each listed person uses their own character image: look, gender, age band, and ethnicity. The portrait id is the text before the parentheses. The parentheses are that person's emotion and action in this scene; follow them, and do not treat them as part of the id.",
+        "``Actors`` is the cast. Each listed person uses their own character image. The portrait id is the text before the parentheses. The parentheses are clothes, hair and features for finding that person in the picture, never an action.",
         "The 人物 entries are IN the scene, in the story's place, acting and talking.",
     ]
     if visual:
@@ -698,11 +698,11 @@ def _slide_flow_mode_rules(mode: str, visual: bool, speaking: bool, actor: bool)
     if actor:
         lines.append(
             "``Actors`` is the cast. Each listed person uses their own character image: look, gender, age band, and "
-            "ethnicity. The portrait id is the text before the parentheses. The parentheses are that person's emotion "
-            "and action in this scene; follow them, and do not treat them as part of the id."
+            "ethnicity. The portrait id is the text before the parentheses. The parentheses are clothes, hair and "
+            "features for finding that person in the picture, never an action; do not treat them as part of the id."
         )
         if visual:
-            lines.append("Put the people inside the ``Shown`` scene. Follow its place, action, and camera angle.")
+            lines.append("Put the people inside the ``Shown`` place. Follow its light and camera. Their action is in speak_action.")
         if speaking:
             lines.append("A line marked with a person's number is said by that person only where the mode rules let that "
                          "person speak.")
@@ -752,7 +752,7 @@ def slide_flow_scene_payload(
         elif silent_cast and actor:
             lines.append(f"{SILENT_ACTORS_FIELD}: {actor}")
         if use_speaking:
-            speaking = (base.get("speaking") or base.get("story_content") or "").strip()
+            speaking = (base.get("speak_action") or "").strip()
             voiceover = (base.get("voiceover") or "").strip()
             if not use_actor or telling:
                 speaking = strip_speaker_marks(speaking, pauses=True)
@@ -2057,12 +2057,9 @@ def _scene_speech_snapshot(scene: dict | None) -> dict:
     import project_manager
 
     scene = scene if isinstance(scene, dict) else {}
-    speaking = (scene.get("speaking") or "").strip()
-    old_voiceover = (scene.get("voiceover") or "").strip()
-    if old_voiceover and "<" not in speaking:
-        speaking = (speaking + f" <2> {old_voiceover}").strip() if speaking else f"<1> {old_voiceover}"
+    speaking = (scene.get("speak_action") or "").strip()
     return {
-        "speaking": speaking,
+        "speak_action": speaking,
         "visual": (scene.get("visual") or "").strip(),
         "actor": project_manager.actor_text_for_generation(scene.get("actor") or ""),
     }
@@ -2558,7 +2555,7 @@ def _image_painting_direction(scene: dict, use_visual: bool = True) -> str:
     from utility.actor_format import migrate as _actor_new  # t280: 提示词里的 actor 一律新写法
 
     actor = _actor_new(scene.get("actor") or "").strip()
-    speaking = (scene.get("speaking") or scene.get("story_content") or "").strip()
+    speaking = (scene.get("speak_action") or "").strip()
     caption = (scene.get("caption") or "").strip()
     if caption:
         parts.append(f"Scene title: {caption}")
@@ -2658,15 +2655,15 @@ def scene_payload_for_notebooklm_export(
                 new_scenes.append(
                     _slim_scene_fields(
                         new_scene,
-                        ("actor", "visual", "speaking", "voiceover"),
+                        ("actor", "visual", "speak_action"),
                     )
                 )
                 continue
             slim = _slim_scene_fields(
                 new_scene,
-                ("visual", "speaking", "voiceover"),
+                ("visual", "speak_action"),
             )
-            slim["show_this_content_____not_speaking"] = new_scene.pop("speaking", "")+" ~~~ "+new_scene.pop("voiceover", "")
+            slim["show_this_content_____not_speaking"] = new_scene.pop("speak_action", "")
             new_scenes.append(slim)
             continue
 
@@ -3190,7 +3187,7 @@ def speaking_voice_lines(scenes: list) -> str:
     import project_manager
 
     scenes = [item for item in (scenes or []) if isinstance(item, dict)]
-    if any(_SPEAKER_MARK.search(str(sc.get("speaking") or "")) for sc in scenes):
+    if any(_SPEAKER_MARK.search(str(sc.get("speak_action") or "")) for sc in scenes):
         # t111u: speaking 里有 <N>:第 N 个人说 <N> 后面的话(不是「第 1 个说 speaking」)
         tagged = _speaker_voice_line(scenes)
         if tagged:
@@ -3211,7 +3208,7 @@ def speaking_voice_lines(scenes: list) -> str:
         active = project_manager.active_actor_entries(actor_text)
         prefix = f"Scene {index}, " if many else ""
         pairs = (
-            (0, "speaking", scene.get("speaking") or ""),
+            (0, "speaking", scene.get("speak_action") or ""),
             (1, "voiceover", scene.get("voiceover") or ""),
         )
         for slot, field, text in pairs:
@@ -3256,21 +3253,17 @@ def _video_prompt_scene_payload(
             slim["visual"] = sc["visual"]
         if has_speaker and sc.get("actor"):
             slim["actor"] = sc["actor"]
-        speaking = (sc.get("speaking") or "").strip() if use_speaking else ""
-        voiceover = (sc.get("voiceover") or "").strip() if use_speaking else ""
-        if use_speaking and (speaking or voiceover):
+        speaking = (sc.get("speak_action") or "").strip() if use_speaking else ""
+        if use_speaking and speaking:
             if narrative in TELLING_NARRATIVES:
-                # Narration by the 讲员; never a "speaking" key, or on-screen people start talking.
-                combined = " ".join(p for p in (speaking, voiceover) if p).strip()
+                combined = speaking.strip()
                 combined = re.sub(r"<\s*\d+(?:\.\d+)?\s*>", " ", combined)
                 combined = re.sub(r"[ \t]{2,}", " ", combined).strip()
                 if combined:
                     slim[scene_content_key(narrative)] = combined
             else:
                 if speaking:
-                    slim["speaking"] = speaking
-                if voiceover:
-                    slim["voiceover"] = voiceover
+                    slim["speak_action"] = speaking
         out.append(slim)
     return out
 
@@ -3304,27 +3297,19 @@ def story_style_narrative(value) -> str:
 
 
 def story_style_mode_text(value, actor_checked: bool) -> str:
-    """生场视频窗口里「叙事风格」下面的蓝字说明（t258: 名字是中文名，和预览窗口的下拉一致）。"""
+    """生场视频窗口里「叙事风格」下面的蓝字说明。"""
     key = normalize_story_style(value) or DEFAULT_STORY_STYLE
     label = _narration_modes.LABEL_OF[key]
-    if key == "story_act":
-        return (label + "：人物在场景中只表演、不在画面上开口说话；story_content 是这场发生的事，"
-                "靠动作、表情、手势演出来。没有对白口型。"
-                "有讲员：每一场都由讲员讲解（讲员有肖像 → 出镜讲解、主人公同时表演；没有肖像 → 只做背景画外音）；"
-                "没有讲员：全程没有人说话，只有表演和音效。"
-                "全程只有音效、没有音乐。如有自言自语（<Ns>），"
-                "只把本场「讲话」原文用该人物自己的声音说出（嘴巴不动），不是旁白员，也不念视觉描述。")
-    if key == "story_speak":
-        head = label + " · " + narrative_mode_text("story", actor_checked)
-        return (head
-                + " 出场说话永远只来自本场「讲话」。视觉／说明只指导画面，绝不能念出来。"
-                  " <N> 与 <Ns> 是同一个人（s 只表示自言自语，不是新角色）。"
-                  "若这一场讲话只有一个说话回合且标记带 s（如 <1s>，可以有多句／换行），"
-                  "则该人物用自己的声音把那句讲话原文说出来，嘴巴闭合、不对口型；不是旁白员，也不把视觉当旁白。")
-    return (label + "：讲员（主持人）和嘉宾（人物）围着故事谈，只谈不演，不扮演故事里的人；"
-            "画面配合他们谈的内容，画面里的故事人物无声表演。"
-            "讲员有肖像 → 讲员出镜；没有肖像 → 讲员只是画外音。"
-            " 出场说话永远只来自本场「讲话」。视觉／说明只指导画面，绝不能念出来。")
+    if key == "story":
+        host = ("有讲员时，讲员只是客串：开场、过渡或收尾；人物自己说话、做动作。"
+                if actor_checked else "没有讲员时，只有人物说话和做动作。")
+        return (label + "：visual 只是场地、光线、镜头。"
+                "speak_action 里没括号的是这个人说的话，括号里是这个人的动作或表情，不念出来。"
+                "<N> 对 actor 里的第 N 个人。actor 括号只写衣服、头发这些认人的特征，用来在画面里找这个人对口型。"
+                + host)
+    return (label + "：讲员和嘉宾讨论这个故事，不扮演故事里的人。"
+            "visual 是他们谈的场地或演播室。speak_action 没括号是说话，括号只是点头这类反应。"
+            "actor 括号是认人的特征。")
 
 
 def story_style_label(value) -> str:
@@ -3465,7 +3450,7 @@ def format_spoken_transcript_block(scenes) -> str:
     for sc in scenes or []:
         if not isinstance(sc, dict):
             continue
-        speaking = str(sc.get("speaking") or "").strip()
+        speaking = str(sc.get("speak_action") or "").strip()
         script = dialogue_script(sc) if speaking else []
         if not speaking:
             rows_out.append(
@@ -3611,7 +3596,7 @@ def _speaker_slots(scenes: list) -> list:
     for scene in scenes or []:
         if not isinstance(scene, dict):
             continue
-        text = str(scene.get("speaking") or "")
+        text = str(scene.get("speak_action") or "")
         for m in _SPEAKER_MARK.finditer(text):
             n = int(m.group(1))
             if n not in used:
@@ -3676,6 +3661,62 @@ GENDER_LOCK_LINE = (
 )
 
 
+def reorder_video_speakers(scene: dict) -> dict:
+    """Renumber a generation copy by first spoken turn, keeping identities and lines paired."""
+    import project_manager
+    from utility.speaking_marks import SPEAKER_TOKEN_RE, parse_speaking_turns, speaker_ids_in_text
+
+    rows = _scene_speakers(scene)
+    text = scene_speaking_source(scene)
+    turns = parse_speaking_turns(text)
+    order = list(dict.fromkeys(turn.speaker for turn in turns))
+    if not order or any(n < 1 or n > len(rows) for n in order):
+        return scene
+    order.extend(n for n in range(1, len(rows) + 1) if n not in order)
+    mapping = {old: new for new, old in enumerate(order, 1)}
+    if order == list(range(1, len(rows) + 1)):
+        return scene
+
+    result = dict(scene, actor=project_manager.format_actor_entries([rows[n - 1] for n in order]))
+    for key in ("speak_action",):
+        value = scene.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        if any(n not in mapping for n in speaker_ids_in_text(value)):
+            return scene
+        remapped = SPEAKER_TOKEN_RE.sub(
+            lambda mark: f"<{mapping[int(mark[1])]}{mark[2] or ''}>", value
+        )
+        first_mark = SPEAKER_TOKEN_RE.search(value)
+        prefix = value[:first_mark.start()] if first_mark else value
+        if mapping[1] != 1 and strip_speaker_marks(prefix).strip():
+            remapped = f"<{mapping[1]}> " + remapped
+        result[key] = remapped
+    return result
+
+
+def video_speaker_image_binding(scene: dict) -> str:
+    """Use actor notes to locate each numbered speaker in the selected image."""
+    import project_manager
+
+    rows = _scene_speakers(scene)
+    if len(rows) < 2:
+        return ""
+    entries = []
+    for number, row in enumerate(rows, 1):
+        name, identity, _ = _speaker_identity(row)
+        _, note = project_manager.split_actor_motion(row.get("body") or "")
+        entries.append(f"<{number}>: " + ", ".join(part for part in (name, identity, note) if part))
+    return (
+        "SPEAKER-TO-FACE LOCK — Match each numbered actor to the same person in the opening image "
+        "using clothes, hair and features in the actor note. "
+        "The number is the cast assignment, not a left-to-right or reaction order. "
+        "For every <N> line, lip-sync only that actor's face; all other mouths stay still. "
+        "For <Ns>, use that same actor's voice with no lip-sync. Never swap faces or voices. "
+        + " | ".join(entries)
+    )
+
+
 def scene_speaker_portraits(scene: dict, find_portrait) -> list:
     """t123u: 这一场的说话人（<N> 的顺序）里有形象图的：[(N, 名字, 图路径), ...]。没图的跳过。"""
     out = []
@@ -3736,9 +3777,11 @@ def restore_portrait_reference_rule(original: str, polished: str) -> str:
 def ensure_portrait_reference_rule(prompt: str) -> str:
     """t340u: 送出前：提示词里有肖像名单（<Picture 2>… / Reference image 2…）就保证这句恰好一次。幂等。"""
     text = prompt or ""
-    if re.search(r"^- <Picture (?:[2-9]|\d{2,})> is ", text, re.M):
+    if re.search(r"closing frame|ends exactly on Picture 2|ends on <Picture 2>", text):
+        return text
+    if re.search(r"^- <Picture (?:[2-9]|\d{2,})> is the portrait", text, re.M):
         rule = PORTRAIT_REFERENCE_ONLY_RULE
-    elif re.search(r"^- Reference image (?:[2-9]|\d{2,}) is ", text, re.M):
+    elif re.search(r"^- Reference image (?:[2-9]|\d{2,}) is the portrait", text, re.M):
         rule = PORTRAIT_REFERENCE_ONLY_RULE_GENERIC
     else:
         return text
@@ -3747,17 +3790,28 @@ def ensure_portrait_reference_rule(prompt: str) -> str:
     return _insert_portrait_rule(_strip_portrait_rules(text), rule)
 
 
-def portrait_reference_block(refs: list) -> str:
-    """t123u: 视频提示词：说明第 1 张是场景/首帧，后面是第 N 位说话人的形象图，只用来认人。"""
-    if not refs:
+def portrait_reference_block(refs: list, *, has_last: bool = False) -> str:
+    """第 1 张是首帧。有尾帧时第 2 张是尾帧，人物肖像从第 3 张起；没有尾帧时肖像从第 2 张起。"""
+    refs = list(refs or [])
+    if not refs and not has_last:
         return ""
     lines = ["REFERENCE IMAGES:",
              "- Reference image 1 is the scene: the video itself (opening frame, setting and composition)."]
-    for i, (n, name, _path) in enumerate(refs, 2):
-        lines.append(f"- Reference image {i} is the portrait of Speaker {n} {name}: identity reference only, "
+    k = 2
+    if has_last:
+        lines.append("- Reference image 2 is the closing frame. The shot ends on this picture. It is not a person and not a portrait.")
+        k = 3
+    for n, name, _path in refs:
+        who = str(name).strip() or f"Speaker {n}"
+        lines.append(f"- Reference image {k} is the portrait of Speaker {n} {who}: identity reference only, "
                      "never shown as a shot.")
+        k += 1
+    image_rule = (
+        "The video starts on reference image 1 and ends on reference image 2. Later images are portraits only and are never shown as a shot."
+        if has_last else PORTRAIT_REFERENCE_ONLY_RULE_GENERIC
+    )
     lines += [
-        PORTRAIT_REFERENCE_ONLY_RULE_GENERIC,  # t340u
+        image_rule,
         "Each <N> / <Ns> tag is the same speaker N (the letter s is not another person or portrait). "
         "Interactive lines must be delivered by that exact person: lip movement and voice matching that speaker's "
         "gender, age and voice. Self-talk / inner-monologue lines marked <Ns> use that same person's "
@@ -3803,20 +3857,49 @@ def _unquote(text: str) -> str:
     return "".join(ch for ch in str(text or "") if ch not in "\"“”‘’「」『』").strip()
 
 
-def _merged_speaking_chunks(scene: dict) -> list:
-    """Merge consecutive same-speaker, same-mode turns: ``[(n, text, monologue), ...]``."""
+_SPEAK_ACTION_PAREN_RE = re.compile(r"[（(]([^（()）]*)[）)]")
+
+
+def split_spoken_and_actions(text: str) -> tuple:
+    """括号里是这个人的动作，不说。括号外才是说出来的话。"""
+    raw = str(text or "")
+    actions = []
+    for match in _SPEAK_ACTION_PAREN_RE.finditer(raw):
+        bit = match.group(1).strip(" ，,、")
+        if bit:
+            actions.append(bit)
+    speech = _SPEAK_ACTION_PAREN_RE.sub(" ", raw)
+    speech = re.sub(r"[ \t]{2,}", " ", speech).strip(" ，,、")
+    return speech, actions
+
+
+def speak_action_moves(scene: dict) -> list:
+    """[(说话人序号, 动作)]。动作来自 speak_action 的括号，不进入台词。"""
     if not isinstance(scene, dict):
         return []
-    speaking = str(scene.get("speaking") or "")
-    voiceover = str(scene.get("voiceover") or "").strip()
-    if voiceover and "<2>" not in speaking:
-        speaking = (speaking + " <2> " + voiceover).strip()
+    out = []
+    for turn in parse_speaking_turns(str(scene.get("speak_action") or "")):
+        _speech, actions = split_spoken_and_actions(_PAUSE_MARK.sub(" ", turn.text))
+        if actions:
+            out.append((int(turn.speaker), "，".join(actions)))
+    return out
+
+
+def _merged_speaking_chunks(scene: dict) -> list:
+    """Merge consecutive same-speaker, same-mode turns: ``[(n, text, monologue), ...]``.
+
+    括号里的动作不留在台词里。整句只有动作时，这个人不说话。
+    """
+    if not isinstance(scene, dict):
+        return []
+    speaking = str(scene.get("speak_action") or "")
     tagged = []
     for turn in parse_speaking_turns(speaking):
         clean = _PAUSE_MARK.sub(" ", turn.text)
-        clean = re.sub(r"[ \t]{2,}", " ", clean).strip()
-        if clean:
-            tagged.append([turn.speaker, clean, turn.monologue])
+        speech, _actions = split_spoken_and_actions(clean)
+        speech = re.sub(r"[ \t]{2,}", " ", speech).strip()
+        if speech:
+            tagged.append([turn.speaker, speech, turn.monologue])
     merged: list = []
     for n, chunk, mono in tagged:
         if not chunk:
@@ -3843,6 +3926,12 @@ def dialogue_script(scene: dict) -> list:
             out.append(f'{name} (Speaker {n}' + (f', {sex} voice' if sex else '') + f') says aloud: {_unquote(chunk)}')
         else:
             out.append(f'Speaker {n} says aloud: {_unquote(chunk)}')
+    for n, act in speak_action_moves(scene):
+        if 1 <= n <= len(rows):
+            name = _speaker_identity(rows[n - 1])[0] or f"Speaker {n}"
+        else:
+            name = f"Speaker {n}"
+        out.append(f"{name} (Speaker {n}) does not say this; it is only their action, mouth closed: {act}")
     return out
 
 
@@ -3907,7 +3996,7 @@ def _story_act_host_speech(scene) -> bool:
     故事表演里人物从不在镜头前说话，所以这样的话一定是讲员的（出镜讲解，或者背景画外音）。"""
     if not isinstance(scene, dict):
         return False
-    text = " ".join(p for p in (str(scene.get("speaking") or "").strip(), str(scene.get("voiceover") or "").strip()) if p)
+    text = str(scene.get("speak_action") or "").strip()
     return bool(text) and speaking_has_interactive_dialogue(text)
 
 
@@ -4040,8 +4129,8 @@ def _video_speech_rules_core(story_style: str, narrative: str, cast: list, scene
     这里只管具体句子怎么念：口型、自言自语、谁的声音。"""
     import project_manager
 
-    if story_style == "step_story":  # t266: 旧存值（短故事）→ 故事对话
-        story_style = "story_speak"
+    if story_style == "step_story":  # 旧的短故事 → 故事
+        story_style = "story"
     real = [s for s in scenes if isinstance(s, dict)]
     if real and all(project_manager.scene_is_story_act(s) for s in real):
         story_style = "story_act"  # 场景本身是 Story Act 生成的（只有 story_content）
@@ -4059,7 +4148,7 @@ def _video_speech_rules_core(story_style: str, narrative: str, cast: list, scene
         story_style = "story_act_host"  # 有肖像：讲员出镜、只对自己的话口型，走下面的逐句台词（人物没有话）
     if story_style == "story_act":
         has_content = any(
-            str(s.get("story_content") or s.get("speaking") or s.get("voiceover") or "").strip() for s in real
+            str(s.get("story_content") or s.get("speak_action") or s.get("voiceover") or "").strip() for s in real
         )
         if not use_speaking or not has_content:
             return ["Speech: nobody speaks in this clip. No narration, no dialogue, no lip-sync."], ""
@@ -4092,12 +4181,13 @@ def _video_speech_rules_core(story_style: str, narrative: str, cast: list, scene
             )
         return lines, "story_content"
     if not use_speaking or not any(
-        str(s.get("speaking") or s.get("voiceover") or "").strip() for s in scenes if isinstance(s, dict)
+        str(s.get("speak_action") or "").strip()
+        for s in scenes if isinstance(s, dict)
     ):
         return ["Speech: nobody speaks in this clip. No narration, no dialogue, no lip-sync."], ""
     # 有 <N> 标记、场景里有人：逐句台词（谁说哪句写明），不再让模型自己猜
     dialogue = any(
-        _SPEAKER_MARK.search(str(s.get("speaking") or "")) and _scene_speakers(s)
+        _SPEAKER_MARK.search(str(s.get("speak_action") or "")) and _scene_speakers(s)
         for s in scenes if isinstance(s, dict)
     )
     speakers = cast or next((_scene_speakers(s) for s in scenes if isinstance(s, dict) and _scene_speakers(s)), [])
@@ -4107,8 +4197,8 @@ def _video_speech_rules_core(story_style: str, narrative: str, cast: list, scene
     if not cast and not dialogue:
         voice = narrator_voice_phrase(host_narrator) or "one narrator voice"
         flags0 = _speech_scene_flags(scenes)
-        if story_style == "story_speak":
-            marked = any(_SPEAKER_MARK.search(str(s.get("speaking") or "")) for s in scenes if isinstance(s, dict))
+        if story_style in ("story", "story_speak"):
+            marked = any(_SPEAKER_MARK.search(scene_speaking_source(s)) for s in scenes if isinstance(s, dict))
             lines.append(SPOKEN_SOURCE_RULE)
             if flags0["single"]:
                 lines.append(SPEAKER_MARK_IDENTITY_RULE)
@@ -4291,7 +4381,7 @@ def lighting_change_requested(text: str) -> bool:
 
 
 def _scene_has_dialogue(sc: dict) -> bool:
-    for key in ("speaking", "voiceover", "dialogue", "story_content"):
+    for key in ("speak_action",):
         if _strip_speech_marks(str(sc.get(key) or "")).strip():
             return True
     return False
@@ -4437,7 +4527,7 @@ def build_minimax_video_prompt(scenes, *, style: str = "", language: str = "", r
     turns = _dialogue_turns(sc)
     talk = bool(turns) or any(_scene_has_dialogue(s) for s in scs)
     has_mono = any(len(tr) > 4 and tr[4] for tr in turns) or any(
-        speaking_has_monologue(str(s.get("speaking") or "")) for s in scs)
+        speaking_has_monologue(str(s.get("speak_action") or "")) for s in scs)
     flags = _speech_scene_flags(scs)
     single_inner = flags["single"]
     if talk:
@@ -4669,7 +4759,7 @@ def h3_speaker_timeline(scene: dict) -> list:
     tm = scene.get("speaking_timing")
     if not isinstance(tm, dict):
         return []
-    if " ".join(str(tm.get("text") or "").split()) != " ".join(str(scene.get("speaking") or "").split()):
+    if " ".join(str(tm.get("text") or "").split()) != " ".join(str(scene.get("speak_action") or "").split()):
         return []
     _rows, turns, remap = h3_speaker_map(scene)
     secs = [x for x in (tm.get("sections") or []) if isinstance(x, dict)]
@@ -5559,12 +5649,37 @@ def speaking_story_text(scene) -> str:
     """t416u: 这一场的讲话（去掉 <N> / <Ns> / 停顿标记，连同 voiceover）当作故事内容；没有讲话时用 story_content。"""
     if not isinstance(scene, dict):
         return ""
-    sp = str(scene.get("speaking") or "").strip()
-    vo = str(scene.get("voiceover") or "").strip()
-    text = _strip_speech_marks(" ".join(p for p in (sp, vo) if p)) if (sp or vo) else ""
-    if not text.strip():
-        text = _strip_speech_marks(str(scene.get("story_content") or ""))
-    return " ".join(str(text or "").split())
+    sp = str(scene.get("speak_action") or "").strip()
+    return " ".join(_strip_speech_marks(sp).split())
+
+
+def story_performance_video_scenes(scenes, *, include_cast: bool, audible: bool) -> tuple[list, bool]:
+    """Build generation-only copies with at most one narrator and no background cast entries."""
+    import project_manager
+
+    prepared = []
+    has_host = False
+    for scene in scenes:
+        host = next((row for row in _scene_speakers(scene) if row.get("role") == "host"), None) if include_cast else None
+        text = str(scene.get("speak_action") or "").strip()
+        copy = dict(scene, actor=project_manager.format_actor_entries([host]) if host else "")
+        if host and audible:
+            words = strip_speaker_marks(text, pauses=False).strip()
+            copy.update(speaking=f"<1> {words}" if words else "", voiceover="")
+        has_host = has_host or bool(host)
+        prepared.append(copy)
+    return prepared, has_host
+
+
+def story_performance_video_rule(has_host: bool, has_portrait: bool, audible: bool) -> str:
+    rule = "STORY PERFORMANCE — " + _narration_modes.STORY_PERFORMANCE_CONTINUITY + " "
+    if not has_host or not audible:
+        rule += "No one speaks. Treat any supplied speech as story material to express visually, with natural sound effects only. "
+    else:
+        rule += "Only the designated narrator speaks the supplied narration. Every other person remains silent. "
+    if has_host and has_portrait:
+        return rule + _narration_modes.STORY_PERFORMANCE_PORTRAIT
+    return rule + "Do not add a visible narrator. Any designated audible narration is off-screen."
 
 
 def speaking_story_scenes(scenes) -> list:
@@ -5574,7 +5689,7 @@ def speaking_story_scenes(scenes) -> list:
         if not isinstance(s, dict):
             continue
         c = dict(s)
-        c["speaking"] = ""
+        c["speak_action"] = ""
         c["voiceover"] = ""
         c.pop("story_content", None)
         out.append(c)
@@ -5866,7 +5981,7 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
                     seconds: float = 6.0, use_visual: bool = True, use_speaking: bool = True, fyi: str = "",
                     stage=None, speaker_notes: dict | None = None, portrait_pictures: dict | None = None,
                     speech_speed: float = 1.0, text: str = "", speaking_as_story: bool = False,
-                    use_actor: bool = True, faithful: bool = False, style_evolution: str = "") -> str:
+                    use_actor: bool = True, faithful: bool = False, style_evolution: str = "", performance: bool = False) -> str:
     """t165u: 场景内容 → MiniMax H3 官方格式提示词。
     t422u/t424u: ``use_actor`` False = 没勾人物：不加人（No new people），不写地域 / 时代 / 舞台；
     ``faithful`` = 场景描述、讲话、讲话当故事内容、人物都没勾：只让 <Picture 1> 本身动起来，不用场景里的人物 / 讲话。
@@ -5885,7 +6000,7 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     if not use_actor:  # t424u: 没勾人物：不写地域 / 时代 / 舞台
         region, era, stage = "", "", None
     sc = scs[0] if scs else {}
-    two = frames == "two" or isinstance(transition, dict)
+    two = frames == "two"
     lang = ""
     try:
         import config
@@ -5922,14 +6037,16 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     names = [(_speaker_identity(r)[1] + " " + _speaker_identity(r)[0]).strip() for r in rows]
     pic = "<Picture 1>"
     who_all = " and the ".join(names)
-    if rows and isinstance(transition, dict):
+    if performance:
+        shot.append(f"Keep the setting, objects and background people from {pic}.")
+    elif rows and isinstance(transition, dict):
         shot.append(f"The {who_all} shown in {pic} keep their appearance and clothing.")
     elif rows:
         shot.append(f"The {who_all} shown in {pic} " + ("stays" if len(rows) == 1 else "stay")
                     + " in the same place, preserving appearance, clothing, positions and the layout of the scene.")
     else:
         shot.append(f"The scene shown in {pic} stays the same place, preserving its layout, objects and colors.")
-    if rows:
+    if rows and not performance:
         shot += cast_lock_lines([_speaker_identity(r)[0] for r in rows], background_ok=True)  # t182u / t156u
     if text in IMAGE_TEXT_KEEP_CHOICES:  # t321u: 保留 / 关键字作背景：第二条说明（不是讲话、不是字幕）
         shot.append(VIDEO_IMAGE_KEYWORDS_RULE)
@@ -6009,6 +6126,20 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
         if note:
             notes[k] = note
     shot.extend(actor_scene_actions(rows))
+    if use_speaking:
+        _move_bits = []
+        for _mn, _act in speak_action_moves(sc):
+            if 1 <= _mn <= len(rows):
+                _mname = _speaker_identity(rows[_mn - 1])[0] or f"S{_mn}"
+            else:
+                _mname = f"S{_mn}"
+            _move_bits.append(f"(S{_mn}) {_mname} only acts, mouth closed, and never says these words: {_act}")
+        if _move_bits:
+            shot.append(
+                "Parentheses in the speaking text are that person's action only. "
+                "Do not speak them, do not lip-sync them, and do not turn them into dialogue. "
+                + " ".join(_move_bits) + "."
+            )
     timeline = h3_speaker_timeline(sc) if (turns and audio_mode == "talk") else []
     _pace = float(speech_speed or 1.0)
     if turns and audio_mode == "none":  # t151u: 不加音频：配音的起止秒按说快后的语速换算，放得下才写
@@ -6138,34 +6269,31 @@ def _video_payload(scenes: list, *, variant: str, host_narrator: str, use_visual
         if cast and sc.get("actor"):
             slim["actor"] = sc["actor"]
         if use_speaking and content_key:
-            speaking = (sc.get("speaking") or "").strip()
-            voiceover = (sc.get("voiceover") or "").strip()
+            speaking = (sc.get("speak_action") or "").strip()
             if content_key == "story_content":
                 # Story Act：story_content；旧数据只有 speaking 时，把 speaking（去掉 <N>）当作要演的内容
                 act = str(orig.get("story_content") or sc.get("story_content") or "").strip()
-                act = act or _strip_speech_marks(" ".join(p for p in (speaking, voiceover) if p))
+                act = act or _strip_speech_marks(speaking)
                 if act:
                     slim["story_content"] = act
                 # Keep marked self-talk so the same actor's inner voice can be heard as VO.
                 src_speak = scene_speaking_source(orig, allow_story_content=True) or speaking
                 if src_speak and speaking_has_monologue(src_speak):
-                    slim["speaking"] = src_speak
+                    slim["speak_action"] = src_speak
             elif content_key == "dialogue":
                 script = dialogue_script(orig)
                 if script:
                     slim["dialogue"] = script
             elif content_key == "narration":
-                combined = _strip_speech_marks(" ".join(p for p in (speaking, voiceover) if p))
+                combined = _strip_speech_marks(speaking)
                 if combined:
                     slim["narration"] = combined
                 act = str(orig.get("story_content") or "").strip()  # t262: 故事表演：画外音的同时人物演的事
                 if act and with_act:
                     slim["story_content"] = act
             else:
-                if voiceover and "<2>" not in speaking:
-                    speaking = (speaking + " <2> " + voiceover).strip()
                 if speaking:
-                    slim["speaking"] = speaking
+                    slim["speak_action"] = speaking
             if with_act and content_key in ("dialogue", "speaking") and "story_content" not in slim:
                 act = str(orig.get("story_content") or "").strip()  # t263: 故事表演：讲员讲解的同时人物演的事
                 if act:
@@ -7191,7 +7319,7 @@ def build_story_summary_prompts(video_detail: dict, scenes: list, analysis: str,
     for sc in scenes or []:
         if not isinstance(sc, dict):
             continue
-        row = {k: sc.get(k) for k in ("caption", "speaking", "voiceover", "story_content") if str(sc.get(k) or "").strip()}
+        row = {k: sc.get(k) for k in ("caption", "speak_action") if str(sc.get(k) or "").strip()}
         if row:
             slim.append(row)
     parts = []
@@ -8432,7 +8560,7 @@ SCENE_DIALOGUE_BUDGET_RULE = """
     ** 每场开口说话的人通常 1 到 2 人，最多 2 人；2 到 4 次一来一往都可以；每个人一场最多说 3 次。
     ** 长度：每场大约 10 秒，中文约 40 到 55 个字（英文约 25 到 35 个词）；为了说清楚可以到约 12 秒（中文约 60 字、英文约 40 词），不要再长。
        宁可把情节删减、合并，也不要把交代删掉：故事可以简单，但前因后果必须听得懂。
-    ** 动作、表情、地点写在 visual 里，不写进 speaking。
+    ** 地点写在 visual 里。具体动作写在 speak_action 的括号里，不写进 visual，也不写进 actor 的括号。actor 的括号写这一场的状态：态度、配合这个基调的衣着和头发、神情、手脚怎么放着。
     ** 例子（两人，同一个故事的三场，每场约 45 到 55 字）：
        第1场："<1> 她三天沒回我訊息，我打了二十通電話，她說我讓她喘不過氣。<2> 所以你越怕她走，就抓得越緊？<1> 對，我一停下來就慌。"
        第2场："<2> 你說她喘不過氣，那你有沒有問過她需要什麼？<1> 沒有……我只想確定她還愛我。<2> 原來你要的是安全感，不是她。"
@@ -8446,7 +8574,7 @@ SCENE_DIALOGUE_BUDGET_RULE = """
     ** 1-2 speakers per scene; 2-4 exchanges; each person at most 3 times.
     ** Length: about 10 seconds per scene, about 40-55 Chinese characters (25-35 English words); up to about 12 seconds
        (about 60 characters / 40 words) when needed for clarity, never longer. Condense the story, never the clarity.
-    ** Actions, expressions and places go in visual, not in speaking.
+    ** The place goes in visual. A specific action goes in parentheses in speak_action, not in visual and not in the actor parentheses. The actor parentheses hold this scene's state: attitude, the clothes and hair that fit it, the look on the face, and how the hands and body rest.
 """
 
 
@@ -8458,23 +8586,25 @@ def scene_dialogue_budget_block() -> str:
 # t280: actor 不写 人物N： 标签，<N> = 这一场 actor 里的位置；同一个人同一段描述、同样的先后
 SCENE_SPEAKER_ID_RULE = """
 *** 说话人编号：<N> 就是这一场 actor 里的第 N 个人（这一条优先于上面所有关于 <N> 和 actor 编号的写法）
-    ** actor 里不写「人物N：」这类标签：每个人只写 性别/年龄段/族裔/名字（括号里写这一场的表现）；讲员写成 H、空格、再写形象。
+    ** actor 里不写「人物N：」这类标签：每个人只写 性别/年龄段/族裔/名字。讲员写成 H、空格、再写形象。
+    ** actor 的括号写这一场这个人的状态，配合这一场故事的基调，不写具体动作。状态是：态度（欢喜、狼狈、紧张、放松、积极、消极），配合这个态度的衣着，配合这个态度的头发，脸上的神情，以及手脚怎么放着（垂手、肩塌这种姿态，不是去做一件事）。场面欢喜：笑意、衣着整齐、头发整齐。场面狼狈：衣冠不整、头发散乱、愁容、肩塌。具体动作（高举孩子、手捧茶盘、走进来、张开双臂）只写在 speak_action 的括号里。括号前面的性别/年龄段/族裔/名字整篇不变；括号可以随这一场的基调变。例：欢喜的一场 man/mature/chinese/甄士隐(方巾整齐,长衫整洁,笑意,垂手)；狼狈的一场 man/mature/chinese/甄士隐(方巾歪斜,衣衫不整,散发,愁容,肩塌)。
     ** 同一个人整篇故事永远用同一段描述（性别/年龄段/族裔/名字），名字、年龄段都不换。
     ** 第一场按开口先后排：先说话的人排第一（<1>），第二个说话的排第二（<2>）。
     ** 后面每一场保持同样的先后：同样的人按同样的顺序列在 actor 里，所以同一个人还是同一个 <N>，即使他这一场先开口也不换位置，所以第二场可以用 <2> 开头。前面的人这一场不在时，后面的人往前补位：<N> 只数这一场 actor 里的人。
     ** 只有真正新出场、不同的人才加在后面。故事用一小组固定的人物：前面出现过的朋友、家人，后面再出现就用原来那段描述。
     ** 例子（同样两个人，三场）：
-       第1场 speaking："<1> 都兩點了，你還在滑？<2> 睡不著。"　actor："man/youth/chinese/阿杰 | man/mature/chinese/小林"
-       第2场 speaking："<2> 我是不是很失敗？<1> 你昨天還說要改履歷。"　actor："man/youth/chinese/阿杰 | man/mature/chinese/小林"
-       第3场 speaking："<1> 出來走走吧。<2> 好像輕鬆一點了。"　actor："man/youth/chinese/阿杰 | man/mature/chinese/小林"
+       第1场 speak_action："<1> 都兩點了，你還在滑？<2> (低頭)<2> 睡不著。"　actor："man/youth/chinese/阿杰(短发整齐,青衫整洁,神情放松) | man/mature/chinese/小林(方巾,长衫,沉着)"
+       第2场 speak_action："<2> 我是不是很失敗？<1> 你昨天還說要改履歷。"　actor："man/youth/chinese/阿杰(散发,青衫皱,愁容,肩塌) | man/mature/chinese/小林(方巾,长衫,沉着)"
+       第3场 speak_action："<1> 出來走走吧。<2> 好像輕鬆一點了。"　actor："man/youth/chinese/阿杰(短发,青衫,神情松开) | man/mature/chinese/小林(方巾,长衫,和气)"
 *** SPEAKER NUMBERS: <N> IS THE N-TH PERSON IN THIS SCENE'S actor (overrides any earlier rule about <N> and actor numbering)
-    ** No label such as 人物N： in actor: write each person as gender/age band/ethnicity/name (this scene's note in parentheses); the 讲员 is written H, a space, then the look.
+    ** No label such as 人物N： in actor: write each person as gender/age band/ethnicity/name. The 讲员 is written H, a space, then the look.
+    ** Parentheses in actor are this scene's state, fitted to the tone, not a specific action: attitude, the clothes and hair that fit it, the look on the face, and how the hands and body rest (垂手, 肩塌). A joyful scene: a smile, clothes kept, hair neat. A wretched scene: untidy clothes, messy hair, a fallen face, shoulders dropped. A specific action (raising a child, holding a tray, walking in, arms spread) goes only in parentheses in speak_action. The id before the parentheses never changes; the parentheses may change with the tone. Example: man/mature/chinese/甄士隐(方巾整齐,长衫整洁,笑意,垂手) and later man/mature/chinese/甄士隐(方巾歪斜,衣衫不整,散发,愁容,肩塌).
     ** The same person keeps exactly the same description (gender / age / ethnicity / name) in every scene.
     ** Scene 1: order people by who speaks first: the first speaker is listed first (<1>), the second speaker second (<2>).
     ** Every later scene keeps that order: the same people are listed in the same order, so a person keeps the same <N> even when they speak first, and scene 2 may open with <2>. When an earlier person is not in the scene, the others move up: <N> counts only the people in this scene's actor.
     ** Only a genuinely new, different person is added after them. Keep a small fixed cast: a friend or family member who returns uses the same description as before.
-*** 画面动作（visual）：一场大约 10 秒的对话，人物最多只做一个大的位置变化（例如走过去坐下），其余是表情和小动作；只写 actor 里的人，不另加人。
-    ** Visual: a ~10 s dialogue scene has at most one big change of position (e.g. walking over and sitting down); the rest is expression and small gestures. Only the people in actor appear; add nobody else.
+*** 画面（visual）：只写场地、光线、镜头，以及人站在哪里。具体动作写在 speak_action 的括号里。配合基调的神情、衣着、头发写在 actor 的括号里。只出现 actor 里的人，不另加人。
+    ** Visual: the place, the light and the camera only, plus where a person stands. A specific action belongs in parentheses in speak_action. The look, clothes and hair that fit this scene's tone belong in the actor parentheses. Only the people in actor appear; add nobody else.
 """
 
 
@@ -8482,17 +8612,28 @@ def scene_speaker_id_block() -> str:
     return SCENE_SPEAKER_ID_RULE.rstrip() + "\n" + SCENE_MONOLOGUE_RULE.strip() + "\n"
 
 
-def h3_portrait_reference_block(refs: list) -> str:
-    """t216u: MiniMax H3 参考图工作流：<Picture 1> 是场景 / 首帧，<Picture 2>.. 是说话人肖像（认脸和衣服）。"""
-    if not refs:
+def h3_portrait_reference_block(refs: list, *, has_last: bool = False) -> str:
+    """<Picture 1> 永远是首帧。选了尾帧时 <Picture 2> 是尾帧，人物肖像从 <Picture 3> 起；没选尾帧时肖像从 <Picture 2> 起。"""
+    refs = list(refs or [])
+    if not refs and not has_last:
         return ""
     lines = ["REFERENCE PICTURES:",
              "- <Picture 1> is the scene: the video itself (opening frame, setting and composition)."]
-    for k, (n, name, _path) in enumerate(refs, 2):
-        lines.append(f"- <Picture {k}> is the portrait of {name} (S{n}): identity reference only (face, hair and "
+    k = 2
+    if has_last:
+        lines.append("- <Picture 2> is the closing frame. The shot ends on this picture. It is not a person and not a portrait.")
+        k = 3
+    portrait_rule = (
+        "The video starts on <Picture 1> and ends on <Picture 2>. Later pictures are portraits only and are never shown as a shot."
+        if has_last else PORTRAIT_REFERENCE_ONLY_RULE
+    )
+    for n, name, _path in refs:
+        who = "the 讲员" if str(name).strip() in ("讲员", "主持人") else str(name).strip() or f"S{n}"
+        lines.append(f"- <Picture {k}> is the portrait of {who} (S{n}): identity reference only (face, hair and "
                      "clothing), never shown as a shot.")
+        k += 1
     lines += [
-        PORTRAIT_REFERENCE_ONLY_RULE,  # t340u: 一句说清：整个视频就是 <Picture 1>，肖像只认人
+        portrait_rule,  # 有尾帧时视频从首帧走到尾帧；肖像只认人
         # t391u: 原来写「即使脸在 <Picture 1> 里看不清也要和肖像一模一样」，模型就把人拉近、切到肖像那样的单人脸。
         "The portraits only tell who is who: each person has the face, hair and clothes of their portrait but stays at "
         "the size, place, pose and distance from the camera they have in <Picture 1>; a portrait never fills the frame "
@@ -8535,7 +8676,7 @@ def speaking_seconds_estimate(text: str) -> tuple:
     """返回 (秒数, {cjk, words, ends, commas, ellipsis, switches})。"""
     import re as _re
 
-    t = str(text or "")
+    t, _actions = split_spoken_and_actions(str(text or ""))
     tags = _re.findall(r"<\d+>", t)
     body = _re.sub(r"<\d+>", " ", t)
     ell = len(_re.findall(r"……|…|\.\.\.", body))
@@ -8745,7 +8886,7 @@ def speech_pace_line(speed: float) -> str:
 
 def scene_speech_label(scene) -> str:
     """t165u: 本场内容工具栏的讲话长度估算（和「自动」用的同一个数、同一个函数）。"""
-    text = str((scene or {}).get("speaking") or "") if isinstance(scene, dict) else ""
+    text = str((scene or {}).get("speak_action") or "") if isinstance(scene, dict) else ""
     _, d = speaking_seconds_estimate(text)
     if not (d.get("cjk") or d.get("words")):
         return "讲话 —"
@@ -8861,7 +9002,7 @@ def build_cast_fix_prompt(scene: dict, actor_rows: list, visual_style: str = "",
 
     sc = scene if isinstance(scene, dict) else {}
     visual = str(sc.get("visual") or "").strip()
-    speaking = str(sc.get("speaking") or "").strip()
+    speaking = str(sc.get("speak_action") or "").strip()
     rows = [dict(r, name=str(r.get("name") or "").split("/")[-1].strip() or r.get("name")) for r in (actor_rows or []) if isinstance(r, dict)]
     from utility import actor_format as _actor_format  # t281: 新写法称呼 + 位置（不写 人物N）
 
@@ -9171,10 +9312,93 @@ def build_comfy_cast_fix_prompt(scene: dict, actor_rows: list, *, backend: str =
     return "\n".join(lines), _comfy_negative(neg, comfy_style_negative(visual_style))
 
 
+def _picture_actor_lines(actor_rows: list, backend: str) -> list:
+    """勾了人物时：按衣服、头发、长相认人；图里没有的人补进去。"""
+    lines = [
+        "ACTOR: these are the people of this scene. Match each person by the clothes, hair and features "
+        "in the parentheses, never by an action. If a listed person is missing from the picture, add them "
+        "at the opening moment. Do not remove people who are already in the picture.",
+    ]
+    rows = [row for row in actor_rows if row.get("role") != "host" or row.get("image_no")]
+    host = any(row.get("role") == "host" for row in rows)
+    if host:
+        lines.append("Include the listed on-screen host using their portrait. Keep the host separate from the story roles.")
+    else:
+        lines.append("Keep any narration off-screen. Do not add or show a host without a portrait.")
+    if not rows:
+        lines.append("No actor list was supplied. Do not invent a new person.")
+        return lines
+    for row in rows:
+        parts = str(row.get("name") or "").split("/")
+        person = _comfy_person(row)
+        if len(parts) == 3:
+            role = "host" if row.get("role") == "host" else f"person {row.get('pos') or ''}".strip()
+            person = f"the {role} ({', '.join(parts)})"
+        look = _comfy_short(row.get("look"), 220)
+        if look:
+            lines.append(f"{person} in this scene: {look}.")
+        number = row.get("image_no")
+        if number:
+            ref = comfy_image_ref(backend, number) if backend else f"Image {number}"
+            lines.append(f"{ref} is the portrait of {person}. Match their face, hair and clothing, "
+                         "using the project style and the lighting of the base picture.")
+        else:
+            lines.append(f"Use the scene for this person: {person}.")
+    return lines
+
+
+def _picture_scene_field_lines(scene, actor_rows, base, backend, fields, background: str) -> list:
+    """勾了的本场内容才改画。这张静图是这一场的开始，不是结束。"""
+    use_visual, use_speak, use_actor = fields
+    if not (use_visual or use_speak or use_actor):
+        return [
+            f"Keep the original content of {base}: the same people, identities, poses, action and objects. "
+            "Only change the rendering style and atmosphere, plus any explicit FYI or text edit.",
+        ]
+    lines = [
+        "OPENING FRAME: this still is the first moment of the scene, before the described change finishes. "
+        "Do not paint the ending state.",
+    ]
+    held = []
+    if not use_visual:
+        held.append("do not change the place, the light, or the camera")
+    if not use_speak:
+        held.append("do not move people or change their pose because of the dialogue")
+    if not use_actor:
+        held.append("do not add or remove people")
+    if held:
+        lines.append("Leave untouched: " + "; ".join(held) + ".")
+    if use_visual:
+        visual = _comfy_short(scene.get("visual"), 420)
+        lines.append(
+            "VISUAL: adjust the place from this description. If it describes a camera move, a change of light, "
+            "or a change from one place to another, paint the START: the first camera position, the first light, "
+            "the first place. Do not paint where the shot ends."
+            + (f" {visual}" if visual else " No visual text was supplied, so keep the place in the picture.")
+        )
+    if use_speak:
+        speech = _comfy_short(scene.get("speak_action"), 420)
+        lines.append(
+            "SPEAK_ACTION: this is how the moment develops. Text with no parentheses is speech. "
+            "Text inside parentheses is an action or expression and is not written on the image. "
+            "Paint the beginning of that development, not the last beat. If a later turn raises a hand, "
+            "the opening picture still has the hand down. If a person is fully in the frame only after they "
+            "come in, place them farther back or just entering."
+            + (f" {speech}" if speech else " No speak_action was supplied, so do not invent a new pose.")
+        )
+    if use_actor:
+        lines.extend(_picture_actor_lines(actor_rows, backend))
+    if background:
+        lines.append(background)
+    lines.append("Do not draw speech bubbles.")
+    return lines
+
+
 def build_picture_content_edit_prompt(
     scene: dict, actor_rows: list, *, content_mode: str, visual_style: str,
     scene_style: str = "", text: str = "keep", backend: str = "", fyi: str = "",
     background: str = "",
+    use_visual: bool | None = None, use_speak_action: bool | None = None, use_actor: bool | None = None,
 ) -> tuple[str, str]:
     """Still-image content and cast rules shared by web and ComfyUI edits."""
     base = comfy_image_ref(backend, 1) if backend else "Image 1"
@@ -9194,17 +9418,24 @@ def build_picture_content_edit_prompt(
         )
     if fyi:
         lines.insert(0, fyi)
-    if content_mode == "keep":
+    scene_fields = None
+    if use_visual is not None or use_speak_action is not None or use_actor is not None:
+        scene_fields = (bool(use_visual), bool(use_speak_action), bool(use_actor))
+    if scene_fields is not None:
+        lines.extend(_picture_scene_field_lines(
+            scene, actor_rows, base, backend, scene_fields, background,
+        ))
+    elif content_mode == "keep":
         lines.append(f"Keep the original content of {base}: the same people, identities, poses, action and objects. "
                      "Only change the rendering style and atmosphere, plus any explicit FYI or text edit.")
     else:
         mode = normalize_story_style(content_mode) or scene_story_style(scene)
         directions = {
-            "podcast": "Podcast still: show this scene's guests as discussion participants. Do not depict them acting out the story.",
-            "story_speak": "Story dialogue still: show the story characters interacting at the moment described by the scene.",
-            "story_act": "Story performance still: show the story characters acting out the scene through gesture and expression.",
+            "story": "Story still: keep the place from the scene. People act only as speak_action says: "
+                     "words are speech, parentheses are expression or movement. Match each person by the "
+                     "clothes and features in the actor note, so the right face does the lip-sync.",
         }
-        lines.append(directions[mode])
+        lines.append(directions.get(mode) or directions["story"])
         rows = [row for row in actor_rows if row.get("role") != "host" or row.get("image_no")]
         host = any(row.get("role") == "host" for row in rows)
         if host:
@@ -9233,7 +9464,7 @@ def build_picture_content_edit_prompt(
         else:
             lines.append("Keep the people already in the base picture. Do not invent new people.")
         visual = _comfy_short(scene.get("visual") or scene.get("story_content") or scene.get("caption"), 420)
-        speech = _comfy_short(scene.get("speaking") or scene.get("voiceover"), 420)
+        speech = _comfy_short(scene.get("speak_action"), 420)
         if visual:
             lines.append(f"Scene visual context: {visual}")
         if speech:

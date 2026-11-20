@@ -1240,7 +1240,7 @@ def apply_verbatim_speaking(scenes: list, transcript_text: str) -> tuple[int, in
                 previous = speaker
             else:
                 parts.append(sentence)
-        scene["speaking"] = " ".join(parts).strip()
+        scene["speak_action"] = " ".join(parts).strip()
         scene.pop("speaking_timing", None)
         replaced += 1
     missed = sum(1 for flag in used if not flag)
@@ -1424,7 +1424,7 @@ def split_long_transcript_scenes(scenes: list, transcript_text: str, *,
             part = _copy.deepcopy(scene)
             part["start"] = round(start if a == 0 else pieces[a]["start"], 2)
             part["end"] = round(end if b == n else pieces[b]["start"], 2)
-            part["speaking"] = _speaking_text(pieces[a:b])
+            part["speak_action"] = _speaking_text(pieces[a:b])
             part.pop("speaking_timing", None)
             out.append(part)
             made.append(part)

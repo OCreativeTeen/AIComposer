@@ -57,7 +57,7 @@ def align_story_speakers(scenes: list) -> tuple:
             if k in seen_desc and seen_desc[k] != b:
                 notes.append(f"第{si}场：人物{k} 的描述和前面不一样（{seen_desc[k]} → {b}）")
             seen_desc.setdefault(k, b)
-        speaking = str(sc.get("speaking") or "")
+        speaking = str(sc.get("speak_action") or "")
         from utility.speaking_marks import format_speaking_turns, parse_speaking_turns, speaker_ids_in_text
 
         used = set(speaker_ids_in_text(speaking))
@@ -76,7 +76,7 @@ def align_story_speakers(scenes: list) -> tuple:
         for turn in parse_speaking_turns(speaking):
             turn.speaker = pos.get(turn.speaker, turn.speaker)
             remapped.append(turn)
-        sc["speaking"] = format_speaking_turns(remapped)
+        sc["speak_action"] = format_speaking_turns(remapped)
         change = "，".join(f"人物{k}→{pos[k]}" for k in pos if pos[k] != k)
         notes.append(f"第{si}场：这一场没有前面编号的人，按本场顺序改成 {change}（配音按本场第几人对应）")
     return scenes, notes

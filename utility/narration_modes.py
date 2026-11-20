@@ -1,16 +1,8 @@
-"""t258 / t262 / t263 / t266: 叙事方式（播客 / 故事对话 / 故事表演）——预览窗口（场景生成、节目生成）和魔法工作流「生场视频」窗口共用的唯一一张表。
+"""叙事方式只有两种：播客、故事。场景生成、节目生成、生场视频共用这一张表。
 
-这里只放：选项的存值和中文名、旧存值（旧标签 / 旧 key / 旧叙事风格）怎么认、每种方式「说话」和「表演」的规则文字。
-三个地方（场景生成、节目生成、视频生成）都从这里取同一份规则文字，所以同一个方式三边一字不差。
-t262: 主持人节目已并入故事表演（两者几乎重合），不再是单独的方式；旧存值一律当故事表演读。
-t263: 没有「不知道」的情况。人物栏（场景生成、节目生成）和场景 actor（视频生成）里有没有讲员、讲员有没有肖像，
-都是真实数据，所以每一处都选定 HOST_PORTRAIT / HOST_VOICEOVER / HOST_NONE 中的一种，规则文字只写这一种：
-  * 故事表演：有讲员 → 每一场都由讲员讲解（有肖像出镜，没有肖像只是画外音）；没有讲员 → 整个节目没人说话。
-  * 播客：讲员（主持）+ 嘉宾（人物）讨论这个故事，不演故事；与故事对话不同。
-  * 故事对话：人物互相对话；如果有讲员，讲员只做简短旁白（开场 / 过渡 / 收尾）。
-t266: 短故事已并入故事对话（步数 0 = 按故事需要规划场景，1–6 = 固定场景数）；旧存值一律当故事对话读。
-     故事对话不管几步，说话 / 表演规则和讲员的写法都是同一份。
-文字里不能出现花括号（预览的提示词会被 format）。本文件不 import 任何别的本项目模块（config ↔ utility 不能循环）。
+故事对话和故事表演已并成「故事」：说话和动作都写在 speak_action 里。
+旧存值（故事对话 / 故事表演 / story_speak / story_act / 短故事 / 主持人节目）都读作故事。
+文字里不能出现花括号（预览的提示词会被 format）。本文件不 import 任何别的本项目模块。
 """
 
 from __future__ import annotations
@@ -20,8 +12,7 @@ import re
 # 顺序 = 预览窗口下拉的顺序。
 MODES = (
     ("podcast", "播客"),
-    ("story_speak", "故事对话"),
-    ("story_act", "故事表演"),
+    ("story", "故事"),
 )
 MODE_KEYS = tuple(k for k, _l in MODES)
 MODE_LABELS = tuple(l for _k, l in MODES)
@@ -33,22 +24,23 @@ DEFAULT_MODE = "podcast"
 # 叙事方式对应提示词里的叙事形式（narrative）。
 NARRATIVE = {
     "podcast": "narration",
-    "story_speak": "story",
-    "story_act": "story",
+    "story": "story",
     "tech": "tech",
     "exec": "exec",
 }
 
-# 旧的「生场视频」叙事风格存值（video_prompt.narrative）→ 方式（迁移用）。tech / exec 以前并进主持人节目，现在读作故事表演。
-LEGACY_NARRATIVE_TO_MODE = {"narration": "podcast", "story": "story_speak", "tech": "story_act", "exec": "story_act"}
+# 旧的「生场视频」叙事风格存值 → 方式。tech / exec、故事对话、故事表演都读作故事。
+LEGACY_NARRATIVE_TO_MODE = {"narration": "podcast", "story": "story", "tech": "story", "exec": "story"}
 
 # 旧文字 → key（旧 Series · X 标签、Story Only / Story Speak / Story Act、Step Story / Short Story / N Step Story
 # → 故事对话；主持人节目 / Counselor / 技术方案汇报 / 高管简报 → 故事表演）
 _LEGACY_TEXT_TO_MODE = {
-    "tech": "story_act", "exec": "story_act", "技术方案汇报": "story_act", "高管简报": "story_act",
-    "主持人节目": "story_act", "主持人節目": "story_act", "counselor": "story_act",
-    "短故事": "story_speak", "step story": "story_speak", "short story": "story_speak",
-    "step_story": "story_speak", "story_mini": "story_speak",
+    "tech": "story", "exec": "story", "技术方案汇报": "story", "高管简报": "story",
+    "主持人节目": "story", "主持人節目": "story", "counselor": "story",
+    "故事对话": "story", "故事對話": "story", "故事表演": "story",
+    "story_speak": "story", "story_act": "story",
+    "短故事": "story", "step story": "story", "short story": "story",
+    "step_story": "story", "story_mini": "story",
 }
 
 # 讲员的情况（由真实数据决定，没有「不知道」）：
@@ -63,46 +55,49 @@ SELF_TALK_RULE = (
     "scene; the tag itself is never read aloud."
 )
 
-# ---- 故事对话（步数 0 或 1–6 都一样）：人物互相对话；有讲员时讲员只做简短旁白。----
-_DIALOGUE_LABEL = "故事对话"
-_DIALOGUE_SPEAKING = (
-    _DIALOGUE_LABEL + " · SPEAKING: the 人物 (the story's characters) carry the story by talking to each other, said "
-    "aloud in the scene like a film or TV drama; every line is spoken only by its labeled 人物, one voice at a time. "
-    + SELF_TALK_RULE
+# ---- 故事：说话和具体动作都在 speak_action。没括号是说话，括号是动作。actor 括号是这一场的状态。----
+_STORY_SPEAKING = (
+    "故事 · SPEAK_ACTION: ``speak_action`` is this scene's speech and action, turn by turn. ``<N>`` is that person's "
+    "place in ``actor``, from 1. Text with no parentheses is spoken aloud by that person. Text inside parentheses is "
+    "that person's action or expression and is not spoken, for example ``<2> (eyes wide, steps back)``. The same person "
+    "may speak, then act, then speak again: ``<1> ... <2> (shocked) <2> ...``. Lip-sync only a turn that is speech. "
+    "A parenthetical turn moves or changes the face and does not move the mouth as speech. " + SELF_TALK_RULE
 )
-_DIALOGUE_PERFORMANCE = (
-    _DIALOGUE_LABEL + " · PERFORMANCE: the 人物 act while they speak: movement, faces, and reactions fit and strengthen "
-    "the words; lip-sync only the person whose interactive line it is, the others listen or react."
+_STORY_PERFORMANCE = (
+    "故事 · SCENE: ``visual`` is only the place: background, light, a change of light, camera movement, and a scene "
+    "change when this scene's content is rich enough to need one. Do not make the change violent. You may say where a "
+    "person stands. Do not write their action, face, or gesture in ``visual``; a specific action belongs in "
+    "``speak_action``. ``actor`` parentheses are this scene's state, fitted to the tone: attitude, the clothes and "
+    "hair that fit it, the look on the face, and how the hands and body rest. Not a specific action."
 )
-_DIALOGUE_HOST = {
+_STORY_HOST = {
     HOST_PORTRAIT: (
-        "Cast here: the 讲员 has a portrait (肖像). The 讲员 is only a short narrator on screen (introduction, "
-        "transition, closing) and never takes over a story scene.",
-        "The 讲员 is on camera only when narrating and does not act the story out.",
+        "Cast here: the 讲员 has a portrait and is a guest, not the story. The 人物 speak and act. The 讲员 may open, "
+        "bridge, or close, on screen, and does not take the 人物's lines.",
+        "The 讲员 stands apart from the story people when on screen.",
     ),
     HOST_VOICEOVER: (
-        "Cast here: the 讲员 has no portrait (肖像). The 讲员 is only a short voice-over narrator (introduction, "
-        "transition, closing): never shown on screen, no lip-sync, and never takes over a story scene.",
+        "Cast here: the 讲员 has no portrait. The 讲员 is a short voice-over guest (opening, bridge, closing): never "
+        "shown, no lip-sync. The 人物 speak and act.",
         "The 讲员 is never shown.",
     ),
     HOST_NONE: (
-        "Cast here: there is no 讲员. Nobody narrates: no narrator, no host, no voice-over.",
+        "Cast here: there is no 讲员. Only the 人物 speak and act. No narrator, no host, no voice-over.",
         "Nobody is shown as a narrator or host.",
     ),
 }
 
 # ---- 播客：讲员（主持）+ 嘉宾（人物）讨论这个故事。不演故事，也不是故事对话。----
 _PODCAST_SPEAKING = (
-    "播客 · SPEAKING: a discussion between the 讲员 (the host) and the 嘉宾 (the guest: the 人物 in the cast). They talk "
-    "ABOUT the story as a third party, back and forth (question, reply, a short example, a follow-up), each line only "
-    "by its labeled speaker, one voice at a time. The host opens, asks, leads and sums up; the guest answers, tells "
-    "what they know and adds. Neither is a character of the story and neither speaks as one: the people of the story "
-    "never speak. At most three people speak in one scene."
+    "播客 · SPEAK_ACTION: a discussion between the 讲员 (the host) and the 嘉宾 (the 人物). They talk ABOUT the story "
+    "as a third party. In ``speak_action``, text with no parentheses is spoken; text inside parentheses is only a "
+    "listening reaction (a nod, a look) and is not spoken. They never play the story's people. At most three people "
+    "have turns in one scene."
 )
 _PODCAST_PERFORMANCE = (
-    "播客 · PERFORMANCE: nobody performs the story. The speakers are shown talking about it, with the gestures, "
-    "expressions and reactions of a real conversation (listening, nodding, leaning in). What they discuss may be "
-    "illustrated by the place and the objects in the picture, but no one re-enacts it and no story character appears."
+    "播客 · SCENE: ``visual`` is the place being discussed, or the studio: background, light, camera. Do not write "
+    "the speakers' actions there. ``actor`` parentheses are how to recognize each speaker in the picture, never an action. "
+    "Nobody re-enacts the story."
 )
 _PODCAST_CASES = {
     HOST_PORTRAIT: (
@@ -172,12 +167,12 @@ def _act_performance(host) -> str:
     return _ACT_PERFORMANCE_COMMON + " Cast here: " + case[0] + ". " + _cap(case[2])
 
 
-def _dialogue_speaking(host) -> str:
-    return _DIALOGUE_SPEAKING + " " + _DIALOGUE_HOST[host][0]
+def _story_speaking(host) -> str:
+    return _STORY_SPEAKING + " " + _STORY_HOST[host][0]
 
 
-def _dialogue_performance(host) -> str:
-    return _DIALOGUE_PERFORMANCE + " " + _DIALOGUE_HOST[host][1]
+def _story_performance(host) -> str:
+    return _STORY_PERFORMANCE + " " + _STORY_HOST[host][1]
 
 
 def _podcast_speaking(host) -> str:
@@ -188,12 +183,40 @@ def _podcast_performance(host) -> str:
     return _PODCAST_PERFORMANCE + " " + _PODCAST_CASES[host][1]
 
 
+STORY_PERFORMANCE_CONTINUITY = (
+    "STRICT CAST LIMIT — In every frame, the only people allowed are the exact individuals already visible "
+    "in the opening reference, plus at most one designated narrator with a supplied portrait. "
+    "No new people anywhere: no additional actors, background figures, passersby, crowds, distant silhouettes, "
+    "reflections of new people, or duplicate copies of any person. Never fill empty space with people, even "
+    "when the camera moves or reveals more of the location. If the reference has no people, keep the background "
+    "empty of people for the entire scene. Only the authorized narrator may enter or exit as directed. "
+    "Within each scene, stay in one continuous shot in the original setting. Natural camera movement within "
+    "that setting is allowed. No cuts, jumps, scene changes, or replacement backgrounds. Develop the story "
+    "through subtle natural movement of the existing environment and the exact people already visible. "
+    "Those people remain silent and never interact with the narrator: no conversation, reactions, or exchanged looks."
+)
+
+STORY_PERFORMANCE_PORTRAIT = (
+    "The designated narrator with a portrait is the only allowed additional on-screen person. "
+    "Follow any supplied scene-specific appearance, position, entrance and exit directions. "
+    "If none are supplied, keep the narrator's presence natural and unobtrusive; no entrance or exit is required. "
+    "The original background continues uninterrupted before, during and after any narrator movement."
+)
+
+STORY_PERFORMANCE_GENERATION_RULE = (
+    "STORY PERFORMANCE — Use exactly one narrator from the user-selected cast throughout the story. "
+    "The narrator is the only voice and explains what unfolds, why it matters, and how it advances the story. "
+    "Let the background actions carry what the audience can already see. "
+    + STORY_PERFORMANCE_CONTINUITY + " "
+    + "If the narrator has a portrait, apply this on-screen rule: " + STORY_PERFORMANCE_PORTRAIT + " "
+    + "Without a portrait the narrator speaks in voice-over and never appears in the image."
+)
+
+
 # 每个方式一行说明（给界面蓝字 / 备注用）。
 _NOTES = {
-    "podcast": "播客：讲员（主持）和嘉宾讨论这个故事，不演故事；和故事对话不同。",
-    "story_speak": "故事对话：人物互相对话来讲故事；有讲员时讲员只做简短旁白。步数 0 = 按故事需要规划场景，1–6 = 固定场景数。",
-    "story_act": ("故事表演：人物只演不说、只有音效；有讲员 → 每一场都由讲员讲解"
-                  "（有肖像出镜，没有肖像是画外音）；没有讲员 → 没人说话。"),
+    "podcast": "播客：讲员和嘉宾讨论这个故事，不演故事。没括号的是说话，括号里是倾听时的反应。",
+    "story": "故事：人物又说话又做动作，都写在 speak_action。没括号是说话，括号是具体动作。actor 括号写这一场的状态：态度、配合基调的衣着和头发、神情、手脚怎么放着，不写具体动作。有讲员时讲员客串开场、过渡或收尾；只有人物时没有讲员。",
 }
 
 
@@ -210,15 +233,16 @@ def normalize(value) -> str:
     if text in _LEGACY_TEXT_TO_MODE:
         return _LEGACY_TEXT_TO_MODE[text]
     if re.fullmatch(r"[1-9] ?step story", text):
-        return "story_speak"
+        return "story"
     if "podcast" in text:
         return "podcast"
     if "counselor" in text or "主持人节目" in text or "主持人節目" in text:
-        return "story_act"
-    if "story act" in text or "story_act" in text:
-        return "story_act"
-    if "story only" in text or "story_only" in text or "story speak" in text or "story_speak" in text:
-        return "story_speak"
+        return "story"
+    if text in ("故事", "故事对话", "故事表演"):
+        return "story"
+    if "story act" in text or "story_act" in text or "story only" in text or "story_only" in text \
+            or "story speak" in text or "story_speak" in text:
+        return "story"
     return ""
 
 
@@ -246,11 +270,11 @@ def speaking_rule(value, host=HOST_NONE) -> str:
     if not key:
         return ""
     host = _host(host)
-    if key == "story_speak":
-        return _dialogue_speaking(host)
+    if key == "story":
+        return _story_speaking(host)
     if key == "podcast":
         return _podcast_speaking(host)
-    return _act_speaking(host)
+    return ""
 
 
 def performance_rule(value, host=HOST_NONE) -> str:
@@ -259,11 +283,11 @@ def performance_rule(value, host=HOST_NONE) -> str:
     if not key:
         return ""
     host = _host(host)
-    if key == "story_speak":
-        return _dialogue_performance(host)
+    if key == "story":
+        return _story_performance(host)
     if key == "podcast":
         return _podcast_performance(host)
-    return _act_performance(host)
+    return ""
 
 
 def note(value) -> str:
@@ -277,11 +301,11 @@ def scene_data_rule(value, host=HOST_NONE) -> str:
     host = _host(host)
     if not key or host == HOST_NONE:
         return ""
-    shown = ("The 讲员 has a 肖像, so ``visual`` shows the 讲员 on screen." if host == HOST_PORTRAIT else
-             "The 讲员 has no 肖像, so ``visual`` never shows the 讲员, and the video step plays the 讲员's lines as a voice-over.")
-    where = "in every scene" if key == "story_act" else "in every scene where the 讲员 speaks"
-    return ("Scene data: the 讲员 is listed first in ``actor`` (position 1), written H, a space, then the look, " + where
-            + ", and the 讲员's lines are marked ``<1>``. " + shown)
+    shown = ("The 讲员 has a 肖像, so the 讲员 may be placed in ``visual`` but the action stays in ``speak_action``."
+             if host == HOST_PORTRAIT else
+             "The 讲员 has no 肖像, so ``visual`` never shows the 讲员, and those lines are a voice-over.")
+    return ("Scene data: when the 讲员 has a turn, list the 讲员 in ``actor`` and mark those turns in ``speak_action``. "
+            "Parentheses in ``actor`` are appearance only. " + shown)
 
 
 def rules_block(value, host=HOST_NONE) -> str:

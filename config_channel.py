@@ -1018,6 +1018,8 @@ from utility import narration_modes as _narration_modes  # noqa: E402
 STEP_STORY_LABEL = "固定步数故事 (Step Story)"
 # t447u: 场景生成的三种节目方式（中文名；内部存值 podcast / story_speak / story_act 不变；t262: 主持人节目已并入故事表演）
 SERIES_STYLE_LABELS = dict(_narration_modes.MODES)
+SERIES_STYLE_LABELS["story_speak"] = SERIES_STYLE_LABELS["story"]  # 旧 key 查中文名
+SERIES_STYLE_LABELS["story_act"] = SERIES_STYLE_LABELS["story"]
 # 步数下拉：0 = 自由规划（旧故事对话），1–6 = 固定场景数（旧短故事）。新条目默认 0。
 STORY_STEPS_FREE = 0
 STORY_STEPS_MAX = 6
@@ -1257,12 +1259,11 @@ def canonical_prompt_label(label: str) -> str:
 
 
 def series_style_key(label: str) -> str:
-    """label（新旧都认）→ podcast / story_speak / story_act；不是这三种返回 ""。旧的主持人节目 / Counselor 读作 story_act。"""
-    want = canonical_prompt_label(label)
-    for key, lbl in SERIES_STYLE_LABELS.items():
-        if want == lbl:
-            return key
-    return ""
+    """label（新旧都认）→ podcast / story。故事对话、故事表演都是 story。"""
+    hit = _narration_modes.normalize(label)
+    if hit:
+        return hit
+    return _narration_modes.normalize(canonical_prompt_label(label))
 
 
 def is_step_story_label(label: str) -> bool:
@@ -1299,7 +1300,7 @@ def fixed_story_steps(label: str, params: dict | None = None) -> int:
     params = params or {}
     legacy = legacy_step_label(label or "")
     fly = is_step_story_label(label)
-    if not (fly or legacy or series_style_key(label) == "story_speak"):
+    if not (fly or legacy or series_style_key(label) == "story"):
         return 0
     raw = params.get("steps")
     if raw is None or str(raw).strip() == "":
@@ -1332,12 +1333,9 @@ def resolve_dynamic_scene_template(label: str, template: str, params: dict | Non
     host = scene_template_host_case(params)
     key = series_style_key(label)
     steps = fixed_story_steps(label, params)
-    if key == "story_speak" and steps:
-        return _narration_modes.with_rules_block(build_story_dialogue_steps(steps, host), "story_speak", host)
+    if key == "story" and steps:
+        return _narration_modes.with_rules_block(build_story_dialogue_steps(steps, host), "story", host)
     out = _resolve_dynamic_scene_template(label, template, params)
-    if key == "story_act" and template in STORY_ACT_TEMPLATES.values():
-        # 故事表演：三种讲员情况各有一份模板（没有「叙述场景」：有讲员就每一场都讲解）
-        out = _resolve_dynamic_scene_template(label, STORY_ACT_TEMPLATES[host], params)
     if key:
         return _narration_modes.with_rules_block(out, key, host)
     return out
@@ -1468,22 +1466,21 @@ STEP_STORY_NO_HOST_MARK = "There is NO 讲员, no narrator"
 # 固定步数的故事（故事对话 N 步 / FlyLink 固定步数故事）的「没有讲员」写法:只有故事人物对话,没有讲员 / 旁白 / 咨询师。
 # t266: 故事对话 N 步在人物栏里有讲员时用下面的 *_HOST 写法（讲员的开场 / 过渡 / 收尾写在这 N 场里）。
 STORY_SPEAK_CAST_RULES = """
-    ** Told as Series · Story Speak, like a film or a TV drama. ONLY the story people (人物) appear and speak. There is NO 讲员, no narrator, no host, no counselor, no storyteller, and no voice-over in any scene. If a 讲员 is listed anywhere else in this prompt, leave the 讲员 out.
-    ** The 人物 carry everything by talking: ``speaking`` is what they say aloud in the scene (usually two-way dialogue; one person alone may describe), and ``visual`` supports it. Meaning, insight, and any small turn toward hope come through what they say and do, never through an outside explaining voice.
-    ** ``actor``: only 人物, at most four, joined with " | ", never ";". Each is ``gender/age band/ethnicity/name``, e.g. ``woman/mature/chinese/林芳 | man/youth/chinese/小林``. Age band is kids, youth, teenager, mature, or senior; no age number. When the source is a picture or a PDF page, read the age band from how the person looks. The same person keeps the same id and age band in every scene. After each id add parentheses for this scene's emotion and action, e.g. ``woman/mature/chinese/林芳(低头,轻声)``; they must match ``visual``. Mood, gesture, and camera direction are not people.
-    ** ``speaking``: every line marked with <N>, N = that 人物's place in this scene's ``actor``, from 1. At most three speak; a fourth only appears. Never write <4>. There is no voiceover field.
+    ** Told as 故事. ONLY the story people (人物) appear. There is NO 讲员, no narrator, no host, and no voice-over. If a 讲员 is listed anywhere else in this prompt, leave the 讲员 out.
+    ** ``visual`` is only the place: background, light, a change of light, camera movement, and a scene change when the content needs one. Do not make the change violent. You may say where a person stands. Do not write action or expression in ``visual``.
+    ** ``speak_action`` holds every turn. No parentheses means that person speaks. Parentheses mean that person's action or expression and are not spoken. ``<N>`` is that person's place in ``actor``.
+    ** ``actor``: only 人物, at most four, joined with " | ", never ";". Each is ``gender/age band/ethnicity/name``, e.g. ``woman/mature/chinese/林芳 | man/youth/chinese/小林``. Age band is kids, youth, teenager, mature, or senior; no age number. When the source is a picture or a PDF page, read the age band from how the person looks. The same person keeps the same id and age band in every scene. After each id add parentheses for this scene's state, fitted to the tone: attitude, the clothes and hair that fit it, the look on the face, and how the hands and body rest. A joyful scene looks kept and smiling. A wretched scene looks untidy, hair messy, face fallen. Example: ``woman/mature/chinese/林芳(衣衫不整,散发,愁容,肩塌)``. Do not put a specific action there; that goes in ``speak_action``.
+    ** ``speak_action``: every turn marked with <N>, N = that 人物's place in this scene's ``actor``, from 1. At most three have turns; a fourth only appears. Never write <4>. There is no voiceover field.
     ** 自言自语: THAT character speaking to themselves — NOT a 讲员 / narrator / host. Mark it ``<Ns>`` (same N; s is a flag, not a new speaker). Self-talk may ONLY be the first utterance(s) or the last utterance(s) of that scene, never the middle and never both ends. Example: ``<1s> 我一直以为……<2> 你怎么了？<1> 没事。`` Interactive lines keep plain ``<N>``.
 """
 STORY_SPEAK_SPEAKING_FIELD = (
-    "The whole conversation in this scene, between the 人物 only (no narrator). Mark who speaks with <N>: "
-    "that person's place in actor, from 1. At most three people speak, so <N> is only 1, 2, or 3. "
-    "A fourth person in actor only appears. The same person continues until the next <N>. "
-    "If a line is that person's self-talk / inner monologue (not interactive), "
-    "mark it <Ns> (same person N; the letter s is not a new speaker). "
-    "Self-talk may ONLY be the first utterance(s) or the last utterance(s) of the scene, never the middle and never both ends. "
-    "Example: <1s> xxx。<2> xxx?<1> xxx。  or  <1> xxx。<2> xxx。<1s> xxx。 In {language}."
+    "Speech and action, 人物 only (no narrator). <N> is that person's place in actor, from 1. "
+    "No parentheses = spoken. Parentheses = action or expression, not spoken. "
+    "Example: <1> 爹，你看。<2> (瞪大眼，往后一退)<2> 这是怎么了？ "
+    "At most three people have turns. A fourth only appears. The same person continues until the next <N>. "
+    "Self-talk is <Ns> and may ONLY be the first or the last turn, never the middle and never both ends. In {language}."
 )
-STORY_SPEAK_ACTOR_FIELD = "woman/mature/chinese/林芳(低头,轻声) | man/youth/chinese/小林(不安,搓着手)"
+STORY_SPEAK_ACTOR_FIELD = "woman/mature/chinese/林芳(青布衫,圆脸) | man/youth/chinese/小林(青衫,短发)"
 
 
 COUNSELING_STORY_CORE = """
@@ -1519,14 +1516,14 @@ You are a psychological counselor and master of high-empathy storytelling.
 
 ## STEP 3 - (Json structure)
 """ + STORY_SPEAK_CAST_RULES + """
-    * Each scene has: caption (poetic, evocative title of the story & scene), visual (the story scene: the place and what the people do to each other; when they move or answer the picture may cut or change angle - write that here; no words painted on the image; all scenes express ONE story), speaking (the 人物 dialogue, poignant, daily-life language), actor.
+    * Each scene has: caption, visual (only the place: background, light, camera, a scene change when needed; no action), speak_action (speech with no parentheses, action inside parentheses), actor (parentheses are clothes and features, not action).
 
     like this (the story has ###STEP### scene (###STEP### json objects)) :
     [
         {{
             "caption": "Title in {language}.",
-            "visual": "the story scene, their interaction, and any cut or angle change. about ###LENGTH### {language} char. No on-image text.",
-            "speaking": """ + '"' + STORY_SPEAK_SPEAKING_FIELD + '"' + """,
+            "visual": "the place only: background, light, camera. about ###LENGTH### {language} char. No action. No on-image text.",
+            "speak_action": """ + '"' + STORY_SPEAK_SPEAKING_FIELD + '"' + """,
             "actor": """ + '"' + STORY_SPEAK_ACTOR_FIELD + '"' + """
         }}
     ]
@@ -1552,10 +1549,11 @@ INPUT
 # 旧短故事把讲员整个去掉；现在步数只决定「几场」，讲员的规则和步数 0（自由规划）的故事对话一致：
 # 人物栏里有讲员 → 讲员只做简短旁白（开场介绍 / 过渡 / 收尾，各 2 到 4 句），写在这 N 场里面，不另加场；没有讲员 → 用上面的没有讲员写法。
 STORY_SPEAK_CAST_RULES_HOST = """
-    ** Told as 故事对话, like a film or a TV drama. The story people (人物) carry the story by talking to each other. The 讲员 listed in the CAST of this prompt is the narrator only, with three jobs: a short introduction at the start, a brief transition where the story moves on, and a brief closing at the end, 2 to 4 sentences each. These narrator lines are written INSIDE the ###STEP### scenes, never as extra scenes: the first scene opens with the 讲员's introduction, the last scene ends with the 讲员's closing, and a transition goes into the scene where the story moves on (with one scene, the introduction and the closing are both in that scene). The 讲员 never takes over a story scene, never explains what the audience can already see, and is not a counselor.
-    ** The 人物 carry everything else by talking: ``speaking`` is what they say aloud in the scene (usually two-way dialogue; one person alone may describe), and ``visual`` supports it. Meaning, insight, and any small turn toward hope come through what they say and do, never through an outside explaining voice.
-    ** ``actor``: in a scene where the 讲员 speaks, the 讲员 is listed first (position 1), written as in the CAST (``H <look>``), then the 人物; in every other scene only 人物. At most four people in all, the 讲员 included, joined with " | ", never ";". Each 人物 is ``gender/age band/ethnicity/name``, e.g. ``woman/mature/chinese/林芳 | man/youth/chinese/小林``. Age band is kids, youth, teenager, mature, or senior; no age number. When the source is a picture or a PDF page, read the age band from how the person looks. The same person keeps the same id and age band in every scene. After each id add parentheses for this scene's emotion and action, e.g. ``woman/mature/chinese/林芳(低头,轻声)``; they must match ``visual``. Mood, gesture, and camera direction are not people.
-    ** ``speaking``: every line marked with <N>, N = that person's place in this scene's ``actor``, from 1; the 讲员's lines are marked <1>. At most three speak; a fourth only appears. Never write <4>. There is no voiceover field.
+    ** Told as 故事. The 人物 speak and act. The 讲员 in the CAST is only a guest: a short introduction, a brief transition, or a brief closing, inside the scenes, never extra scenes. The 讲员 does not take the 人物's lines.
+    ** ``visual`` is only the place: background, light, camera, and a scene change when needed. Do not write action there.
+    ** ``speak_action`` holds speech and action. No parentheses = spoken. Parentheses = action or expression, not spoken.
+    ** ``actor``: when the 讲员 has a turn, list the 讲员 as in the CAST (``H <look>``), then the 人物. Otherwise only 人物. At most four people. Each 人物 is ``gender/age band/ethnicity/name``. After each id, parentheses are clothes, hair, and features for finding this person in the picture, never an action. Example: ``woman/mature/chinese/林芳(青布衫,圆脸)``.
+    ** ``speak_action`` turns use <N>, that person's place in ``actor``. The 讲员's turns use the 讲员's number. At most three people have turns. Never write <4>.
     ** 自言自语: THAT character speaking to themselves — NOT the 讲员 / narrator / host. Mark it ``<Ns>`` (same N; s is a flag, not a new speaker). Self-talk may ONLY be the first utterance(s) or the last utterance(s) of that scene, never the middle and never both ends. Example: ``<1s> 我一直以为……<2> 你怎么了？<1> 没事。`` Interactive lines keep plain ``<N>``.
 """
 STORY_SPEAK_SPEAKING_FIELD_HOST = (
@@ -1569,8 +1567,8 @@ STORY_SPEAK_SPEAKING_FIELD_HOST = (
     "Example: <1> xxx。<2> xxx?<1> xxx。  or  <1s> xxx。<2> xxx。<1> xxx。 In {language}."
 )
 STORY_SPEAK_ACTOR_FIELD_HOST = (
-    "H <look from the CAST>(平静,面向镜头) | woman/mature/chinese/林芳(低头,轻声) | man/youth/chinese/小林(不安,搓着手)"
-    "  (leave the 讲员 entry out in a scene where the 讲员 does not speak)"
+    "H <look from the CAST>(布衫,束发) | woman/mature/chinese/林芳(青布衫,圆脸) | man/youth/chinese/小林(青衫,短发)"
+    "  (leave the 讲员 entry out in a scene where the 讲员 has no turn)"
 )
 
 
@@ -1616,7 +1614,7 @@ COUNSELING_STORY_SHORT = build_step_story(COUNSELING_STORY_CORE, 1)
 
 
 COUNSELING_SERIES_STORY_ONLY = """
-*** ROLE: Story program (Series · Story Speak), told like a film or a TV drama. The story is carried by the characters talking to each other: ``speaking`` is their dialogue, said aloud in the scene. ``visual`` supports it: the place, the action, and the emotion in the picture help express what is being said.
+*** ROLE: Story program. The story is carried by ``speak_action``. Text with no parentheses is spoken aloud. Text inside parentheses is that person's action or expression and is not spoken. ``visual`` is only the place: background, light, camera, and a scene change when the page needs one. Do not put a person's action in ``visual``. ``actor`` parentheses are that person's state in this scene, fitted to the scene's tone: attitude, the clothes and hair that fit it, the look on the face, and how the hands and body rest. Not a specific action.
     ** Read the analysis and choose ONE path.
     ** PATH A — one life, one relationship, one timeline. One episode.
     ** PATH B — two or more distinct situations. Each situation is one episode that can be played alone. Do not merge them into one couple.
@@ -1626,41 +1624,45 @@ COUNSELING_SERIES_STORY_ONLY = """
     {cast}
     ** When the CAST above lists people, use exactly those people, with exactly those looks, in ``actor``. Write each one as listed: ``H <look>`` or ``gender/age band/ethnicity/name``. Keep the order the user gave unless a rule below puts the 讲员 first.
     ** RELATIONSHIPS. Read gender, age band, ethnicity, and name of every listed person and decide who they are to each other before writing any scene. A girl or a teenage girl together with an adult man → daughter and father. A boy with an adult woman → son and mother. A boy and a girl of similar age → siblings or classmates. Two adults of opposite gender and similar age → usually a couple. A senior with a youth or a child → grandparent and grandchild. The same family name, or names that fit one family, strengthens a family tie. Fit the relationship to the story material when the material says more. Then build every scene, every line, and every action on that relationship: how they address each other, who protects whom, who argues with whom. Keep the same relationship in every scene.
-    ** PER-SCENE BEHAVIOR. In ``actor``, after every person's id, add one pair of parentheses saying what THIS person does in THIS scene: emotion, action, how they speak, enter, or leave. Example: ``H <look>(平静,面向镜头)`` or ``woman/mature/chinese/名字(焦虑,低头搓手)``. The parentheses are not part of the id; the picture is chosen from the id before them. Every visible person has them, and they must match ``visual``.
+    ** STATE IN ACTOR PARENTHESES. After every person's id in ``actor``, add parentheses for that person's state in THIS scene, fitted to the scene's tone. The parentheses are not part of the id.
+        * State: the attitude (cheerful, wretched, tense, at ease, eager, withdrawn), the clothes that fit it, the hair that fits it, the look on the face that fits it, and how the hands and body rest.
+        * Fit the tone. A joyful scene: a smiling face, clothes kept, hair neat, hands at rest. A wretched scene: an untidy robe, messy hair, a strained or fallen face, shoulders dropped.
+        * A resting posture is allowed (垂手, 肩塌). A specific action is not. Do not write 高举孩子, 手捧茶盘, 走进来, or 张开双臂. Those actions go in parentheses in ``speak_action``.
+        * The id stays the same in every scene. The parentheses may change when the tone changes. Same person, two tones: ``man/mature/chinese/甄士隐(方巾整齐,长衫整洁,笑意,垂手)`` and later ``man/mature/chinese/甄士隐(方巾歪斜,衣衫不整,散发,愁容,肩塌)``.
     ** WHO DOES WHAT, decided only by the CAST:
-        * The 人物 carry the story. Each story scene is a dramatized moment: they speak the scene's content to each other as dialogue, said aloud, not a summary, while they act, move, and react in the place where it happens, like a scene in a film or TV drama. What they do and how they look must fit and strengthen what they are saying.
+        * The 人物 carry the story in ``speak_action``. No parentheses = spoken. Parentheses = that person's specific action, not spoken. Example: ``<1> (把孩子举起)<1> 爹，你看。<2> (瞪大眼)<2> 这是怎么了？`` Do not put those actions in ``visual`` or in the ``actor`` parentheses. The ``actor`` parentheses hold the state, not the action.
         * The 讲员, when listed, is the narrator only: a short introduction and background at the start, brief transitions between parts or episodes, and a brief closing. 2 to 4 sentences each. The 讲员 never takes over a story scene and never explains what the audience can already see. A narrator-only scene has ``actor`` exactly ``H <look>`` and the lines marked ``<1>``.
         * Wherever the PATH sections below say "the host's lines", that is this 讲员, kept brief. Remedy explanations are kept short and the steps are shown by the 人物 acting them out.
         * No 讲员 in the CAST: the whole program is purely acted. No narrator, no voice-over. The opening, transitions, closing, and remedy are carried by the 人物 themselves (a line of dialogue, a gesture, a changed action), and by the caption.
         * The CAST always lists the story people (set with 人物设置). Use only them. Do not invent other story people, and do not change their looks.
-    ** List everyone visible, at most four people in all, the 讲员 included, using the CAST looks. There is no voiceover field. ``speaking`` holds every line, marked with ``<N>`` for that person's place in actor. Only the first three listed may speak. Never write <4>.
+    ** List everyone visible, at most four people in all, the 讲员 included, using the CAST looks. There is no voiceover field and no ``speaking`` field. ``speak_action`` holds every turn, marked with ``<N>`` for that person's place in actor. Only the first three listed have turns. Never write <4>. Parentheses after an id in ``actor`` are this scene's state, as STATE IN ACTOR PARENTHESES says.
     ** When a picture or a PDF page shows a person not in the CAST, the age band comes from the face and body: kids, youth, teenager, mature, or senior. Do not write a number. The same person keeps one age band.
 
 *** PATH A — one story. Its episode numbers follow the EPISODES block.
-    ** Start — 1 scene. Caption is the program title. The host's lines in speaking names the problem and enters this life. No remedy.
+    ** Start — 1 scene. Caption is the program title. The host's lines in speak_action names the problem and enters this life. No remedy.
     ** Story — 5 to 8 consecutive scenes. Same people. From how the life was, through the problem in detail, to where they are stuck.
-    ** End — 1 scene. The host's lines in speaking holds what we saw and leaves a question. No method yet.
+    ** End — 1 scene. The host's lines in speak_action holds what we saw and leaves a question. No method yet.
     ** Remedy — several scenes, in the episode the EPISODES block gives them.
-        * 2 to 3 scenes with the host's lines in speaking: take the problem apart, then the response, step by step.
+        * 2 to 3 scenes with the host's lines in speak_action: take the problem apart, then the response, step by step.
         * Then 2 to 3 scenes with the same people: one concrete step per scene, shown, not announced.
 
 *** PATH B — one episode per situation. Different people. Do not reuse the same spouse, home, and argument.
-    ** An episode is: start, full story, end. A cut between one episode's end scene and the next episode's start scene is allowed. The host's two lines in speaking are one continuous passage: the end does not say "next episode"; the start sounds like the next sentence.
+    ** An episode is: start, full story, end. A cut between one episode's end scene and the next episode's start scene is allowed. The host's two lines in speak_action are one continuous passage: the end does not say "next episode"; the start sounds like the next sentence.
     ** Start — 1 scene. Caption "第N集 · ". "episode": "N".
         * Episode 1: host names the shared problem, then the first way it shows up.
         * Later episodes: host picks up the question from the previous end, says this problem often has another face, and enters THIS life. No remedy. No plot recap.
     ** Story — 4 to 7 consecutive scenes. This case only, until they are stuck. "episode": "N".
     ** End — 1 scene. Caption "第N集 · 承接". "episode": "N".
-        * The host's lines in speaking: not a plot summary and not an answer. A question that points under the problem. No method. No "next time".
+        * The host's lines in speak_action: not a plot summary and not an answer. A question that points under the problem. No method. No "next time".
         * If another case follows, the last line can lead into the next start. If this is the last case, the question stays open for the remedy.
     ** Only after every case: remedy. Caption "方案 · ". its "episode" number comes from the EPISODES block.
-        * 2 to 3 scenes, the host's lines in speaking: unpack the shared problem across the lives just shown.
+        * 2 to 3 scenes, the host's lines in speak_action: unpack the shared problem across the lives just shown.
         * Then each response in its own short run. Say which episodes it fits. One may fit only some; another may fit all.
-        * When a response is shown in a life, 2 to 3 scenes with those people, one step per scene. The host's lines in speaking may be one short line, not a speech.
-        * Last scene: the host's lines in speaking, the conclusion. Do not retell the plots.
+        * When a response is shown in a life, 2 to 3 scenes with those people, one step per scene. The host's lines in speak_action may be one short line, not a speech.
+        * Last scene: the host's lines in speak_action, the conclusion. Do not retell the plots.
 
 *** RULES
-    ** visual: this scene's own story. The place, how these people relate, and what each person is doing. No on-image words. A cut or another angle when the picture should move. The actor parentheses say the same performance again, one person at a time. No DSM labels. Do not say 根, 根儿, or 病根.
+    ** visual: the place only. Background, light, camera, and where a person stands. No action, no expression, no on-image words. A gentle camera move or a scene change is allowed when this page holds more than one moment. A specific action goes in parentheses in ``speak_action``. The ``actor`` parentheses hold this scene's state (attitude, clothes, hair, the look on the face, how the hands and body rest), never that action. No DSM labels. Do not say 根, 根儿, or 病根.
     ** Inside a story run, in this order, shown in what people do: a concrete moment where the struggle is visible and the cause is not named; the same move repeating, and the price; one moment where that way of coping fails; then it becomes plain why they keep doing it. Do not fix it there.
     ** When the remedy returns to those people, echo that opening moment: a similar situation, a different response. One small step, not a cured life.
 
@@ -1672,9 +1674,9 @@ COUNSELING_SERIES_STORY_ONLY = """
     {{
         "episode": "1",
         "caption": "第1集 · title, or the program title on PATH A. In {language}.",
-        "visual": "This scene's story: the place, how the people relate, and what each person is doing. No on-image text. In {language}.",
-        "speaking": "The whole conversation in this scene. There is no voiceover field. Mark who speaks with <N>. N is that person's place in actor, from 1, in the written order. At most three people speak, so <N> is only 1, 2, or 3. The one narrator counts in that order when listed. A fourth person in actor only appears and does not speak. Never write <4>. If a line is self-talk monologue by a story person (not a narrator), mark it <Ns> (same person N; s is not a new speaker). Self-talk may ONLY be the first utterance(s) or the last utterance(s) of that scene, never the middle and never both ends. The same person continues until the next <N>. Example: <1> xxx, xxx。<2> xxx, xxx, xxx。<1> xxx。<3> xxx, xxx, xxx, xxx。 In {language}.",
-        "actor": "People in this picture, at most four altogether, counting the one narrator if this scene has one. Join with | only. No label in front of a 人物 (never 人物N： or 人物：); the 讲员 is written H, a space, then the look. The portrait id is woman or man / kids, youth, teenager, mature, or senior / chinese or english / name. No age number. Example id: woman/mature/chinese/封氏. After every id, parentheses for this scene only: woman/mature/chinese/封氏（情绪低，正在祷告） | man/youth/chinese/贾雨村（走向门口，神情严肃）. The parentheses are not part of the portrait. If the narrator is on camera, H {narrator}（怎么出镜、情绪、怎么讲） is position 1 and is not also a 人物."
+        "visual": "The place only: background, light, camera, where people stand. No action. No on-image text. In {language}.",
+        "speak_action": "Speech and action. No parentheses = spoken. Parentheses = action or expression, not spoken. <N> is that person's place in actor, from 1. At most three people have turns. Never write <4>. Example: <1> xxx。<2> (错愕)<2> xxx。 Self-talk is <Ns> and may ONLY be the first or the last turn. Do not use a field named speaking. In {language}.",
+        "actor": "People in this picture, at most four. Join with | only. No label in front of a 人物. The 讲员 is written H, a space, then the look. Id: woman or man / kids, youth, teenager, mature, or senior / chinese or english / name. Parentheses are this scene's state, fitted to the tone: attitude, clothes, hair, the look on the face, and how the hands and body rest. Not a specific action. Example, a wretched scene: woman/mature/chinese/封氏(髻散,衣衫不整,愁容,肩塌) | man/youth/chinese/贾雨村(方巾歪斜,青衫皱,神情紧). If the 讲员 is on camera, H {narrator}(衣服,发型,神情) is position 1."
     }}
 ]
 
@@ -1720,7 +1722,7 @@ _ACT_WHO = {
         "the scene before or after; the first scene also introduces the story, the last one closes it). The 讲员 never "
         "retells what the audience can already see, never acts the story out, and never joins the story.\n"
         "        * In every scene ``speaking`` holds only the 讲员's lines marked ``<1>``, and ``actor`` lists the 讲员 "
-        "first (position 1), then the 人物 who perform in this scene, each with performance parentheses. Every scene "
+        "as its only entry (position 1), with scene-specific parentheses when there are directions to convey. Every scene "
         "also has ``story_content``: what the 人物 act.\n"
         "        * ``visual`` shows the 讲员 on screen in the scene, apart from the 人物 (at the edge of the frame, in "
         "the foreground, or as a small inset) while the 人物 perform.\n"
@@ -1731,7 +1733,7 @@ _ACT_WHO = {
         "the scene before or after; the first scene also introduces the story, the last one closes it). The 讲员 never "
         "retells what the audience can already see, never acts the story out, and never joins the story.\n"
         "        * In every scene ``speaking`` holds only the 讲员's lines marked ``<1>``, and ``actor`` lists the 讲员 "
-        "first (position 1), then the 人物 who perform in this scene, each with performance parentheses. Every scene "
+        "as its only entry (position 1), with scene-specific parentheses when there are directions to convey. Every scene "
         "also has ``story_content``: what the 人物 act.\n"
         "        * The 讲员 has no portrait, so ``visual`` shows only the 人物 performing: never write the 讲员 into the "
         "picture. The 讲员 is listed first in ``actor`` only so that ``<1>`` has its speaker; the video step plays the "
@@ -1764,25 +1766,20 @@ def _story_act_template(speak: str, host: str = "none") -> str:
         '        "speaking": "The 讲员\'s explanation of THIS scene, marked <1>: 2 to 3 short sentences. In {language}.",\n'
         if has_host else ""
     )
-    if host == "portrait":
-        actor_doc = ("The 讲员 first (position 1), then the 人物 who perform in this scene, at most four people in all. "
-                     "Join with | only. No label in front of a 人物 (never 人物N： or 人物：); the 讲员 is written H, a space, then the look. The portrait id is woman or man / kids, youth, teenager, mature, or senior / "
-                     "chinese or english / name. After every id, parentheses with this person's performance in this "
-                     "scene: H {narrator}（站在画面边上，面向镜头，语气放轻） | woman/mature/chinese/封氏（低头，慢慢放下碗） | "
-                     "man/youth/chinese/阿明（转身走向门口）.")
-    elif host == "voiceover":
-        actor_doc = ("The 讲员 first (position 1, the voice only), then the 人物 who perform in this scene, at most four "
-                     "people in all. Join with | only. No label in front of a 人物 (never 人物N： or 人物：); the 讲员 is written H, a space, then the look. The portrait id is woman or man / kids, youth, teenager, mature, "
-                     "or senior / chinese or english / name. After every id, parentheses: for the 讲员 only the tone of "
-                     "the voice, for each 人物 this person's performance in this scene: H {narrator}（语气放轻） | "
-                     "woman/mature/chinese/封氏（低头，慢慢放下碗） | man/youth/chinese/阿明（转身走向门口）.")
+    if has_host:
+        actor_doc = (
+            "Exactly one entry, H {narrator}. Append optional scene directions in parentheses only when relevant. "
+            "With a portrait, follow any supplied position, entrance or exit; without one, use voice tone only. "
+            "Keep existing background people in visual and story_content, never in actor."
+        )
     else:
         actor_doc = ("People in this picture, at most four. Join with | only. No label in front of a 人物 (never 人物N： or 人物：); the 讲员 is written H, a space, then the look. The portrait id is woman or man / kids, "
                      "youth, teenager, mature, or senior / chinese or english / name. After every id, parentheses with "
                      "this person's performance in this scene: woman/mature/chinese/封氏（低头，慢慢放下碗） | "
                      "man/youth/chinese/阿明（转身走向门口）.")
     return (
-        "\n*** ROLE: Acted story program (Series · Story Act), told like a silent film. The story's main characters "
+        (_narration_modes.STORY_PERFORMANCE_GENERATION_RULE + "\n\n" if has_host else "")
+        + "\n*** ROLE: Acted story program (Series · Story Act), told like a silent film. The story's main characters "
         "(人物, one or several) ACT the story out and never speak on camera. The scenes carry sound effects only, "
         "never music.\n"
         + _ACT_CAST_CASE[host] + "\n"
@@ -1800,9 +1797,9 @@ def _story_act_template(speak: str, host: str = "none") -> str:
         + _ACT_WHO[host]
         + "        * The CAST always lists the story people (set with 人物设置). Use only them. Do not invent other story "
         "people, and do not change their looks.\n"
-        "    ** List everyone listed in ``actor`` using the CAST looks, at most four people in all"
-        + (", the 讲员 included" if has_host else "") + ".\n"
-        "    ** When a picture or a PDF page shows a person not in the CAST, the age band comes from the face and body: "
+        + ("    ** actor contains only the selected 讲员.\n" if has_host else
+           "    ** List up to four people in actor using their CAST looks.\n")
+        + "    ** When a picture or a PDF page shows a person not in the CAST, the age band comes from the face and body: "
         "kids, youth, teenager, mature, or senior. Do not write a number. The same person keeps one age band.\n\n"
         "*** PATH A — one story. Its episode numbers follow the EPISODES block.\n"
         "    ** Start — 1 scene. Caption is the program title. An establishing moment: the place and the people in their "
@@ -1825,7 +1822,7 @@ def _story_act_template(speak: str, host: str = "none") -> str:
         "emotion, and how it changes by the end. 2 to 5 short sentences in the present tense. No quoted speech, no "
         "\"he says\", no narration to the audience. Thoughts and feelings are shown through behavior (a hand that stops, "
         "a look away, a door left open).\n"
-        "    ** The actor parentheses say each person's performance in this scene, and must match ``story_content``.\n"
+        "    ** Optional actor parentheses give the narrator's scene directions without interrupting the background action.\n"
         "    ** SOUND. Every scene has sound effects only, never music: footsteps, a door, rain, dishes, breathing, street "
         "noise. End ``story_content`` with one short sentence that starts with 音效： and names this scene's sound "
         "effects. No music, no song, no score.\n"
@@ -1868,13 +1865,13 @@ COUNSELING_TALK_SCENES = """
     {cast}
     ** When the CAST above lists people, use exactly those people, with exactly those looks, in ``actor``. Write each one as listed: ``H <look>`` or ``gender/age band/ethnicity/name``. Keep the order the user gave unless a rule below puts the 讲员 first.
     ** RELATIONSHIPS. Read gender, age band, ethnicity, and name of every listed person and decide who they are to each other before writing any scene. A girl or a teenage girl together with an adult man → daughter and father. A boy with an adult woman → son and mother. A boy and a girl of similar age → siblings or classmates. Two adults of opposite gender and similar age → usually a couple. A senior with a youth or a child → grandparent and grandchild. The same family name, or names that fit one family, strengthens a family tie. Fit the relationship to the story material when the material says more. Then build every scene, every line, and every action on that relationship: how they address each other, who protects whom, who argues with whom. Keep the same relationship in every scene.
-    ** PER-SCENE BEHAVIOR. In ``actor``, after every person's id, add one pair of parentheses saying what THIS person does in THIS scene: emotion, action, how they speak, enter, or leave. Example: ``H <look>(平静,面向镜头)`` or ``woman/mature/chinese/名字(焦虑,低头搓手)``. The parentheses are not part of the id; the picture is chosen from the id before them. Every visible person has them, and they must match ``visual``.
+    ** APPEARANCE. In ``actor``, after every person's id, add parentheses for how to recognize this person in the picture: clothes, hair, features. Example: ``H <look>(布衫,束发)`` or ``woman/mature/chinese/名字(青布衫,圆脸)``. Never an action. The parentheses are not part of the id.
     ** WHO SPEAKS, decided only by the CAST:
         * 讲员 + exactly one 人物: a two-person podcast. The 讲员 is the host, the 人物 is the guest (嘉宾). They talk back and forth: question, reply, example, follow-up. ``actor`` is ``H <look> | <look>``, host first.
         * 讲员 + two or more 人物: the 讲员 hosts and the 人物 are several guests. Each guest gets turns. At most three people speak in one scene, host included; pick which guests join each scene. A fourth listed person may sit in the picture without a line. Never write <4>.
     ** The speakers are a third party. They talk ABOUT the people in the story. They never act out the story themselves, and the story's people never speak.
-    ** VISUALS SUPPORT THE WORDS. ``visual`` is always supporting information: it illustrates the story content being spoken in this scene (the place, the moment, the people of the story, what they do). Any people shown in the visual act silently: no lines, no lip-sync, only gesture, expression, and movement. The speakers may appear in the studio between illustrations, but the visual never carries the dialogue.
-    ** This is not 故事对话 or 故事表演: the host and the guest only discuss the story. They never play the story's people and never act it out.
+    ** ``visual`` is the place being discussed, or the studio: background, light, camera. Do not write the speakers' actions there. Actions of the speakers, if any, go in parentheses in ``speak_action`` and are not spoken.
+    ** This is not 故事: the host and the guest only discuss the story. They never play the story's people.
 
 *** HOW THE SERIES MOVES
     ** It is one podcast series about one subject. If the material has several parts, each part is one episode. If it is one subject, it is still episode 1 of a series, and the ending may leave a next question. The EPISODES block decides how the scenes group into episodes.
@@ -1905,9 +1902,9 @@ COUNSELING_TALK_SCENES = """
     {{
         "episode": "1",
         "caption": "Program title on scene 1. In {language}.",
-        "visual": "The story moment being talked about, its place and people acting silently; or the speakers in the studio. Any cut. No on-image text. In {language}.",
-        "speaking": "Every line in this scene, marked with <N> for the speaker's place in actor, from 1. At most three speakers. Never write <4>. Example: <1> xxx。<2> xxx, xxx。<1> xxx。 In {language}.",
-        "actor": "The speakers from the CAST, host first. Example: H woman/mature/chinese/秦 | man/mature/chinese/嘉宾."
+        "visual": "The place or the studio: background, light, camera. No action. No on-image text. In {language}.",
+        "speak_action": "Every turn. No parentheses = spoken. Parentheses = a listening reaction, not spoken. <N> is that person's place in actor. Example: <1> xxx。<2> (点头)<2> xxx。 In {language}.",
+        "actor": "The speakers from the CAST, host first. Parentheses are clothes and features. Example: H woman/mature/chinese/秦(布衫) | man/mature/chinese/嘉宾(青衫)."
     }}
 ]
 
@@ -1996,8 +1993,8 @@ You are a senior aviation-industry storyteller and low-altitude economy analyst.
         {{
             "episode": "1",
             "caption": "Title in {language}.",
-            "visual": "Operational scene with environment, equipment, people, action. About ###LENGTH### {language} chars. No on-image text.",
-            "speaking": """ + '"' + STORY_SPEAK_SPEAKING_FIELD + '"' + """,
+            "visual": "The place only: hangar, control room, light, camera. About ###LENGTH### {language} chars. No action. No on-image text.",
+            "speak_action": """ + '"' + STORY_SPEAK_SPEAKING_FIELD + '"' + """,
             "actor": """ + '"' + STORY_SPEAK_ACTOR_FIELD + '"' + """
         }}
     ]
@@ -2110,9 +2107,9 @@ COMIC_STRIP_SCENES = """
 *** HOST
     ** Host look for this run: {narrator}.
     ** The person who tells the story — 说书人, storyteller, or any third person outside the story explaining it — is this 讲员. Use {narrator} only. Do not invent a separate 说书人, and do not list 说书人 as 人物.
-    ** The host's lines in speaking only on the first scene and the last scene. Short: 2 to 4 sentences.
-    ** First scene: caption is the story title. The host's lines in speaking enters the story. No summary of the ending.
-    ** Last scene: the host's lines in speaking holds the ending. No new event.
+    ** The host's lines in speak_action only on the first scene and the last scene. Short: 2 to 4 sentences.
+    ** First scene: caption is the story title. The host's lines in speak_action enters the story. No summary of the ending.
+    ** Last scene: the host's lines in speak_action holds the ending. No new event.
     ** A host scene: the narrator is the only speaker. ``actor`` is exactly ``H {narrator}``. No 人物. Do not put mood, gesture, or camera direction in actor. The host's lines are in ``speaking``, marked ``<1>``.
     ** Story scenes: list everyone in the picture, at most four people in all, the one 讲员 included, each with gender, an age band, an ethnicity, and the name last, ``woman/mature/chinese/封氏``. Look at each person in the picture and set the age band from the face and body: kids, youth, teenager, mature, or senior. The words on the page rarely give an age. Do not write a number. A name, when the picture or the words give one, goes last. The same person keeps that age band in every scene. There is no voiceover field. ``speaking`` holds every line. ``<N>`` is that person's place in actor, from 1. At most three people speak, and the one 讲员 counts as one of those three. A fourth person only appears and does not speak. Never write <4>. Add ``H {narrator}`` where the narrator stands. If the narrator is presenting, 讲员 is position 1 and is not also a 人物.
 
@@ -2163,9 +2160,9 @@ COMIC_RESHAPE_SCENES = """
 *** HOST
     ** Host look for this run: {narrator}.
     ** The person who tells the story — 说书人, storyteller, or any third person outside the story explaining it — is this 讲员. Use {narrator} only. Do not invent a separate 说书人, and do not list 说书人 as 人物.
-    ** The host's lines in speaking only on the first scene and the last scene. Short: 2 to 4 sentences.
-    ** First scene: caption is the story title. The host's lines in speaking enters the story. No summary of the ending.
-    ** Last scene: the host's lines in speaking holds the ending. No new event.
+    ** The host's lines in speak_action only on the first scene and the last scene. Short: 2 to 4 sentences.
+    ** First scene: caption is the story title. The host's lines in speak_action enters the story. No summary of the ending.
+    ** Last scene: the host's lines in speak_action holds the ending. No new event.
     ** Do not add a host scene that is not already holding the open or the close.
     ** A host scene: the narrator is the only speaker. ``actor`` is exactly ``H {narrator}``. No 人物. Do not put mood, gesture, or camera direction in actor. The host's lines are in ``speaking``, marked ``<1>``.
     ** Story scenes: list everyone in the picture, at most four people in all, the one 讲员 included, each with gender, an age band, an ethnicity, and the name last, ``woman/mature/chinese/封氏``. Look at each person in the picture and set the age band from the face and body: kids, youth, teenager, mature, or senior. The words on the page rarely give an age. Do not write a number. A name, when the picture or the words give one, goes last. The same person keeps that age band in every scene. There is no voiceover field. ``speaking`` holds every line. ``<N>`` is that person's place in actor, from 1. At most three people speak, and the one 讲员 counts as one of those three. A fourth person only appears and does not speak. Never write <4>. Add ``H {narrator}`` where the narrator stands. If the narrator is presenting, 讲员 is position 1 and is not also a 人物.
@@ -2215,9 +2212,9 @@ COMIC_EXPAND_SCENES = """
 *** HOST
     ** Host look for this run: {narrator}.
     ** The person who tells the story — 说书人, storyteller, or any third person outside the story explaining it — is this 讲员. Use {narrator} only. Do not invent a separate 说书人, and do not list 说书人 as 人物.
-    ** The host's lines in speaking only on the first scene and the last scene. Short: 2 to 4 sentences.
-    ** First scene: caption is the story title. The host's lines in speaking enters the story. No summary of the ending.
-    ** Last scene: the host's lines in speaking holds the ending. No new event.
+    ** The host's lines in speak_action only on the first scene and the last scene. Short: 2 to 4 sentences.
+    ** First scene: caption is the story title. The host's lines in speak_action enters the story. No summary of the ending.
+    ** Last scene: the host's lines in speak_action holds the ending. No new event.
     ** A host scene: the narrator is the only speaker. ``actor`` is exactly ``H {narrator}``. No 人物. Do not put mood, gesture, or camera direction in actor. The host's lines are in ``speaking``, marked ``<1>``.
     ** Story scenes: list everyone in the picture, at most four people in all, the one 讲员 included, each with gender, an age band, an ethnicity, and the name last, ``woman/mature/chinese/封氏``. Look at each person in the picture and set the age band from the face and body: kids, youth, teenager, mature, or senior. The words on the page rarely give an age. Do not write a number. A name, when the picture or the words give one, goes last. The same person keeps that age band in every scene. There is no voiceover field. ``speaking`` holds every line. ``<N>`` is that person's place in actor, from 1. At most three people speak, and the one 讲员 counts as one of those three. A fourth person only appears and does not speak. Never write <4>. Add ``H {narrator}`` where the narrator stands. If the narrator is presenting, 讲员 is position 1 and is not also a 人物.
 
@@ -2266,9 +2263,9 @@ _COMIC_CONDENSE_SCENES = """
 *** HOST
     ** Host look for this run: {narrator}.
     ** The person who tells the story — 说书人, storyteller, or any third person outside the story explaining it — is this 讲员. Use {narrator} only. Do not invent a separate 说书人, and do not list 说书人 as 人物.
-    ** The host's lines in speaking only on the first scene and the last scene. Short: 2 to 4 sentences.
-    ** First scene: caption is the story title. The host's lines in speaking enters the story. No summary of the ending.
-    ** Last scene: the host's lines in speaking holds the ending. No new event.
+    ** The host's lines in speak_action only on the first scene and the last scene. Short: 2 to 4 sentences.
+    ** First scene: caption is the story title. The host's lines in speak_action enters the story. No summary of the ending.
+    ** Last scene: the host's lines in speak_action holds the ending. No new event.
     ** A host scene: the narrator is the only speaker. ``actor`` is exactly ``H {narrator}``. No 人物. Do not put mood, gesture, or camera direction in actor. The host's lines are in ``speaking``, marked ``<1>``.
     ** Story scenes: list everyone in the picture, at most four people in all, the one 讲员 included, each with gender, an age band, an ethnicity, and the name last, ``woman/mature/chinese/封氏``. Look at each person in the picture and set the age band from the face and body: kids, youth, teenager, mature, or senior. The words on the page rarely give an age. Do not write a number. A name, when the picture or the words give one, goes last. The same person keeps that age band in every scene. There is no voiceover field. ``speaking`` holds every line. ``<N>`` is that person's place in actor, from 1. At most three people speak, and the one 讲员 counts as one of those three. A fourth person only appears and does not speak. Never write <4>. Add ``H {narrator}`` where the narrator stands. If the narrator is presenting, 讲员 is position 1 and is not also a 人物.
 

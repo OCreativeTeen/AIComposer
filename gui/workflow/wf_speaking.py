@@ -25,14 +25,14 @@ class SpeakingMixin:
         record = cls._timing_record(scene)
         if record is None:
             return None
-        if (record.get("text") or "").strip() != (scene.get("speaking") or "").strip():
+        if (record.get("text") or "").strip() != (scene.get("speak_action") or "").strip():
             return None
         return record["sections"]
 
     @staticmethod
     def _store_timing(scene, sections: list, text: str | None = None) -> None:
         """写入时间记录。text 不给就用现在的 speaking。"""
-        stamp = scene.get("speaking") if text is None else text
+        stamp = scene.get("speak_action") if text is None else text
         scene["speaking_timing"] = {"text": (stamp or "").strip(), "sections": sections}
 
     def _stamp_timing_duration(self, scene, duration: float | None = None) -> None:
@@ -150,7 +150,7 @@ class SpeakingMixin:
         if len(collapsed) >= len(parts):
             return (original or "").strip()
         text = "".join(f"<{speaker}> {body}" for speaker, body in collapsed)
-        scene["speaking"] = text
+        scene["speak_action"] = text
         current = None
         if getattr(self, "workflow", None):
             current = self.workflow.get_scene_by_index(self.current_scene_index)
@@ -249,7 +249,7 @@ class SpeakingMixin:
             except (TypeError, ValueError):
                 continue
         speaking = self._speaking_from_sections(cleaned)
-        scene["speaking"] = speaking
+        scene["speak_action"] = speaking
         self._store_timing(scene, cleaned, speaking)
         for key in ("speaking_start", "speaking_end", "voiceover_start", "voiceover_end"):
             scene.pop(key, None)
@@ -403,7 +403,7 @@ class SpeakingMixin:
                 project_manager.store_speaking_box_text(scene, widget.get("1.0", tk.END))
             except tk.TclError:
                 pass
-        text = (scene.get("speaking") or "").strip()
+        text = (scene.get("speak_action") or "").strip()
         duration = self._clip_duration(scene)
         if duration <= 0 or not text:
             messagebox.showinfo("重置", "这一场没有声音或讲稿。", parent=self.root)
@@ -439,7 +439,7 @@ class SpeakingMixin:
         """按这场讲稿的字数，对照现在的声音长短，重新写下每段时间。相邻又是同一个人的，合成一段。"""
         if not isinstance(scene, dict):
             return None
-        text = self._apply_collapsed_speaking(scene, (scene.get("speaking") or "").strip())
+        text = self._apply_collapsed_speaking(scene, (scene.get("speak_action") or "").strip())
         duration = float(self._clip_duration(scene) or 0.0)
         path = self._speech_media_path(scene)
         if not text or duration <= 0 or not path:
@@ -468,16 +468,16 @@ class SpeakingMixin:
         return timing
 
     def _attach_sections_to_neighbor(self, neighbor, moved, where: str, old_len: float, moved_len: float) -> None:
-        text = (neighbor.get("speaking") or "").strip()
+        text = (neighbor.get("speak_action") or "").strip()
         stored = self._timing_sections(neighbor)
         has_record = stored is not None
         if not has_record:
             piece = self._speaking_from_sections(moved)
             if piece:
                 if where == "head":
-                    neighbor["speaking"] = (text + piece).strip()
+                    neighbor["speak_action"] = (text + piece).strip()
                 else:
-                    neighbor["speaking"] = (piece + text).strip()
+                    neighbor["speak_action"] = (piece + text).strip()
             neighbor.pop("speaking_timing", None)
             return
         existing = self._sections_from_stored(stored, text)
@@ -713,8 +713,8 @@ class SpeakingMixin:
         if not scene or not nxt:
             return "break"
         head_kept = self.scene_speaking.get("1.0", ins)
-        scene["speaking"] = head_kept
-        nxt["speaking"] = self._speaking_join_moved_then_next(tail, nxt.get("speaking") or "")
+        scene["speak_action"] = head_kept
+        nxt["speak_action"] = self._speaking_join_moved_then_next(tail, nxt.get("speak_action") or "")
         self.workflow.save_scenes_to_json()
         self.refresh_gui_scenes()
         return "break"
@@ -739,8 +739,8 @@ class SpeakingMixin:
         if not scene or not prev:
             return "break"
         tail_kept = self.scene_speaking.get(ins, "end-1c")
-        scene["speaking"] = tail_kept
-        prev["speaking"] = self._speaking_join_prev_then_moved(prev.get("speaking") or "", head)
+        scene["speak_action"] = tail_kept
+        prev["speak_action"] = self._speaking_join_prev_then_moved(prev.get("speak_action") or "", head)
         self.workflow.save_scenes_to_json()
         self.refresh_gui_scenes()
         return "break"
@@ -787,9 +787,9 @@ class SpeakingMixin:
             parent=self.root,
         ):
             return "break"
-        current["speaking"] = self._speaking_join_prev_then_moved(
-            current.get("speaking") or "",
-            nxt.get("speaking") or "",
+        current["speak_action"] = self._speaking_join_prev_then_moved(
+            current.get("speak_action") or "",
+            nxt.get("speak_action") or "",
         )
         self.workflow.release_scene_page_png(nxt)
         self.workflow.scenes.pop(self.current_scene_index + 1)

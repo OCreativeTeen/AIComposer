@@ -567,12 +567,17 @@ class StoryActorPanel(ttk.Frame):
                 folder = self._person_dir() or ""
             except Exception:  # noqa: BLE001
                 folder = ""
-        return folder or os.path.join(config.AVATAR_PATH, "story")
+        return folder or os.path.join(self.channel_avatar_dir() or config.channel_avatar_library(), "story")
 
     def portrait_path(self, row: dict) -> str:
         body = project_manager.split_actor_motion((row.get("body") or "").strip())[0]
         if not body or project_manager.actor_is_absent(body):
             return ""
+        from utility.content_pdf import find_actor_portrait_in
+
+        local = find_actor_portrait_in(self._person_folder(), portrait_stem(body), self._style_now(), local_first=True)
+        if local:
+            return local
         if row.get("role") == "host":
             names = [body]
             bits = [p for p in body.split("/") if p]
@@ -592,15 +597,18 @@ class StoryActorPanel(ttk.Frame):
         return ""
 
     def portrait_choices(self, row: dict, own: str) -> tuple:
-        if row.get("role") == "host":
-            return [], ""
-        from utility.portrait_candidates import library_candidates
+        from utility.portrait_candidates import project_candidates
 
-        token = config.visual_style_token(self._style_now())
-        paths, label = library_candidates(config.AVATAR_PATH, token, row.get("body") or "",
-                                          channel_root=self.channel_avatar_dir())
-        own_key = os.path.normcase(os.path.abspath(own)) if own else ""
-        return [p for p in paths if os.path.normcase(os.path.abspath(p)) != own_key], label
+        paths = project_candidates(self._person_folder(), config.visual_style_token(self._style_now()),
+                                   exclude=[own], body=row.get("body") or "")
+        return paths, "本故事肖像"
+
+    def library_portrait_choices(self, row: dict, own: str) -> tuple:
+        from utility.portrait_candidates import channel_style_candidates
+
+        return channel_style_candidates(self.channel_avatar_dir() or config.channel_avatar_library(),
+                                        config.visual_style_token(self._style_now()),
+                                        row.get("body") or "", exclude=[own])
 
     def library_dest(self, row: dict) -> str:
         """t281: 「生成肖像」存的地方 = 频道的肖像库 program/<频道>/avatar/<画面风格>/<性别_年龄_族裔_名字>.png
@@ -613,7 +621,7 @@ class StoryActorPanel(ttk.Frame):
         if not stem:
             return ""
         token = config.visual_style_token(self._style_now()) or ""
-        root = self.channel_avatar_dir() or config.AVATAR_PATH
+        root = self.channel_avatar_dir() or config.channel_avatar_library()
         folder = (match_style_folder(root, token) or token) if token else ""
         return os.path.join(root, folder, stem + ".png") if folder else os.path.join(root, stem + ".png")
 
@@ -622,11 +630,7 @@ class StoryActorPanel(ttk.Frame):
         stem = portrait_stem(body)
         if not stem:
             return ""
-        if row.get("role") == "host":
-            folder = config.avatar_style_dest_dir(self._style_now())
-        else:
-            folder = self._person_folder()
-        return os.path.join(folder, stem + ".png")
+        return os.path.join(self._person_folder(), stem + ".png")
 
     def paste_portrait(self, row: dict, parent=None) -> bool:
         """剪贴板里的图存成这一位的形象图。原来有图先改名备份（同 wf_actors）。"""
@@ -854,8 +858,10 @@ class ActorEditDialog(tk.Toplevel):
         ttk.Button(self.btns, text="确认", command=self._ok).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(self.btns, text="取消", command=self.destroy).pack(side=tk.LEFT)
 
-        self.img_lbl.bind("<Button-1>", lambda _e: self.browser.step(1))
-        self.img_lbl.bind("<Button-3>", lambda _e: self.browser.step(-1))
+        self.img_lbl.bind("<Button-1>", lambda _e: self._step(1))
+        self.img_lbl.bind("<Button-3>", lambda _e: self._step(-1))
+        self.bind("<Control-Alt-Left>", lambda _e: self._step(-1, library=True))
+        self.bind("<Control-Alt-Right>", lambda _e: self._step(1, library=True))
         self.bind("<Alt-Left>", lambda _e: self._step(-1))
         self.bind("<Alt-Right>", lambda _e: self._step(1))
         self.bind("<Control-Left>", lambda _e: self._step_person(-1))
@@ -873,8 +879,10 @@ class ActorEditDialog(tk.Toplevel):
         self.grab_set()
         self.focus_set()
 
-    def _step(self, delta: int) -> str:
-        self.browser.step(delta)  # 没有候选图就什么都不做
+    def _step(self, delta: int, library: bool = False) -> str:
+        choices = self.panel.library_portrait_choices if library else self.panel.portrait_choices
+        candidates, source = choices(self._row(), self.browser.current)
+        self.browser.step_from(delta, candidates, source, library=library)
         return "break"
 
     def _step_person(self, delta: int) -> str:
@@ -924,11 +932,10 @@ class ActorEditDialog(tk.Toplevel):
             w.pack_forget()
         if self.role_var.get() == "host":
             self.host_frm.pack(pady=(0, 6))
-            self.hint_var.set("Ctrl+左／右切换讲员。讲员的形象在 D:\\AI_MEDIA\\avatar\\<风格>\\ 里按音色表名字固定；Ctrl+V 可以换图。")
+            self.hint_var.set("Alt+←／→ 本故事 · Ctrl+Alt+←／→ 频道同画风图库\nCtrl+←／→ 换讲员 · Ctrl+V 贴图 · 确认保存")
         else:
             self.person_frm.pack(pady=(0, 6))
-            self.hint_var.set("Ctrl+左／右切换现有人物。Alt+左／右翻 D:\\AI_MEDIA\\avatar\\<画面风格>\\ 里的图（不换人），「用这张」或确认 = 设为这一位的形象图；"
-                              "原来的改名 .bak 备份。Ctrl+V 贴图。")
+            self.hint_var.set("Alt+←／→ 本故事 · Ctrl+Alt+←／→ 频道同画风图库\nCtrl+←／→ 换人物 · Ctrl+V 贴图 · 确认保存")
         self.voice_frm.pack(pady=(4, 6))
         if self.role_var.get() == "person":
             self.fyi_frm.pack(fill=tk.X, padx=18, pady=(0, 6))
@@ -957,7 +964,7 @@ class ActorEditDialog(tk.Toplevel):
     def _use_picked(self) -> bool:
         src = self.browser.picked()
         row = self._row()
-        if not src or row.get("role") == "host":
+        if not src:
             return False
         dest = self.panel.portrait_dest(row)
         if not dest:
@@ -1090,18 +1097,17 @@ class ActorEditDialog(tk.Toplevel):
         if not (row.get("body") or "").strip():
             messagebox.showwarning("人物", "先选 / 填好这一位。", parent=self)
             return
-        if row["role"] == "person":
-            if self.browser.picked():
-                if not self._use_picked():
-                    return
-            elif self._person_portrait:
-                from utility.portrait_candidates import apply_portrait_choice
+        if self.browser.picked():
+            if not self._use_picked():
+                return
+        elif row["role"] == "person" and self._person_portrait:
+            from utility.portrait_candidates import apply_portrait_choice
 
-                try:
-                    apply_portrait_choice(self._person_portrait, self.panel.portrait_dest(row))
-                except OSError as exc:
-                    messagebox.showerror("形象图", f"保存肖像失败：{exc}", parent=self)
-                    return
+            try:
+                apply_portrait_choice(self._person_portrait, self.panel.portrait_dest(row))
+            except OSError as exc:
+                messagebox.showerror("形象图", f"保存肖像失败：{exc}", parent=self)
+                return
         self._save_voice(row)
         self.destroy()
         self.on_done(row)

@@ -119,8 +119,10 @@ class PortraitBrowser:
         self.source = ""
         self.pos = -1
         self.empty_text = "没有头像"
+        self.shortcut = "Alt+←／→"
 
     def reset(self, current: str, candidates=(), source: str = "", empty_text: str = "没有头像") -> None:
+        self.shortcut = "Alt+←／→"
         self.current = current or ""
         self.items = [p for p in (candidates or []) if p]
         self.source = source or ""
@@ -137,6 +139,16 @@ class PortraitBrowser:
         self.show()
         return True
 
+    def step_from(self, delta: int, candidates, source: str, *, library: bool = False) -> bool:
+        items = [path for path in candidates if path]
+        if self.source != source or self.items != items:
+            self.items, self.source, self.pos = items, source, -1
+        self.shortcut = "Ctrl+Alt+←／→" if library else "Alt+←／→"
+        if not self.step(delta):
+            self.show()
+            return False
+        return True
+
     def picked(self) -> str:
         """正在看的候选图（不是现在的肖像）；没有返回 ""。"""
         return self.items[self.pos] if 0 <= self.pos < len(self.items) else ""
@@ -144,7 +156,7 @@ class PortraitBrowser:
     def show(self) -> None:
         path = self.picked() or (self.current if self.pos < 0 else "")
         n = len(self.items)
-        more = f"    Alt+←／→ 翻 {n} 张候选（{self.source}）" if n else "    （没有候选图）"
+        more = f"    {self.shortcut} 翻 {n} 张候选（{self.source}）" if n else "    （没有候选图）"
         if self.pos < 0:
             text = ("现在的肖像：" + os.path.basename(self.current)) if self.current else self.empty_text
             self.caption.set(text + more)

@@ -1,7 +1,7 @@
-"""t190u: MiniMax 双机（t194u: 5070Ti @ .36 + 5060 @ .30）。
+"""MiniMax 双机：5070Ti @ 192.168.1.36 + 5060 @ 192.168.1.185。
 
-单场「提交」：轮流用两台，上次用过的那台排后面；挑中的那台忙（/queue 里有任务）或连不上就换另一台，
-都忙就挑排队最少的。全集提交：每台能连上的机器一个工人，从同一个队列里拿场景，先做完的接下一场；
+不同的场固定轮流，不管哪台排队更多。一场只分给一台：音频太长拆开的几段、失败后的再试，
+都留在这一台，不换到另一台。全集里每台一个工人，只做分给自己的场，两台同时做。
 生成、下载在工人线程里，导入（原声 · Clip · 替换）通过 post 回主线程、一场一场地做。
 """
 import os
@@ -56,33 +56,46 @@ def probe_servers(keys=None, timeout: float = 4.0) -> dict:
     return {k: out.get(k) for k in keys}
 
 
-def choose_server(loads: dict, last: str = "") -> str:
-    """上次没用的那台优先；它忙就用空闲的；都忙挑任务最少的；都连不上返回 ''。"""
-    up = [k for k, v in loads.items() if v is not None]
-    if not up:
+def rotate_key(servers, last: str = "", index: int = 0) -> str:
+    """从上次用过的下一台开始，按顺序取第 index 台。servers 为空返回 ''。"""
+    servers = [k for k in servers if k]
+    if not servers:
         return ""
-    order = sorted(up, key=lambda k: k == last)
-    for k in order:
-        if loads[k] == 0:
-            return k
-    return min(order, key=lambda k: loads[k])
+    start = (servers.index(last) + 1) % len(servers) if last in servers else 0
+    return servers[(start + int(index)) % len(servers)]
+
+
+def choose_server(loads: dict, last: str = "") -> str:
+    """固定轮流：上次用过的下一台。排队多少不影响。连不上的跳过。都连不上返回 ''。"""
+    return rotate_key([k for k, v in loads.items() if v is not None], last, 0)
+
+
+def last_server() -> str:
+    try:
+        return config.minimax_variant_key(config.load_yt_tools_prefs().get(_PREF_LAST) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def remember_last(key: str) -> None:
+    if not key:
+        return
+    try:
+        config.save_yt_tools_prefs({_PREF_LAST: key})
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ 双机上次用的机器没有记下：{exc}")
 
 
 def pick_dual_server(status=None) -> str:
+    """下一场用上次的另一台。这一场拆开的几段不要再调，调用方把返回的 key 留住。"""
     with _pick_lock:
-        try:
-            last = config.minimax_variant_key(config.load_yt_tools_prefs().get(_PREF_LAST) or "")  # t194u: 旧键迁移
-        except Exception:  # noqa: BLE001
-            last = ""
+        last = last_server()
         loads = probe_servers()
         key = choose_server(loads, last)
         if not key:
             raise RuntimeError("MiniMax 双机：两台 ComfyUI 都连不上（"
                                + "、".join(server_label(k) for k in loads) + "）")
-        try:
-            config.save_yt_tools_prefs({_PREF_LAST: key})
-        except Exception as exc:  # noqa: BLE001
-            print(f"⚠️ 双机上次用的机器没有记下：{exc}")
+        remember_last(key)
         msg = "MiniMax 双机：用 " + server_label(key) + "（" + "，".join(
             f"{server_label(k)} {'连不上' if v is None else f'{v} 个任务'}" for k, v in loads.items()) + "）"
         print("🎬 " + msg)
@@ -108,8 +121,11 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
 
     extra = dict(extra or {})
     _st = status if callable(status) else (lambda m: print("🎬 " + str(m)))
+    pinned = str(extra.get("minimax_server") or "").strip()
     if server_key:
         key = server_key
+    elif pinned in config.MINIMAX_VARIANTS:
+        key = pinned  # 这一场已经分好机器：拆开的几段都用它，不再轮流
     elif str(backend or "").strip().lower() == DUAL_KEY:
         key = pick_dual_server(_st)
     else:
@@ -124,17 +140,17 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
     _imgs = [p for p in (image_paths or []) if p] if isinstance(image_paths, (list, tuple)) else []
     if not image_path and _imgs:
         image_path = _imgs[0]
-    _last = _imgs[1] if extra.get("frames") == "two" and len(_imgs) > 1 else None
-    # t216u/t395u: 参考图工作流（只剩 8 步快速 / Pika 6 步；旧的 i2v / r2v / 没选 = 8 步快速），
-    # 起始图后面的图是人物肖像（t392u：只有场景图里没有的人，最多 8 张）
+    _two = extra.get("frames") == "two" and len(_imgs) > 1
+    _last = _imgs[1] if _two else None
+    # 有尾帧时：图1 首帧、图2 尾帧、图3 起是人物肖像。没有尾帧时：图1 首帧、图2 起是人物肖像。
     _refs = None
     _wf_choice = str(extra.get("h3_workflow") or "")
     if _sdp.minimax_workflow_for(_wf_choice):  # t395u: 总是 r2v_fast8 / r2v_pika6
         v = dict(v)
         v["workflow"] = _sdp.minimax_workflow_for(_wf_choice)
-        if extra.get("frames") != "two":
-            _n = int(extra.get("portrait_refs") or 0)
-            _refs = list(_imgs[1:1 + _n])[: _sdp.R2V_MAX_REFS - 1]
+        _n = int(extra.get("portrait_refs") or 0)
+        _off = 2 if _two else 1
+        _refs = list(_imgs[_off:_off + _n])[: _sdp.R2V_MAX_REFS - _off]
     _audio = str(extra.get("scene_audio") or "").strip() or None
     _adur = _sdp.h3_audio_seconds(_audio) if _audio and os.path.isfile(_audio) else 0.0
     _w, _h, _why = _sdp.minimax_size_for(str(extra.get("orientation") or "landscape"), _secs, bool(_audio), _adur)
@@ -186,10 +202,11 @@ def is_unreachable(exc) -> bool:
 
 
 class DualRunner:
-    """全集双机调度。job = {"i", "label", "scene", "prompt", "images", "extra"}。
+    """全集双机调度。job 要带 server（这一场分到的机器）。工人只拿自己的场。
 
     generate(job, key, status) → 路径（工人线程里跑）；post(fn) 把 fn 放回主线程；
     importer(scene, path, cb(ok, why)) 在主线程里调、一次只导一场；log(msg) / finish(results) 在主线程里调。
+    失败只在同一台再试一次，不改分到另一台。
     """
 
     def __init__(self, servers, generate, post, importer, log, finish, should_stop=None, retry=True):
@@ -258,14 +275,15 @@ class DualRunner:
 
     # ---- 工人线程 ----
     def _take(self, key):
+        """只拿分给这台的场。另一台空着也不把别人的场拿过来。"""
         with self.cv:
             while True:
                 for j in list(self.q):
-                    if key not in j["tried"]:
+                    if j.get("server") == key:
                         self.q.remove(j)
                         self.busy += 1
                         return j
-                if self.closed and not self.q and self.busy == 0:
+                if self.closed and not any(j.get("server") == key for j in self.q):
                     return None
                 self.cv.wait(0.5)
 
@@ -312,10 +330,11 @@ class DualRunner:
             if not (path and os.path.isfile(str(path))):
                 raise RuntimeError("没有拿到视频文件")
         except Exception as exc:  # noqa: BLE001
-            j["tried"].append(key)
-            others = [k for k in self.servers if k not in j["tried"]]
-            if self.retry and others and not self.should_stop():
-                self._say(f"⚠️ {lab} 在 {sv} 失败（{exc}），换 {server_label(others[0])} 再试一次")
+            n = int(j.get("retries") or 0)
+            if self.retry and n < 1 and not self.should_stop():
+                j["retries"] = n + 1
+                j.setdefault("tried", []).append(key)
+                self._say(f"⚠️ {lab} 在 {sv} 失败（{exc}），仍在这台再试一次")
                 with self.cv:
                     self.q.appendleft(j)
                     self.cv.notify_all()

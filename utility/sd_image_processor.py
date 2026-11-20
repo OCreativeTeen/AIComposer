@@ -1231,23 +1231,33 @@ def _build_minimax_h3_r2v(wf, *, image_name, prompt, seconds, width, height, see
         wf[str(nid[0])] = node
         return str(nid[0])
 
-    names = [image_name] + list(ref_image_names or [])
+    names = [image_name]
+    titles = ["scene (first frame) <Picture 1>"]
+    if last_image_name:
+        names.append(last_image_name)
+        titles.append("closing frame <Picture 2>")
+    for i, nm in enumerate(ref_image_names or [], 1):
+        names.append(nm)
+        titles.append(f"portrait <Picture {len(names)}>")
     if len(names) > R2V_MAX_REFS:
         print(f"[ComfyUI H3] 参考图 {len(names)} 张，只用前 {R2V_MAX_REFS} 张")
         names = names[:R2V_MAX_REFS]
+        titles = titles[:R2V_MAX_REFS]
     first_id = None
+    last_id = None
     for i, nm in enumerate(names):
         lid = new({"class_type": "LoadImage", "inputs": {"image": nm},
-                   "_meta": {"title": "scene (first frame)" if i == 0 else f"portrait <Picture {i + 1}>"}})
+                   "_meta": {"title": titles[i]}})
         if i == 0:
             first_id = lid
+        elif last_image_name and i == 1:
+            last_id = lid
         wf[r2v]["inputs"][f"ref_images.ref_image_{i}"] = [lid, 0]
     # 场景图钉在第 0 帧（MiniMaxH3AddGuide 只改 positive，latent 照旧）
     pos = new({"class_type": "MiniMaxH3AddGuide",
                "inputs": {"positive": [r2v, 0], "latent": [r2v, 1], "frame_idx": 0, "vae": vae,
                           "image": [first_id, 0]}, "_meta": {"title": "anchor first frame"}})
-    if last_image_name:
-        last_id = new({"class_type": "LoadImage", "inputs": {"image": last_image_name}, "_meta": {"title": "last_frame"}})
+    if last_id:
         pos = new({"class_type": "MiniMaxH3AddGuide",
                    "inputs": {"positive": [pos, 0], "latent": [r2v, 1], "frame_idx": -1, "vae": vae,
                               "image": [last_id, 0]}, "_meta": {"title": "anchor last frame"}})

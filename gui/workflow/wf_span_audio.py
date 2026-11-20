@@ -542,7 +542,7 @@ class SpanAudioMixin:
 
     def _merged_timing_rows(self, scene: dict) -> list[tuple]:
         """按已有时间记录取出每一段。连着的同一人先合成一段，起点取更早的，终点取更晚的。"""
-        speaking = (scene.get("speaking") or "").strip()
+        speaking = (scene.get("speak_action") or "").strip()
         stored = self._timing_sections(scene)
         rows = []
         if stored:
@@ -634,7 +634,7 @@ class SpanAudioMixin:
         spoken, _err = self._transcribe_wav_to_text(wav, engine, duration)
         if not spoken:
             return "no_text"
-        scene["speaking"] = f"<1> {spoken}"
+        scene["speak_action"] = f"<1> {spoken}"
         self._store_timing(scene, [{
             "speaker": 1,
             "start": 0.0,
@@ -653,7 +653,7 @@ class SpanAudioMixin:
             duration = float(self.workflow.ffmpeg_audio_processor.get_duration(source) or 0.0)
         if duration <= 0.2:
             return "no_audio"
-        speaking = (scene.get("speaking") or "").strip()
+        speaking = (scene.get("speak_action") or "").strip()
         if not speaking:
             return self._transcribe_whole_as_first(scene, source, duration, engine)
         if not self._scene_actor_defined(scene):
@@ -687,7 +687,7 @@ class SpanAudioMixin:
         parts_out = [row for row in parts_out if row[3]]
         if not parts_out:
             return "no_text"
-        scene["speaking"] = "".join(f"<{speaker}> {text}" for _start, _end, speaker, text in parts_out)
+        scene["speak_action"] = "".join(f"<{speaker}> {text}" for _start, _end, speaker, text in parts_out)
         self._store_timing(scene, [
             {
                 "speaker": speaker,
@@ -732,12 +732,12 @@ class SpanAudioMixin:
                 return
             if key.startswith("sec") and key[3:].isdigit():
                 index = int(key[3:])
-                parts = self._speaking_turn_parts(scene.get("speaking") or "")
+                parts = self._speaking_turn_parts(scene.get("speak_action") or "")
                 if index >= len(parts):
                     root.after(0, lambda: finish(False, "这一段对不上讲稿。"))
                     return
                 parts[index] = (parts[index][0], text)
-                scene["speaking"] = "".join(f"<{speaker}>{body}" for speaker, body in parts)
+                scene["speak_action"] = "".join(f"<{speaker}>{body}" for speaker, body in parts)
             else:
                 scene[key] = text
             self._retime_scene_after_structure(scene)

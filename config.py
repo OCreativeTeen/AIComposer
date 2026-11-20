@@ -203,22 +203,27 @@ def visual_style_token(style: str) -> str:
     return english.strip(" .-")
 
 
+def channel_avatar_library(channel=""):
+    from utility.story_resources import library_root
+    return library_root(channel)
+
+
 def avatar_style_dirs(style: str = "") -> list:
     """形象图查找顺序：avatar/<当前风格>/ → avatar/Realistic/ → avatar/。"""
     out = []
     token = visual_style_token(style)
     for one in (token, AVATAR_FALLBACK_STYLE):
         if one:
-            path = os.path.join(AVATAR_PATH, one)
+            path = os.path.join(channel_avatar_library(), one)
             if path not in out:
                 out.append(path)
-    out.append(AVATAR_PATH)
+    out.append(channel_avatar_library())
     return out
 
 
 def avatar_style_dest_dir(style: str = "") -> str:
     """讲员 / 通用形象图贴图保存的目录：avatar/<当前风格>/（认不出风格时用 Realistic）。"""
-    return os.path.join(AVATAR_PATH, visual_style_token(style) or AVATAR_FALLBACK_STYLE)
+    return os.path.join(channel_avatar_library(), visual_style_token(style) or AVATAR_FALLBACK_STYLE)
 
 
 # 形象图可用的格式，按优先顺序：同一层同一个 stem 有多种时用 .png。
@@ -377,7 +382,7 @@ def load_character_person_options():
     （兼容 ``voice``），去重保序；首项固定为 ``""`` 供下拉留空。
     失败则返回 ``_CHARACTER_PERSON_OPTIONS_FALLBACK``。
     """
-    path = os.path.join(AVATAR_PATH, "voices.json")
+    path = os.path.join(channel_avatar_library(), "voices.json")
     if not os.path.isfile(path):
         return list(_CHARACTER_PERSON_OPTIONS_FALLBACK)
     try:
@@ -414,7 +419,7 @@ def reload_character_person_options():
 
 def narrator_person_options():
     """旁白下拉选项（不含空项；欢迎屏须始终选定一项）。"""
-    opts = [x for x in CHARACTER_PERSON_OPTIONS if (x or "").strip()]
+    opts = [x for x in load_character_person_options() if (x or "").strip()]
     if opts:
         return opts
     return [x for x in _CHARACTER_PERSON_OPTIONS_FALLBACK if (x or "").strip()]
@@ -947,19 +952,16 @@ COMFYUI_QN_URL = _env("COMFYUI_QN_URL", COMFYUI_MOSS_URL)
 SD_WEBUI_URL = _env("SD_WEBUI_URL", "http://10.0.0.x:7860")  # dead placeholder
 # t148u / t239u: MiniMax H3 图生视频的 ComfyUI（192.168.1.36 5070Ti 桌面，启动要加 --listen 0.0.0.0）
 COMFYUI_VIDEO_URL = _env("COMFYUI_VIDEO_URL", "http://192.168.1.36:8188")
-# t194u / t239u: 两台 ComfyUI 跑 MiniMax H3：RTX 5070 Ti（192.168.1.36 桌面）。
-# 地址可用 COMFYUI_VIDEO_URL_5070TI / COMFYUI_VIDEO_URL_5060 覆盖。旧的 COMFYUI_VIDEO_URL_3090 / _5070 不再读。
-# workflow：每个选项用哪个 workflow/ 下的工作流。两台都是 Blackwell → 都用 _5070.json（nvfp4、exact_low_vram）；
-# MiniMax_H3_api_3090.json 留在仓库里，现在没有选项用它。
+# 两台 ComfyUI 跑 MiniMax H3。5070 Ti 在 192.168.1.36，5060 在 192.168.1.185。
+# 地址可用 COMFYUI_VIDEO_URL_5070TI / COMFYUI_VIDEO_URL_5060 覆盖。
+# 两台都用 MiniMax_H3_api_5070.json（Blackwell，nvfp4、exact_low_vram）。
 MINIMAX_VARIANTS = {
     "minimax_5070ti": {"label": "MiniMax 5070Ti", "url": _env("COMFYUI_VIDEO_URL_5070TI", "http://192.168.1.36:8188"),
                        "workflow": "MiniMax_H3_api_5070.json"},
-    "minimax_5060": {"label": "MiniMax 5060", "url": _env("COMFYUI_VIDEO_URL_5060", "http://192.168.1.y:8188"),
+    "minimax_5060": {"label": "MiniMax 5060", "url": _env("COMFYUI_VIDEO_URL_5060", "http://192.168.1.185:8188"),
                      "workflow": "MiniMax_H3_api_5070.json"},
 }
-# t194u / t239u: 旧的保存值 → 新键（minimax / minimax_3090 / minimax_5070 → minimax_5070ti，现指向 .185）
-MINIMAX_LEGACY_KEYS = {"minimax": "minimax_5070ti", "minimax_3090": "minimax_5070ti", "minimax_5070": "minimax_5070ti"}
-# t190u: 「MiniMax 双机」：单场轮流挑空闲的一台，全集两台并行（utility/minimax_dual.py）
+# 「MiniMax 双机」：不同场在 5070Ti / 5060 之间固定轮流。一场拆开的几段留在这一场分到的那一台。
 MINIMAX_DUAL_KEY = "minimax_dual"
 MINIMAX_DUAL_LABEL = "MiniMax 双机"
 
@@ -969,7 +971,7 @@ def minimax_backend_options() -> tuple:
     return tuple((k, v["label"]) for k, v in MINIMAX_VARIANTS.items()) + ((MINIMAX_DUAL_KEY, MINIMAX_DUAL_LABEL),)
 
 
-MINIMAX_DEFAULT_VARIANT = "minimax_5070ti"  # t194u / t239u: 旧的「minimax」/ 不认识的 → 5070Ti（.185）
+MINIMAX_DEFAULT_VARIANT = "minimax_5070ti"  # 不认识的 minimax_* → 5070Ti（192.168.1.36）
 
 
 def is_minimax(backend) -> bool:
@@ -977,14 +979,13 @@ def is_minimax(backend) -> bool:
 
 
 def minimax_variant_key(backend) -> str:
-    """'minimax' / 旧键 / 不认识的 minimax_* → 默认 5070Ti；不是 MiniMax 返回 ''。"""
+    """双机、5070Ti、5060 原样返回。不认识的 minimax_* 用 5070Ti。不是 MiniMax 返回 ''。"""
     b = str(backend or "").strip().lower()
     if not b.startswith("minimax"):
         return ""
-    b = MINIMAX_LEGACY_KEYS.get(b, b)
-    if b == MINIMAX_DUAL_KEY:
+    if b == MINIMAX_DUAL_KEY or b in MINIMAX_VARIANTS:
         return b
-    return b if b in MINIMAX_VARIANTS else MINIMAX_DEFAULT_VARIANT
+    return MINIMAX_DEFAULT_VARIANT
 
 
 def minimax_variant(backend) -> dict:
@@ -1930,6 +1931,17 @@ def edit_channel_list_json(list_json_path: str, edit, *, create=False):
 
 
 def _write_channel_list_json_locked(list_json_path, data):
+    from utility.story_list_store import lock_list
+    from utility.story_resources import ensure_unique_ids
+
+    if os.path.basename(os.path.dirname(list_json_path)) != "list_by_topic":
+        return _write_channel_list_json_data(list_json_path, data)
+    with lock_list(os.path.join(BASE_PROGRAM_PATH, "_story_identity")):
+        ensure_unique_ids(BASE_PROGRAM_PATH, list_json_path, data)
+        return _write_channel_list_json_data(list_json_path, data)
+
+
+def _write_channel_list_json_data(list_json_path, data):
     import tempfile
 
     if os.path.isfile(list_json_path) and is_channel_list_json_path(list_json_path):
@@ -2148,8 +2160,9 @@ def get_media_path(pid: str, channel: str | None = None) -> str:
     return path
 
 def get_project_avatar_path(pid: str, channel: str | None = None) -> str:
-    """Project-local portraits are stored alongside the other project media."""
-    return os.path.join(get_media_path(pid, channel), "avatar")
+    """All projects attached to the same story share its channel portraits."""
+    from utility.story_resources import project_folder
+    return project_folder(pid, channel or "")
 
 
 def get_effect_path() -> str:

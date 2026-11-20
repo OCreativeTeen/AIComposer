@@ -266,7 +266,7 @@ class PromptFlowsMixin:
     def _video_segment_count(self, scene) -> int:
         from utility.speaking_marks import speaking_segment_count
 
-        return speaking_segment_count(scene.get("speaking") or "") if isinstance(scene, dict) else 0
+        return speaking_segment_count(scene.get("speak_action") or "") if isinstance(scene, dict) else 0
 
     def _split_video_segment(self, scene):
         """第 1 节克隆成新场景插在前面（只留这一节的讲话；场景音频按时间轴切开），返回 token；不能分返回 None。"""
@@ -571,7 +571,7 @@ class PromptFlowsMixin:
                 print(f"ℹ️ 调整视觉：{label} 没有视觉文字或没有图，跳过")
                 return
             lang = getattr(self.workflow, "language", None) or "tw"
-            remix_q.put((scene, label, visual, image, scene.get("actor") or "", lang, scene.get("speaking") or ""))  # t161u: 整个 actor
+            remix_q.put((scene, label, visual, image, scene.get("actor") or "", lang, scene.get("speak_action") or ""))  # t161u: 整个 actor
 
         def apply_visual(scene, label, old, new, notes=None):
             """UI 线程：看图改写的结果直接写进这一场的视觉；原文留在 visual_before_remix。"""
@@ -1166,42 +1166,66 @@ class PromptFlowsMixin:
         self._run_still_clip_videos(stale)
 
     def _place_popup_near(self, dlg: tk.Toplevel, anchor, *, below: bool) -> None:
-        """把弹出窗口放在锚点旁边。below 为真时放在下面，否则放在上面，不挡住锚点。"""
+        """把弹出窗口放在锚点旁边。below 为真时放在下面，否则放在上面，不挡住锚点。
+
+        折行的说明在窗口真正显示之前量不到高度，按钮会被挤掉。显示后再量一次，不够就加高。
+        """
         dlg.withdraw()
+
+        def _anchor_box():
+            try:
+                anchor.update_idletasks()
+                ax = int(anchor.winfo_rootx())
+                ay = int(anchor.winfo_rooty())
+                aw = max(int(anchor.winfo_width()), 1)
+                ah = max(int(anchor.winfo_height()), 1)
+            except (tk.TclError, TypeError, ValueError):
+                ax = int(self.root.winfo_rootx()) + int(self.root.winfo_width()) - 480
+                ay = int(self.root.winfo_rooty()) + 80
+                aw, ah = 80, 28
+            return ax, ay, aw, ah
+
+        def _apply(w: int, h: int) -> None:
+            ax, ay, aw, ah = _anchor_box()
+            sw = int(dlg.winfo_screenwidth())
+            sh = int(dlg.winfo_screenheight())
+            gap = 8
+            if below:
+                x = ax
+                y = ay + ah + gap
+                if y + h > sh - 8:
+                    y = max(8, ay - h - gap)
+            else:
+                x = ax + aw - w
+                y = ay - h - gap
+                if y < 8:
+                    y = min(max(8, sh - h - 8), ay + ah + gap)
+            x = max(8, min(x, max(8, sw - w - 8)))
+            y = max(8, min(y, max(8, sh - h - 8)))
+            if y + h > sh - 8:
+                y = max(8, sh - h - 8)
+            dlg.geometry(f"{w}x{h}+{x}+{y}")
+
         dlg.update_idletasks()
-        try:
-            anchor.update_idletasks()
-            ax = int(anchor.winfo_rootx())
-            ay = int(anchor.winfo_rooty())
-            aw = max(int(anchor.winfo_width()), 1)
-            ah = max(int(anchor.winfo_height()), 1)
-        except (tk.TclError, TypeError, ValueError):
-            ax = int(self.root.winfo_rootx()) + int(self.root.winfo_width()) - 480
-            ay = int(self.root.winfo_rooty()) + 80
-            aw, ah = 80, 28
         w = max(int(dlg.winfo_reqwidth()), 200)
         h = max(int(dlg.winfo_reqheight()), 80)
-        sw = int(dlg.winfo_screenwidth())
-        sh = int(dlg.winfo_screenheight())
-        gap = 8
-        if below:
-            x = ax
-            y = ay + ah + gap
-            if y + h > sh - 8:
-                y = max(8, ay - h - gap)
-        else:
-            x = ax + aw - w
-            y = ay - h - gap
-            if y < 8:
-                y = min(max(8, sh - h - 8), ay + ah + gap)
-        x = max(8, min(x, max(8, sw - w - 8)))
-        y = max(8, min(y, max(8, sh - h - 8)))
-        dlg.geometry(f"{w}x{h}+{x}+{y}")
+        _apply(w, h)
         dlg.deiconify()
         try:
             dlg.lift()
         except tk.TclError:
             pass
+        dlg.update_idletasks()
+        w2 = max(int(dlg.winfo_reqwidth()), w)
+        h2 = max(int(dlg.winfo_reqheight()), h)
+        for child in dlg.winfo_children():
+            try:
+                h2 = max(h2, int(child.winfo_reqheight()))
+                w2 = max(w2, int(child.winfo_reqwidth()))
+            except (tk.TclError, TypeError, ValueError):
+                pass
+        if h2 > h or w2 > w:
+            _apply(w2, h2)
 
     def _open_video_prompt_flow(self) -> None:
         """视频提示：先选叙事风格、画面、背景、演进，再在手动窗口里拷画面和提示词。"""
@@ -1229,6 +1253,17 @@ class PromptFlowsMixin:
                 if path and os.path.isfile(path):
                     return path
             return ""
+
+        def get_neighbor_image(which: str, key: str) -> str:
+            if not self.workflow:
+                return ""
+            idx = self.current_scene_index + (-1 if which == "prev" else 1)
+            scenes = self.workflow.scenes or []
+            if not (0 <= idx < len(scenes)):
+                return ""
+            other = scenes[idx]
+            path = other.get(key) if isinstance(other, dict) else ""
+            return path if isinstance(path, str) and path and os.path.isfile(path) else ""
 
         def copy_text(text: str) -> None:
             self.root.clipboard_clear()
@@ -1391,6 +1426,24 @@ class PromptFlowsMixin:
         def on_story_style(key: str) -> None:
             self._save_scene_story_style(value=key)
 
+        def apply_episode_story_style(scenes: list, key: str) -> None:
+            changed = [scene for scene in scenes if scene.get("story_style") != key]
+            if not changed:
+                return
+            before = [(scene, "story_style" in scene, scene.get("story_style")) for scene in changed]
+            for scene in changed:
+                scene["story_style"] = key
+            try:
+                self.workflow.save_scenes_to_json()
+            except Exception:
+                for scene, had_key, previous in before:
+                    if had_key:
+                        scene["story_style"] = previous
+                    else:
+                        scene.pop("story_style", None)
+                raise
+            self.story_style.set(config_prompt.story_style_label(key))
+
         open_video_prompt_dialog(
             self.root,
             self._nb_story_video_btn,
@@ -1404,6 +1457,7 @@ class PromptFlowsMixin:
                 (self.setting_era.get() or "").strip(),
             ),
             get_image=get_image,
+            get_neighbor_image=get_neighbor_image,
             copy_image=lambda path: bool(self.copy_image_to_clipboard(path, silent=True)),
             open_manual=lambda prompt, images, extra=None: self.llm_api.show_manual_window(
                 prompt, "", images=images, on_image_response=_on_video_image_response,
@@ -1414,11 +1468,14 @@ class PromptFlowsMixin:
             save_choice=save_video_choice,
             on_story_style=on_story_style,
             apply_look=apply_look,
-            get_actor_portraits=lambda sc: config_prompt.scene_speaker_portraits(sc, self._actor_entry_portrait),
+            get_actor_portraits=lambda sc: config_prompt.scene_speaker_portraits(
+                sc, lambda entry, scene=sc: self._actor_entry_portrait(entry, scene),
+            ),
             on_scene_record=lambda: self.workflow.save_scenes_to_json() if self.workflow else None,  # t151u
             episode={
                 "scenes": _episode_from_current,
                 "select": _select_scene,
+                "apply_story_style": apply_episode_story_style,
                 "begin": lambda: setattr(self, "_video_batch_files", []),
                 "end": _episode_done,
                 "import": self._auto_import_scene_video,

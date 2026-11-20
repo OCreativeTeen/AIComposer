@@ -466,7 +466,7 @@ class ClipAudioMixin:
         """speaking 里的 ``<N>`` 换成对应 actor 的音色。没有标记就沿用上一个人。"""
         from utility.voicebox_speech_service import split_speaking_turns
 
-        raw = (scene.get("speaking") or "").replace("——", ", ").replace("—", ", ")
+        raw = (scene.get("speak_action") or "").replace("——", ", ").replace("—", ", ")
         pieces = split_speaking_turns(raw)
         if not pieces:
             return []
@@ -578,7 +578,7 @@ class ClipAudioMixin:
         if not scene:
             return "no_scene"
         turns = self._speaking_voice_turns(scene)
-        if not (scene.get("speaking") or "").strip():
+        if not (scene.get("speak_action") or "").strip():
             return "no_content"
         if not turns:
             return "no_speaker"
@@ -596,7 +596,7 @@ class ClipAudioMixin:
             scene,
             "clip",
             turns[0][0],
-            (scene.get("speaking") or "").strip(),
+            (scene.get("speak_action") or "").strip(),
             track_label="Clip",
             save_scenes=False,
             refresh_gui=False,

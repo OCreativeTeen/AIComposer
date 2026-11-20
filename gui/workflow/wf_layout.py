@@ -609,16 +609,16 @@ class LayoutMixin:
         # 场景变换和场景拆分合在同一个窗口里：上面变换，下面拆分。
         self._scene_speech_btn = ttk.Button(
             scene_text_row,
-            text="变换/拆分",
-            width=8,
+            text="变换",
+            width=5,
             command=self._ask_scene_transform_or_split,
         )
         self._scene_speech_btn.pack(side=tk.LEFT)
         self._scene_split_btn = self._scene_speech_btn
         self.btn_add_scene = ttk.Button(
             scene_text_row,
-            text="插入过渡",
-            width=8,
+            text="加过渡",
+            width=6,
             command=self.add_scene_insert,
         )
         self.btn_add_scene.pack(side=tk.LEFT, padx=(4, 0))
@@ -626,28 +626,28 @@ class LayoutMixin:
         scene_prompt_row.pack(side=tk.LEFT)
         self._nb_picture_btn = ttk.Button(
             scene_prompt_row,
-            text="图片修改",
-            width=8,
+            text="修图片",
+            width=6,
             command=self._open_picture_prompt_flow,
         )
         self._nb_picture_btn.pack(side=tk.LEFT)
         self._nb_story_video_btn = ttk.Button(
             scene_prompt_row,
-            text="生场视频",
-            width=8,
+            text="生视频",
+            width=6,
             command=self._open_video_prompt_flow,
         )
         self._nb_story_video_btn.pack(side=tk.LEFT, padx=(4, 0))
         ttk.Button(
             scene_prompt_row,
-            text="生场音频",
-            width=8,
+            text="生音频",
+            width=6,
             command=self.choose_clip_audio_scope,
         ).pack(side=tk.LEFT, padx=(4, 0))
         self.btn_clip_transcribe = ttk.Button(
             scene_prompt_row,
-            text="音频转录",
-            width=8,
+            text="转录",
+            width=5,
             command=self.choose_clip_transcribe_scope,
         )
         self.btn_clip_transcribe.pack(side=tk.LEFT, padx=(4, 0))
@@ -655,7 +655,7 @@ class LayoutMixin:
         self._speech_est_label = ttk.Label(scene_prompt_row, text="", foreground="#1a5fb4")
         self._speech_est_label.pack(side=tk.LEFT, padx=(8, 0))
 
-        ttk.Label(self.video_edit_frame, text="讲话:").grid(row=row_number, column=0, sticky=tk.NW, pady=2)
+        ttk.Label(self.video_edit_frame, text="讲话动作:").grid(row=row_number, column=0, sticky=tk.NW, pady=2)
         # Tk Text 内置撤销/重做：Ctrl+Z 撤销，Ctrl+Y 重做（Windows 常见）；maxundo=0 为不限制深度
         self.scene_speaking = scrolledtext.ScrolledText(
             self.video_edit_frame,

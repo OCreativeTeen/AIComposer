@@ -72,14 +72,12 @@ def merge_scene(scene: dict, keys, new_body: str, key=default_key) -> bool:
     if any(a != b for a, b in posmap.items()):
         import project_manager
 
-        for field in ("speaking", "voiceover"):
-            text = str(scene.get(field) or "")
-            if text.strip():
-                new = project_manager.remap_speaker_marks(text, posmap)
-                if new != text:
-                    scene[field] = new
-                    if field == "speaking":
-                        scene.pop("speaking_timing", None)  # 时间轴对不上了，重新算
+        text = str(scene.get("speak_action") or "")
+        if text.strip():
+            new = project_manager.remap_speaker_marks(text, posmap)
+            if new != text:
+                scene["speak_action"] = new
+                scene.pop("speaking_timing", None)
     return True
 
 

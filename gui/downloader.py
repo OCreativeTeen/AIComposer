@@ -393,10 +393,9 @@ def _normalize_scene_dict_entry(item: dict) -> dict | None:
     project_manager.normalize_scene_content_item_for_workflow(out)
     heading = _scene_entry_heading(out)
     body = (out.get("visual") or out.get("content") or "").strip()
-    speaking = (out.get("speaking") or "").strip()
-    voiceover = (out.get("voiceover") or "").strip()
+    speak_action = (out.get("speak_action") or "").strip()
     actor = (out.get("actor") or "").strip()
-    if not heading and not body and not speaking and not voiceover and not actor:
+    if not heading and not body and not speak_action and not actor:
         return None
     return out
 
@@ -1213,7 +1212,7 @@ class MediaGUIManager:
             params.setdefault("steps", legacy)
         from utility import cast_preset as _cast_fresh
 
-        if (_cast_fresh.dynamic_cast_enabled(video_detail) and _cast_fresh.mode_for_label(prompt_label)
+        if (_cast_fresh.dynamic_cast_enabled(video_detail) and _cast_fresh.mode_for_label(prompt_label) in ("podcast", "story_speak")
                 and not _cast_fresh.is_fresh_view(video_detail)):
             # t276: 动态生成人物 → 任何场景提示词（生成 / 手动复制）都不带原来的人物栏（含讲员）
             video_detail = _cast_fresh.fresh_cast_view(video_detail)
@@ -1253,6 +1252,8 @@ class MediaGUIManager:
                 era=_pnb.story_setting_region_era(video_detail)[1],
             )
         # t263: 讲员的真实情况（有没有讲员、有没有肖像）决定说话 / 表演规则；每次现算，不写死在模板里
+        if config_channel.series_style_key(lbl) == "story_act":
+            video_detail = dict(video_detail, dynamic_cast=False)
         params.setdefault("host_case", _pnb.scene_host_case(video_detail, str(params.get("visual_style") or "") or None))
         template = config_channel.resolve_dynamic_scene_template(lbl, template, params)
         cat, sub, topic = _notebooklm_row_topic_fields(video_detail)
@@ -1305,12 +1306,12 @@ class MediaGUIManager:
         # 人物全部从内容里找，生成完人物栏整个换成找出来的人（_merge_dynamic_cast / Strata 一页一页时 run_pages 的累计名单）。
         from utility import cast_preset as _cast_fresh
 
-        fresh_cast = _cast_fresh.dynamic_cast_enabled(video_detail) and bool(_cast_fresh.mode_for_label(prompt_label))
+        fresh_cast = _cast_fresh.dynamic_cast_enabled(video_detail) and _cast_fresh.mode_for_label(prompt_label) in ("podcast", "story")
         gen_vd = _cast_fresh.fresh_cast_view(video_detail) if fresh_cast else video_detail
         if fresh_cast:
             print("动态生成人物：这次不用原来的人物栏（含讲员），人物全部从内容里找，生成完人物栏整个换掉")
         if llm_api.LLMApi._attachment_kind((attachment or "").strip()) == "pdf" and (
-            config_channel.series_style_key(prompt_label) == "story_speak"
+            config_channel.series_style_key(prompt_label) == "story"
         ):
             # t273: PDF 来源一律一页一个场景（所有后端）：故事对话的步数（1–6 固定场景数）不用。界面已经归 0，这里再保一道。
             prompt_params = dict(prompt_params or {}, steps=0)
@@ -1404,7 +1405,7 @@ class MediaGUIManager:
         t276: ``fresh`` = 原来的人物栏（含讲员）不算：名单从空开始，生成完人物栏整个换成场景里找出来的人。"""
         from utility import cast_preset
 
-        if not cast_preset.dynamic_cast_enabled(video_detail):
+        if cast_preset.mode_for_label(prompt_label) == "story_act" or not cast_preset.dynamic_cast_enabled(video_detail):
             return
         if fresh:  # t278: 每场自己找的人，全部生成完一次归拢（Strata），不再按场景顺序累加
             self._consolidate_dynamic_cast(video_detail, scenes, prompt_label)
@@ -1469,7 +1470,7 @@ class MediaGUIManager:
         if not (attachment and os.path.isfile(attachment)):
             raise RuntimeError(f"PDF 文件不存在：{attachment}")
         mode = cast_preset.mode_for_label(prompt_label)
-        dynamic = cast_preset.dynamic_cast_enabled(video_detail)
+        dynamic = mode != "story_act" and cast_preset.dynamic_cast_enabled(video_detail)
         # t276: 动态生成人物 → 累计名单从空开始，原来的人物栏（含讲员）不发给 Strata
         fresh = bool(dynamic and mode)
         src_vd = cast_preset.fresh_cast_view(video_detail) if fresh else video_detail

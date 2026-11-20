@@ -113,6 +113,24 @@ class ApplyTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_TK, "需要 tkinter")
 class BrowserTest(unittest.TestCase):
+    def test_switch_sources_keeps_story_and_library_candidates_separate(self):
+        from gui.actor_portrait_widgets import PortraitBrowser
+        from types import SimpleNamespace
+
+        browser = PortraitBrowser(SimpleNamespace(configure=lambda **kwargs: None),
+                                  SimpleNamespace(set=lambda value: None))
+        browser.reset("current.png", ["story.png"], "story")
+        browser.step_from(1, ["story.png"], "story")
+        self.assertEqual(browser.picked(), "story.png")
+        browser.step_from(1, ["library.png"], "channel", library=True)
+        self.assertEqual(browser.picked(), "library.png")
+        self.assertEqual(browser.items, ["library.png"])
+        browser.step_from(1, ["story.png"], "story")
+        self.assertEqual(browser.picked(), "story.png")
+        self.assertEqual(browser.current, "current.png")
+        self.assertFalse(browser.step_from(1, [], "missing style", library=True))
+        self.assertEqual(browser.picked(), "")
+
     def test_step_cycle(self):
         from gui.actor_portrait_widgets import PortraitBrowser
 
@@ -148,7 +166,7 @@ class WiringTest(unittest.TestCase):
         self.assertLess(dlg.index("image_label.pack("), dlg.index("ttk.Label(dlg, textvariable=name_var"))
         shift = dlg[dlg.index("def shift("):dlg.index("def apply_picked(")]
         picture, person = shift.split("def shift_person(")
-        self.assertIn("browser.step(step)", picture)
+        self.assertIn("browser.step_from(step, candidates, source, library=library)", picture)
         self.assertNotIn("show_at(", picture)
         self.assertIn("show_at(", person)
         self.assertNotIn("browser.step(", person)
@@ -162,7 +180,7 @@ class WiringTest(unittest.TestCase):
         ed = story[story.index("class ActorEditDialog"):]
         self.assertIn("PersonEditBlock(frm, show_note=False)", ed)
         self.assertIn("PortraitBrowser(self.img_lbl", ed)
-        self.assertIn("library_candidates(config.AVATAR_PATH", story)
+        self.assertIn("channel_style_candidates(self.channel_avatar_dir() or config.channel_avatar_library()", story)
         self.assertLess(ed.index("self.img_lbl.pack("), ed.index("role_row.pack("))
         self.assertIn("self._use_picked()", ed[ed.index("def _ok("):])
 

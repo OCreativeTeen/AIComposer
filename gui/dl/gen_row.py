@@ -38,7 +38,7 @@ def step_kind(sel: str):
         return "image"
     if config_channel.is_step_story_label(sel):
         return "fixed"
-    if config_channel.series_style_key(sel) == "story_speak":
+    if config_channel.series_style_key(sel) == "story":
         return "dialogue"
     return None
 

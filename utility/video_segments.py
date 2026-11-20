@@ -58,7 +58,7 @@ def turn_spans_from_timing(scene: dict, turns: list):
     tm = scene.get("speaking_timing") if isinstance(scene, dict) else None
     if not isinstance(tm, dict) or not turns:
         return None
-    if _spoken(tm.get("text")) != _spoken(scene.get("speaking")):
+    if _spoken(tm.get("text")) != _spoken(scene.get("speak_action")):
         return None
     secs = []
     for x in tm.get("sections") or []:
@@ -114,7 +114,7 @@ def plan_first_segment(scene: dict):
     """这一场能分节就返回计划：第 1 节、剩下的讲话、句数等。只有一节返回 None。"""
     if not isinstance(scene, dict):
         return None
-    groups = speaking_segment_turns(scene.get("speaking") or "")
+    groups = speaking_segment_turns(scene.get("speak_action") or "")
     if len(groups) < 2:
         return None
     turns = [t for g in groups for t in g]
@@ -237,13 +237,13 @@ def split_first_segment(scenes: list, scene: dict, *, next_id=None, clone_images
     elif has_audio:
         print("⚠️ 分节：场景音频没法按节切开，克隆这一节不带场景音频")
 
-    clone["speaking"] = plan["first"]
+    clone["speak_action"] = plan["first"]
     if spans:
         clone["speaking_timing"] = _timing_for(head_turns, spans[:n], 0.0, plan["first"],
                                                cut if audio_cut else None, per_turn)
     clone[SEGMENT_OF_KEY] = scene.get("id")
 
-    scene["speaking"] = plan["rest"]
+    scene["speak_action"] = plan["rest"]
     if spans:
         scene["speaking_timing"] = _timing_for(rest_turns, spans[n:], cut or 0.0, plan["rest"],
                                                (total - cut) if audio_cut else None, per_turn)

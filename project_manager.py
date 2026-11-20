@@ -53,12 +53,9 @@ def _normalize_scene_dict_entry(item) -> dict | None:
     project_manager.normalize_scene_content_item_for_workflow(out)
     heading = caption_from_scene_content_item(out)
     body = (out.get("visual") or out.get("content") or "").strip()
-    speaking = (out.get("speaking") or "").strip()
-    voiceover = (out.get("voiceover") or "").strip()
+    speak_action = (out.get("speak_action") or "").strip()
     actor = (out.get("actor") or "").strip()
-    if not speaking:
-        speaking = (out.get("story_content") or "").strip()
-    if not heading and not body and not speaking and not voiceover and not actor:
+    if not heading and not body and not speak_action and not actor:
         return None
     return out
 
@@ -72,7 +69,7 @@ def publish_scene_source_text(scene_content) -> str:
         if not isinstance(e, dict):
             continue
         lines: list[str] = []
-        for key in ("voiceover", "speaking"):
+        for key in ("speak_action",):
             v = (e.get(key) or "").strip()
             if v:
                 lines.append(v)
@@ -316,22 +313,6 @@ def normalize_scene_content_item_for_workflow(item: dict) -> None:
     if story:
         item["visual"] = story
 
-    legacy_vo = (
-        item.pop("message", None)
-        or item.pop("heart_message", None)
-        or item.pop("summary", None)
-    )
-    vo = (item.get("voiceover") or "").strip()
-    if not vo and legacy_vo:
-        vo = str(legacy_vo).strip()
-    if vo:
-        spoken = (item.get("speaking") or "").strip()
-        if "<" not in spoken:
-            if spoken:
-                item["speaking"] = spoken + f" <2> {vo}"
-            else:
-                item["speaking"] = f"<1> {vo}"
-    item.pop("voiceover", None)
     item.pop("narrator", None)
 
 
@@ -342,30 +323,23 @@ def scene_is_story_act(scene) -> bool:
     return (
         isinstance(scene, dict)
         and bool(str(scene.get("story_content") or "").strip())
-        and not str(scene.get("speaking") or "").strip()
+        and not str(scene.get("speak_action") or "").strip()
     )
 
 
 def speaking_box_text(scene) -> str:
-    """「讲话」框里显示的文字：speaking；Story Act 场景显示 story_content。"""
+    """讲话动作框：只读 speak_action。"""
     if not isinstance(scene, dict):
         return ""
-    if scene_is_story_act(scene):
-        return str(scene.get("story_content") or "")
-    return str(scene.get("speaking") or "")
+    return str(scene.get("speak_action") or "")
 
 
 def store_speaking_box_text(scene, text: str) -> None:
-    """把「讲话」框写回场景：Story Act 场景写回 story_content（speaking 保持空），其余写 speaking。"""
+    """讲话动作框写回 speak_action。"""
     if not isinstance(scene, dict):
         return
-    text = (text or "").strip()
-    if scene_is_story_act(scene):
-        if text:
-            scene["story_content"] = text
-            scene["speaking"] = ""
-            return
-    scene["speaking"] = text
+    scene["speak_action"] = (text or "").strip()
+    scene.pop("speaking", None)
 
 
 def title_from_scene_content(scene_content) -> str:
@@ -1260,6 +1234,7 @@ PROJECT_PROFILE_STORAGE_KEYS = frozenset({
     "visual_style",
     "dialogue_mode",
     "title_font",
+    "story_id",
     "setting_region",
     "setting_era",
     "story_stage",  # t191u: 故事舞台 + 提炼好的概要
@@ -1529,10 +1504,7 @@ def sync_list_item_id_and_profile_pid(item: dict) -> None:
         if legacy_stem and not outer:
             item["id"] = legacy_stem
             outer = legacy_stem
-        if pid and outer and pid != outer:
-            if not list_row_outer_id_in_watch_url(item):
-                item["id"] = pid
-        elif pid and not outer:
+        if pid and not outer:
             item["id"] = pid
         elif outer and not pid:
             if list_row_outer_id_in_watch_url(item):
@@ -1777,6 +1749,7 @@ def project_config_from_list_item(item: dict, list_path: str = "", index: int = 
     cfg = {}
     if isinstance(prof, dict) and prof:
         cfg = profile_for_list_storage(copy.deepcopy(prof))
+    cfg["story_id"] = item.get("story_id") or cfg.get("story_id") or item.get("id") or ""
     pid = list_json_row_workflow_pid(item)
     if pid:
         cfg["pid"] = pid
@@ -3019,10 +2992,10 @@ def apply_actor_delete(scene: dict, actor_text: str, deleted_index: int) -> bool
     mapping = speaker_mark_map(rows, deleted_index)
     kept = [r for i, r in enumerate(rows, start=1) if i != deleted_index]
     scene["actor"] = normalize_actor_text(format_actor_entries(kept))
-    old_speaking = scene.get("speaking") or ""
+    old_speaking = scene.get("speak_action") or ""
     new_speaking = remap_speaker_marks(old_speaking, mapping)
     if new_speaking != old_speaking:
-        scene["speaking"] = new_speaking
+        scene["speak_action"] = new_speaking
     record = scene.get("speaking_timing")
     if isinstance(record, dict) and (record.get("text") or "").strip() == old_speaking.strip():
         for sec in record.get("sections") or []:

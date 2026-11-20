@@ -71,7 +71,7 @@ class BackendChoiceTest(unittest.TestCase):
         clean = self.ns["_clean_choice"]
         self.assertEqual(clean({"narrative": "tech"})["content_mode"], "keep")
         self.assertEqual(clean({"narrative": "exec"})["content_mode"], "keep")
-        self.assertEqual(clean({"content_mode": "story_act"})["content_mode"], "story_act")
+        self.assertEqual(clean({"content_mode": "story_act"})["content_mode"], "keep")
         for task in ("keep", "restyle", "extract"):
             self.assertNotIn("task", clean({"task": task}))
 

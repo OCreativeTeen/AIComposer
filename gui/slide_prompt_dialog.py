@@ -157,9 +157,9 @@ def pack_scene_field_choices(
     anchor=tk.S,
     image_var=None,
     story_var=None,
+    speaking_label: str = "讲话 (speaking)",
 ):
-    """visual / speaking / actor 勾选，外加「换成」人物覆盖。两个提示窗用这一份。
-    t416u: ``story_var`` 给了就在「讲话」下面加「讲话当故事内容」（生场视频用）。"""
+    """visual / speaking / actor 勾选，外加「换成」人物覆盖。"""
     options = ttk.LabelFrame(parent, text=title, padding=(8, 4))
     options.pack(side=tk.LEFT, anchor=anchor, padx=((8, 0) if anchor == tk.N else 0))
     buttons = []
@@ -169,7 +169,7 @@ def pack_scene_field_choices(
         buttons.append(btn)
     for text, var in (
         ("场景描述 (visual)", visual_var),
-        ("讲话 (speaking)", speaking_var),
+        (speaking_label, speaking_var),
     ):
         btn = ttk.Checkbutton(options, text=text, variable=var)
         btn.pack(anchor=tk.W)
@@ -309,6 +309,14 @@ def open_slide_prompt_dialog(
     else:
         _narr_box, narr_buttons = pack_narrative_choices(groups, narrative_var, actor_var=actor_var)
     program_key = _mode_key if program_mode is not None else ""  # t262: 节目生成的方式（播客 / 故事对话 / 故事表演）
+
+    def _with_program_performance(prompt: str) -> str:
+        if program_key != "story_act":
+            return prompt
+        from utility.narration_modes import STORY_PERFORMANCE_GENERATION_RULE
+
+        body = prompt.replace(STORY_PERFORMANCE_GENERATION_RULE, "").strip()
+        return STORY_PERFORMANCE_GENERATION_RULE + "\n\n" + body
 
     def _program_host_case(source: str = "panel", scenes=None):
         if program_mode is None or not callable(get_host_case):
@@ -706,6 +714,7 @@ def open_slide_prompt_dialog(
         )
         prompt = _with_text_lock(prompt, output_var.get(), style, text_var.get(), region, era,
                                  bool(bg_include_var.get()))  # t428u
+        prompt = _with_program_performance(prompt)
         try:
             copy_text(prompt)
         except (tk.TclError, OSError):
@@ -768,6 +777,7 @@ def open_slide_prompt_dialog(
                 )
         prompt = _with_text_lock(prompt, output_var.get(), style, text_var.get(), region, era,
                                  bool(bg_include_var.get()))  # t428u
+        prompt = _with_program_performance(prompt)
         try:
             copy_text(prompt)
         except (tk.TclError, OSError):
@@ -847,7 +857,7 @@ def open_slide_prompt_dialog(
             messagebox.showerror("全集生成", str(exc), parent=dlg)
             return
         # 人物：勾了人物且场景里有 actor → 以场景为准；否则以预览窗人物面板为准。都带场景生成方案的出镜规则。
-        cast_src = "scenes" if (actor_var.get() and config_prompt.episode_actor_cast(scenes)) else "panel"
+        cast_src = "scenes" if (program_key != "story_act" and actor_var.get() and config_prompt.episode_actor_cast(scenes)) else "panel"
         cast_block = _safe_cast_block(get_cast_block, output_var.get(), cast_src, _program_host_case(cast_src, scenes))
         if cast_block.strip():
             prompt = cast_block.strip() + "\n\n---\n\n" + (prompt or "").strip()
@@ -863,6 +873,7 @@ def open_slide_prompt_dialog(
                 content_source=CONTENT_PDF_NAME, text=text_var.get()))  # t428u: 说明文字紧跟画风
             print(f"全集生成：演示文稿硬性要求 = 正好 {len(scenes)} 页，画风 {style}"
                   + (f"，{region} · {era}" if _bg_on and config_prompt.setting_place_phrase(region, era) else ""))
+        prompt = _with_program_performance(prompt)
         try:
             copy_text(prompt)
         except (tk.TclError, OSError):

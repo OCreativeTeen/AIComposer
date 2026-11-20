@@ -278,7 +278,7 @@ class DynamicCastLogic(unittest.TestCase):
             '                  "program_check_ignores_flag": p.scene_cast_check(on, "故事对话", honor_dynamic=False)[0],\n'
             '                  "ctx_on": ctx["cast"], "ctx_off": ctx_off["cast"],\n'
             '                  "block5": p.build_cast_block(five, 5), "block4": p.build_cast_block(five, 4)}, ensure_ascii=False))')
-        self.assertEqual(res["on"], [True, True, True])
+        self.assertEqual(res["on"], [True, True, False])
         self.assertEqual(res["off"], [False, False, False])
         self.assertFalse(res["program_check_ignores_flag"])
         self.assertIn("DYNAMIC CAST", res["ctx_on"])
@@ -530,7 +530,7 @@ class SceneWindowWiring(unittest.TestCase):
         self.assertIn('_dyn_sync(bool(_cast_dyn.mode_for_label(sel)))', sync)
 
     def test_cast_check_skipped_when_dynamic(self):
-        self.assertIn("if _cast_mode and not _cast_preset.dynamic_cast_enabled(video_detail):", self.se)
+        self.assertIn("if _cast_mode and (_cast_mode == \"story_act\" or not _cast_preset.dynamic_cast_enabled(video_detail)):", self.se)
         self.assertIn("max_present=project_manager.CAST_MAX_PRESENT", self.se)  # t279: 勾不勾都是 10 个人物 + 1 个讲员
 
     def test_backend_dialog_unlocks_strata_for_pdf_only(self):

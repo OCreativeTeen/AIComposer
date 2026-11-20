@@ -72,6 +72,10 @@ def _story_scene_list(video_detail: dict, scene_ui: dict) -> list:
 
 def _story_avatar_dir(video_detail: dict) -> str:
     """Use the linked project's portrait folder when one exists."""
+    identity = video_detail.get("story_id")
+    if identity:
+        from utility.story_resources import story_folder
+        return story_folder(video_detail.get("_resource_channel") or video_detail.get("channel") or "", identity)
     pid = project_manager.list_json_row_workflow_pid(video_detail)
     if not pid:
         return ""
@@ -554,6 +558,14 @@ def _open_story_program_dialog(gui, dlg, anchor, video_detail: dict, scene_ui: d
     from utility.cast_preset import program_mode_narrative
 
     _mode_shown, _mode_key, _mode_narr = program_mode_narrative(_series_label, _fallback_style)
+    if _mode_key == "story_act":
+        from gui.dl.prompts_notebooklm import _story_cast_text
+        from utility.cast_preset import validate_cast_for_mode
+
+        ok, reason = validate_cast_for_mode(_mode_key, _story_cast_text(video_detail))
+        if not ok:
+            messagebox.showwarning("生成节目", reason, parent=dlg)
+            return
     saved = dict(saved) if isinstance(saved, dict) else {}
     saved["narrative"] = _mode_narr
 
@@ -597,6 +609,7 @@ class SceneEditorImpl:
         persist_fn=None,
         embed_in=None,
         on_open_project=None,
+        on_new_project=None,
         on_regen_project=None,
         on_save_story=None,
         on_resummarize=None,
@@ -689,6 +702,7 @@ class SceneEditorImpl:
         scene_ui: dict = {}
 
         def _build_editor_ui():
+            config._RESOURCE_CHANNEL = channel_path or self.channel_path or ""
             channel_key = self._channel_config_key()
             nb_prompt_choices = _prompt_choice_entries(channel_key)
             prompt_row = ttk.Frame(frm)
@@ -3646,11 +3660,11 @@ class SceneEditorImpl:
                         user_instr = (instruction_tx.get("1.0", tk.END) or "").strip()
                         _pdf_raw_instr = user_instr  # t272: 用户自己写的说明（还没加 PDF 页数 / 材料说明）
                         # t447u / t263: 生成前检查人物：没有人物就不生成，请先按「人物设置」；
-                        # 故事对话（步数 0 或 1–6 都一样）/ 故事表演至少 2 个人物；播客要讲员 + 至少 1 位嘉宾
+                        # 故事表演必须有讲员，动态生成人物也不能跳过检查。
                         from utility import cast_preset as _cast_preset
 
                         _cast_mode = _cast_preset.mode_for_label(label)
-                        if _cast_mode and not _cast_preset.dynamic_cast_enabled(video_detail):  # t272: 勾了「动态生成人物」不拦
+                        if _cast_mode and (_cast_mode == "story_act" or not _cast_preset.dynamic_cast_enabled(video_detail)):  # t272: 勾了「动态生成人物」不拦
                             _panel = scene_ui.get("actor_panel")
                             _cast_now = (_panel.get_text() if _panel is not None
                                          else str(video_detail.get("story_actors") or ""))
@@ -4291,8 +4305,8 @@ class SceneEditorImpl:
                             title_var = tk.StringVar(value=_youtube_row_source_title(video_detail))
                         # 人物栏放在名称栏前面（第 2 行开头），名称栏改短。
                         scene_ui["actor_host"] = title_host
-                        title_entry = ttk.Entry(scene_ui.get("size_frm") or title_host, textvariable=title_var, width=14)
-                        title_entry.pack(side=tk.RIGHT, padx=(6, 0))
+                        title_entry = ttk.Entry(scene_ui.get("size_frm") or title_host, textvariable=title_var, width=36)
+                        title_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 6))
                         scene_ui["title_entry"] = title_entry
 
                         # 拖进文件改名时用这个名称栏和「保存」按钮的保存
@@ -4342,7 +4356,7 @@ class SceneEditorImpl:
                     if callable(on_save_story):
                         ttk.Frame(scene_ui["smart_slot"], width=28).pack(side=tk.LEFT)
                     if callable(on_save_story):
-                        # t274: 第 2 行最右边：[名称栏] [保存] [打开项目]（先 pack 的在最右）
+                        # 第 2 行最右边：名称、保存、新建项目、打开项目。
                         _row2 = scene_ui.get("size_frm") or scene_ui["smart_slot"]
                         if callable(on_open_project):
                             _open_style = "StoryOpenProject.TButton"
@@ -4351,12 +4365,37 @@ class SceneEditorImpl:
                                 _row2, text="打开项目", style=_open_style, width=8, command=on_open_project,
                             )
                             scene_ui["open_project_btn"].pack(side=tk.RIGHT, padx=(0, 2))
+                        if callable(on_new_project):
+                            scene_ui["new_project_btn"] = ttk.Button(
+                                _row2, text="新建项目", width=8, command=on_new_project,
+                            )
+                            scene_ui["new_project_btn"].pack(side=tk.RIGHT, padx=(0, 4))
+
+                        def refresh_project_button(_event=None):
+                            button = scene_ui.get("open_project_btn")
+                            if button is None:
+                                return
+                            from utility.story_projects import projects_for_story
+
+                            try:
+                                available = bool(projects_for_story(channel_path or self.channel_path, video_detail))
+                            except (OSError, ValueError):
+                                available = False
+                            button.state(["!disabled"] if available else ["disabled"])
+
+                        scene_ui["refresh_project_button"] = refresh_project_button
+                        _size_ctx = getattr(dlg, "_summary_drop_ctx", None)
+                        if isinstance(_size_ctx, dict):
+                            _size_ctx["refresh_project_button"] = refresh_project_button
+                        refresh_project_button()
+                        dlg.bind("<FocusIn>", lambda event: refresh_project_button()
+                                 if event.widget is dlg else None, add="+")
                         scene_ui["save_story_btn"] = ttk.Button(_row2, text="保存", width=5, command=on_save_story)
                         scene_ui["save_story_btn"].pack(side=tk.RIGHT, padx=(6, 4))
                         _te = scene_ui.get("title_entry")
                         if _te is not None and _te.master is scene_ui.get("size_frm"):
                             _te.pack_forget()
-                            _te.pack(side=tk.RIGHT, padx=(6, 0))
+                            _te.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 6))
 
                     def _offer_pdf_scene_generate(pdf_path: str) -> None:
                         importer = scene_ui.get("import_slide_pdf")
@@ -4524,7 +4563,7 @@ class SceneEditorImpl:
                             rows = project_manager.actor_entries(str(sc.get("actor") or ""))
                             for r in rows:
                                 present.setdefault(_cast_key(r), r)
-                            speaking = str(sc.get("speaking") or "")
+                            speaking = str(sc.get("speak_action") or "")
                             turns = parse_speaking_turns(speaking)
                             nums = {t.speaker for t in turns}
                             if nums or speaker_ids_in_text(speaking):
@@ -4604,11 +4643,11 @@ class SceneEditorImpl:
                                     continue
                                 mapping = {old + 1: new + 1 for new, old in enumerate(order)}
                                 segs = [segs[n] for n in order]
-                                speaking = str(sc.get("speaking") or "")
+                                speaking = str(sc.get("speak_action") or "")
                                 if speaking.strip():
                                     new_sp = project_manager.remap_speaker_marks(speaking, mapping)
                                     if new_sp != speaking:
-                                        sc["speaking"] = new_sp
+                                        sc["speak_action"] = new_sp
                                         sc.pop("speaking_timing", None)
                                 hit = -1
                             else:
@@ -4622,11 +4661,11 @@ class SceneEditorImpl:
                             else:
                                 pos = hit + 1  # <N> = actor 里的第 N 个人
                                 segs.pop(hit)
-                                speaking = str(sc.get("speaking") or "")
+                                speaking = str(sc.get("speak_action") or "")
                                 if speaking.strip():
                                     new_sp = _drop_speaker(speaking, pos)
                                     if new_sp != speaking:
-                                        sc["speaking"] = new_sp
+                                        sc["speak_action"] = new_sp
                                         sc.pop("speaking_timing", None)  # 时间轴对不上了，重新算
                             out = []  # t280: 新写法（讲员 = H …，人物不带标签）
                             for g in segs:
@@ -4688,9 +4727,19 @@ class SceneEditorImpl:
                             "ratio": ratio or video_detail.get("story_video_size") or project_manager.video_size_key(),
                         }
 
+                    video_detail["_resource_channel"] = channel_path or self.channel_path or ""
+                    config._RESOURCE_CHANNEL = video_detail["_resource_channel"]
+                    from utility.story_resources import bind_story
+                    bind_story(video_detail)
+
                     def _story_person_dir() -> str:
-                        d = _story_avatar_dir(video_detail)
-                        return d or os.path.join(config.AVATAR_PATH, "story")
+                        from utility.story_resources import bind_story, story_folder
+                        channel = channel_path or self.channel_path or config.get_channel_path(self._channel_config_key())
+                        folder = story_folder(channel, bind_story(video_detail, channel))
+                        os.makedirs(folder, exist_ok=True)
+                        with open(os.path.join(folder, ".story-resource"), "a"):
+                            pass
+                        return folder
 
                     def _story_channel_path() -> str:
                         """t444u：program/<频道>（翻候选肖像先用它的 avatar/<风格>/）。"""

@@ -32,7 +32,7 @@ class ImagesMixin:
         if not scene:
             return "break"
 
-        content = config.chinese_convert((scene.get("speaking") or scene.get("story_content") or ""), "zh")
+        content = config.chinese_convert((scene.get("speak_action") or ""), "zh")
 
         menu_x = menu_y = None
         if event is not None:
@@ -128,7 +128,7 @@ class ImagesMixin:
         return folder, names
 
     def _scene_dict_from_clipboard(self) -> dict | None:
-        """剪贴板文字是一场的 JSON，并且带有 visual、speaking、actor 时返回这三项。"""
+        """剪贴板文字是一场的 JSON，并且带有 visual、speak_action、actor 时返回这三项。"""
         try:
             raw = self.root.clipboard_get()
         except tk.TclError:
@@ -149,7 +149,7 @@ class ImagesMixin:
         if not isinstance(data, dict):
             return None
         folded = {str(key).lower(): key for key in data}
-        if not all(name in folded for name in ("visual", "speaking", "actor")):
+        if not all(name in folded for name in ("visual", "speak_action", "actor")):
             return None
 
         def as_text(value) -> str:
@@ -165,7 +165,7 @@ class ImagesMixin:
 
         return {
             "visual": as_text(data[folded["visual"]]),
-            "speaking": as_text(data[folded["speaking"]]),
+            "speak_action": as_text(data[folded["speak_action"]]),
             "actor": as_text(data[folded["actor"]]),
         }
 
@@ -215,7 +215,7 @@ class ImagesMixin:
             messagebox.showwarning("粘贴", "没有当前场景。", parent=self.root)
             return
         scene["visual"] = payload.get("visual") or ""
-        scene["speaking"] = payload.get("speaking") or ""
+        scene["speak_action"] = payload.get("speak_action") or ""
         scene["actor"] = project_manager.normalize_actor_text(payload.get("actor") or "")
         self.workflow.save_scenes_to_json()
         self.update_scene_display()
@@ -1173,7 +1173,7 @@ class ImagesMixin:
 
                 fd, tmp = tempfile.mkstemp(suffix=".mp4")
                 os.close(fd)
-                duration = estimate_speaking_preview_seconds(scene.get("speaking") or "")
+                duration = estimate_speaking_preview_seconds(scene.get("speak_action") or "")
                 write_still_preview_mp4(image, tmp, duration=duration, audio_path=audio)
                 refresh_scene_media(scene, "clip", ".mp4", tmp)
                 tmp = None

@@ -240,6 +240,8 @@ def _apply_project_config_to_list_row(
     row: dict, selected_config: dict, *, channel_path: str = ""
 ) -> None:
     """将新建/更新后的项目配置写入频道热门列表中的源视频行（不克隆新行；保留外层 YouTube ``id``）。"""
+    from utility.story_resources import bind_story
+    selected_config["story_id"] = bind_story(row, channel_path)
     row.pop("cloned_from_id", None)
     row.pop("cloned_from_url", None)
     row.pop("youtube_source_id", None)

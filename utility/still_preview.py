@@ -108,7 +108,7 @@ def attach_still_preview_to_scene(scene: dict, dest_path: str, *, audio_path: st
         existing = scene.get("clip_audio") or ""
         if existing and os.path.isfile(existing):
             own_audio = existing
-    duration = estimate_speaking_preview_seconds(scene.get("speaking") or "")
+    duration = estimate_speaking_preview_seconds(scene.get("speak_action") or "")
     write_still_preview_mp4(image, dest_path, duration=duration, audio_path=own_audio)
     scene["clip"] = dest_path
     return dest_path

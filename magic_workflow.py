@@ -262,7 +262,7 @@ class MagicWorkflow(EpisodeOpsMixin):
         prompt_dict = {}
         # 提取当前场景的关键信息
         actor = scene_data.get("actor", "")
-        speaking = scene_data.get("speaking", "")
+        speaking = scene_data.get("speak_action", "")
         visual = scene_data.get("visual", "")
 
         narrator = project_manager.project_narrator()
@@ -486,9 +486,9 @@ class MagicWorkflow(EpisodeOpsMixin):
         for key in ("back", "back_audio", "back_image_last", "back_with"):
             from_scene.pop(key, None)
 
-        speaking = from_scene.get("speaking", "")
+        speaking = from_scene.get("speak_action", "")
         caption = from_scene.get("caption", "")
-        from_scene["speaking"] = speaking + "  " + to_scene.get("speaking", "") if ending_punctuation(speaking) else speaking + "... " + to_scene.get("speaking", "")
+        from_scene["speak_action"] = speaking + "  " + to_scene.get("speak_action", "") if ending_punctuation(speaking) else speaking + "... " + to_scene.get("speak_action", "")
         from_scene["caption"] = caption + "  " + to_scene.get("caption", "") if ending_punctuation(caption) else caption + "... " + to_scene.get("caption", "")
         from_scene.pop("voiceover", None)
         # merged_duration = self.find_duration(from_scene) + self.find_duration(to_scene)
@@ -529,11 +529,14 @@ class MagicWorkflow(EpisodeOpsMixin):
         if current_index < 0 or current_index >= len(self.scenes):
             return False
 
+        source = self.scenes[current_index]
+        dup = copy.deepcopy(source)
+        self._retarget_actor_versions(dup, source)
         if is_append:
-            new_scenes = [self.scenes[current_index], self.scenes[current_index].copy()]
+            new_scenes = [source, dup]
             self.replace_scene_with_others(current_index+1, new_scenes)
         else:
-            new_scenes = [self.scenes[current_index].copy(), self.scenes[current_index]]
+            new_scenes = [dup, source]
             self.replace_scene_with_others(current_index, new_scenes)
         self.touch_episode_media(self.scene_group(self.scenes[current_index]))
 
@@ -662,13 +665,14 @@ class MagicWorkflow(EpisodeOpsMixin):
         if position<=0 or position >= original_duration:
             return False
 
-        original_content = current_scene.get("speaking", "")
+        original_content = current_scene.get("speak_action", "")
         original_audio_clip = get_file_path(current_scene, "clip_audio")
         original_video_clip = get_file_path(current_scene, "clip")
 
         # 须用深拷贝：浅拷贝会使两半场景共享嵌套 dict/list，后续任一侧原地修改会污染另一侧，
         # 表现为「别的镜」或后半段 speaking / 其它字段错乱。
         next_scene = copy.deepcopy(current_scene)
+        self._retarget_actor_versions(next_scene, current_scene)
 
         self.replace_scene_with_others(n, [current_scene, next_scene])
 
@@ -692,14 +696,29 @@ class MagicWorkflow(EpisodeOpsMixin):
             if s["id"] > max_section_id:
                 max_section_id = s["id"]
 
-        current_scene["speaking"] = original_content  #original_content[:int(len(original_content)*current_ratio)]
+        current_scene["speak_action"] = original_content  #original_content[:int(len(original_content)*current_ratio)]
         current_scene["id"] = max_section_id + 1
-        next_scene["speaking"] = original_content     #original_content[int(len(original_content)*(1.0-current_ratio)):]
+        next_scene["speak_action"] = original_content     #original_content[int(len(original_content)*(1.0-current_ratio)):]
         next_scene["id"] = max_section_id + 2
         self._copy_zero_slots(current_scene, next_scene)
 
         self.save_scenes_to_json()
         return True
+
+    def _retarget_actor_versions(self, scene: dict, source: dict) -> None:
+        """复制或分离出来的新场：每个人物版本号往后加，已启用的肖像拷到新号码。"""
+        import config
+        import project_manager
+        from utility.actor_version import retarget_scene_versions
+
+        try:
+            avatar_dir = config.get_project_avatar_path(self.pid)
+        except Exception:
+            avatar_dir = ""
+        retarget_scene_versions(
+            self.scenes, scene, copy_from=source, avatar_dir=avatar_dir,
+            style=project_manager.current_visual_style(),
+        )
 
     def _copy_zero_slots(self, source: dict, dest: dict) -> None:
         """新场景另存一份和来源相同的 ZERO，不把 ZERO 按时间切开。"""
@@ -914,6 +933,10 @@ class MagicWorkflow(EpisodeOpsMixin):
             from utility.scene_shot import ensure_scene_shots
 
             if ensure_scene_shots(self.scenes):  # t440u: 旧项目没有 shot 的场补 "1-1"
+                changed = True
+            from utility.actor_version import assign_scene_versions
+
+            if assign_scene_versions(self.scenes):
                 changed = True
             if changed:
                 self.save_scenes_to_json()
@@ -2547,6 +2570,9 @@ class MagicWorkflow(EpisodeOpsMixin):
             from utility.scene_shot import ensure_scene_shots
 
             ensure_scene_shots(self.scenes)  # t440u: 新加 / 新拆的场也都要有 shot（已有的不改）
+            from utility.actor_version import assign_scene_versions
+
+            assign_scene_versions(self.scenes)
             try:  # t280: 存的时候 actor 旧写法（人物N： / 讲员：）改成新写法（只改标签）
                 import project_manager as _pm
                 _pm.migrate_scene_actors(self.scenes)

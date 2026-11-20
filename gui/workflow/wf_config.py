@@ -149,6 +149,7 @@ class ConfigMixin:
     def apply_config_to_gui(self, config_data):
         """将配置数据应用到GUI组件"""
         try:
+            config._RESOURCE_CHANNEL = config_data.get("channel") or ""
             # 加载PID (只读标签)
             pid = config_data.get('pid', '')
             if hasattr(self, 'shared_pid'):

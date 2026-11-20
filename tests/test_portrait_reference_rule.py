@@ -126,15 +126,16 @@ class PortraitReferenceRuleTest(unittest.TestCase):
             self.assertIn("only identifies a person in picture 1", sys_txt)
 
     def test_image_order_matches_labels(self):
-        """Dialog sends [scene] + portraits in portrait_refs order; the R2V workflow wires ref_image_0 = scene."""
+        """首帧永远是第 1 张。选了尾帧时第 2 张是尾帧，肖像从第 3 张起；没选尾帧时肖像从第 2 张起。"""
         dlg = (ROOT / "gui/video_prompt_dialog.py").read_text(encoding="utf-8")
-        self.assertIn("images = images[:1] + [p for _n, _name, p in portrait_refs]", dlg)
-        self.assertIn("_pics = {n: k for k, (n, _nm, _p) in enumerate(portrait_refs, 2)}", dlg)
+        self.assertIn("images = images[:_head] + [p for _n, _name, p in portrait_refs]", dlg)
+        self.assertIn('_pic0 = 3 if frames == "two" else 2', dlg)
         mm = (ROOT / "utility/minimax_dual.py").read_text(encoding="utf-8")
-        self.assertIn("_refs = list(_imgs[1:1 + _n])", mm)
+        self.assertIn("_off = 2 if _two else 1", mm)
+        self.assertIn("_refs = list(_imgs[_off:_off + _n])", mm)
         sd = (ROOT / "utility/sd_image_processor.py").read_text(encoding="utf-8")
-        self.assertIn('"scene (first frame)" if i == 0 else f"portrait <Picture {i + 1}>"', sd)
-        self.assertIn("names = [image_name] + list(ref_image_names or [])", sd)
+        self.assertIn('titles.append("closing frame <Picture 2>")', sd)
+        self.assertIn('titles.append(f"portrait <Picture {len(names)}>")', sd)
 
 
 if __name__ == "__main__":

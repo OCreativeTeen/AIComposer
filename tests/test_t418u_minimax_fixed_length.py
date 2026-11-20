@@ -76,16 +76,16 @@ class DialogWiringTest(unittest.TestCase):
 
     def test_on_go_uses_fixed_length(self):
         go = DLG.split("    def on_go(", 1)[1].split("\n    def ", 1)[0]
-        i = go.index("_dur = duration_var.get()")
+        i = go.index("_dur = selected(duration_var)")
         j = go.index('if _dur == "auto":')
         head = go[i:j]
         self.assertIn("minimax_fixed_length_mode(", head)
-        self.assertIn("_dur = minimax_fixed_length(mm_fixed_var.get())", head)
+        self.assertIn("_dur = minimax_fixed_length(selected(mm_fixed_var))", head)
         self.assertIn("_secs = float(_sdp.minimax_submit_seconds(_dur))", go)
 
     def test_no_segments_without_speech(self):
         seg = DLG.split("    def _seg_count(sc) -> int:", 1)[1].split("\n    def ", 1)[0]
-        self.assertIn("_cfg_mm.is_minimax(backend_var.get()) and (story_var.get() or not speaking_var.get())", seg)
+        self.assertIn("_cfg_mm.is_minimax(selected(backend_var)) and (selected(story_var) or not selected(speaking_var))", seg)
         self.assertLess(seg.index("return 1"), seg.index('episode.get("segments")'))
 
     def test_length_box_switches(self):

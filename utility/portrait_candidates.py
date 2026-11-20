@@ -42,7 +42,9 @@ def style_folders(root: str) -> list:
     if not root or not os.path.isdir(root):
         return []
     return [d for d in sorted(os.listdir(root), key=str.lower)
-            if os.path.isdir(os.path.join(root, d)) and d.lower() not in NON_STYLE_DIRS and not d.startswith("_")]
+            if os.path.isdir(os.path.join(root, d))
+            and d.lower() not in NON_STYLE_DIRS and not d.startswith("_")
+            and not os.path.isfile(os.path.join(root, d, ".story-resource"))]
 
 
 def match_style_folder(root: str, token: str) -> str:
@@ -98,6 +100,14 @@ def library_candidates(root: str, token: str, body: str = "", channel_root: str 
         paths += list_images(os.path.join(root, d))
     label = f"全部风格（没有「{token}」文件夹）" if token else "全部风格"
     return _ranked(paths, body), label
+
+
+def channel_style_candidates(root: str, token: str, body: str = "", exclude=()) -> tuple:
+    """Browse only the selected visual style in this channel's shared library."""
+    folder = match_style_folder(root, token)
+    paths = list_images(os.path.join(root, folder)) if folder else []
+    skip = {_norm(path) for path in exclude if path}
+    return _ranked([path for path in paths if _norm(path) not in skip], body), f"频道图库 / {folder or token}"
 
 
 def project_candidates(avatar_dir: str, token: str = "", exclude=(), body: str = "") -> list:

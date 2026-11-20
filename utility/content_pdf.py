@@ -298,8 +298,11 @@ def project_avatar_folders(avatar_dir: str) -> list[str]:
     return [avatar_dir]
 
 
-def actor_portrait_path(role: str, name: str, avatar_dir: str = "", style: str | None = None) -> str:
-    """Look up the project override before legacy and shared portraits."""
+def actor_portrait_path(role: str, name: str, avatar_dir: str = "", style: str | None = None, version: int = 0) -> str:
+    """Look up the project override before legacy and shared portraits.
+
+    version > 0：先找这一版单独存过的肖像（文件名带 _v号码）。没存过就用基础图（version 0）。
+    """
     import config
     from utility.actor_edit_fields import split_actor_edit_body
 
@@ -308,6 +311,16 @@ def actor_portrait_path(role: str, name: str, avatar_dir: str = "", style: str |
     if not stem:
         return ""
     style = _style_or_current(style)
+    try:
+        number = int(version or 0)
+    except (TypeError, ValueError):
+        number = 0
+    if number > 0:
+        from utility.actor_version import activated_portrait_path
+
+        found = activated_portrait_path(name, number, avatar_dir, style)
+        if found:
+            return found
     for folder in project_avatar_folders(avatar_dir):
         path = find_actor_portrait_in(folder, stem, style, local_first=True)
         if path:
@@ -320,11 +333,14 @@ def actor_portrait_path(role: str, name: str, avatar_dir: str = "", style: str |
         if len(bits) >= 3:
             names.append("/".join(bits[:3]))
         return config.find_avatar_png([portrait_stem(value) for value in names], style)
-    return find_actor_portrait_in(os.path.join(config.AVATAR_PATH, "story"), stem, style)
+    return find_actor_portrait_in(config.channel_avatar_library(), stem, style)
 
 
-def actor_portrait_dest(role: str, name: str, avatar_dir: str = "", style: str | None = None) -> str:
-    """Choose a project-local destination when the caller supplies one."""
+def actor_portrait_dest(role: str, name: str, avatar_dir: str = "", style: str | None = None, version: int = 0) -> str:
+    """Choose a project-local destination when the caller supplies one.
+
+    version > 0 时写到项目肖像目录的「基础名_v号码」，这一写就算这个版本启用了。version 0 仍是基础图。
+    """
     import config
 
     from utility.actor_edit_fields import split_actor_edit_body
@@ -332,9 +348,21 @@ def actor_portrait_dest(role: str, name: str, avatar_dir: str = "", style: str |
     name, _ = split_actor_edit_body(name)
     if not name:
         return ""
-    stem = portrait_stem(name)
+    try:
+        number = int(version or 0)
+    except (TypeError, ValueError):
+        number = 0
+    if number > 0:
+        from utility.actor_version import version_stem
+
+        stem = version_stem(name, number)
+    else:
+        stem = portrait_stem(name)
     if not stem:
         return ""
+    if number > 0 and avatar_dir:
+        os.makedirs(avatar_dir, exist_ok=True)
+        return os.path.join(os.path.abspath(avatar_dir), stem + ".png")
     if role == "host" and len(project_avatar_folders(avatar_dir)) < 2:
         folder = config.avatar_style_dest_dir(_style_or_current(style))
         os.makedirs(folder, exist_ok=True)
@@ -396,7 +424,8 @@ def override_portrait_path(name: str, override_label: str, style: str | None = N
     return "", " 或 ".join(f"{t}.{exts}" for t in tries)
 
 
-def actor_image_for(role: str, name: str, avatar_dir: str = "", override_label: str = "", style: str | None = None) -> str:
+def actor_image_for(role: str, name: str, avatar_dir: str = "", override_label: str = "", style: str | None = None,
+                    version: int = 0) -> str:
     """人物形象图：有「换成」覆盖时按覆盖查头像库（找不到就没有图，并记下期望的文件名），否则同人物栏。"""
     import config
 
@@ -407,7 +436,7 @@ def actor_image_for(role: str, name: str, avatar_dir: str = "", override_label: 
             print(f"[portrait] 换成 {override_label_short(override_label)}：{name} 没有形象图，期望 "
                   f"{expected or '(名字里没有 man / woman，无法确定性别)'}（找过 {where}）")
         return path
-    return actor_portrait_path(role, name, avatar_dir, style)
+    return actor_portrait_path(role, name, avatar_dir, style, version)
 
 
 MAX_INPUT_IMAGES = 5  # Grok Imagine 编辑最多 5 张输入图（xAI 文档：image edit up to 5 source images）
@@ -430,6 +459,7 @@ def scene_actor_reference_images(
     if not isinstance(scene, dict):
         return []
     text = project_manager.actor_text_for_generation(scene.get("actor") or "")
+    from utility.actor_version import version_for
     rows = []
     for pos, row in enumerate(project_manager.active_actor_entries(text), 1):
         body, _motion = project_manager.split_actor_motion((row.get("body") or "").strip())
@@ -444,7 +474,8 @@ def scene_actor_reference_images(
             break
     sent = [os.path.abspath(base_image)] if base_image and os.path.isfile(base_image) else []
     for row in rows:
-        path = actor_image_for(row["role"], row["name"], avatar_dir, override_label, style)
+        path = actor_image_for(row["role"], row["name"], avatar_dir, override_label, style,
+                               version_for(scene, row["name"]))
         row["image"] = ""
         row["image_no"] = 0
         if not path:

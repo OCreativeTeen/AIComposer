@@ -87,11 +87,15 @@ CAST_BUTTON = "「人物设置」"
 def validate_cast_for_mode(mode: str, cast_text) -> tuple:
     """场景生成前检查人物栏。返回 (ok, 说明)。t263: 场景生成必须先有人物（没有人物不生成）：
     人物栏是空的 → 请先按「人物设置」生成讲员和人物；播客要有讲员（主持）加至少 1 位嘉宾（人物）；
-    故事对话（步数 0 或 1–6 都一样）/ 故事表演至少 2 个人物（讲员可有可无）。"""
+    故事对话至少 2 个人物，故事表演必须有讲员。"""
     host, people = cast_counts(cast_text or "")
     name = MODE_NAMES.get(mode, mode)
     if mode not in MODE_RULES:
         return True, ""
+    if mode == "story_act":
+        return (True, "") if host else (
+            False, "故事表演必须有一位讲员。请双击人物栏添加或选定讲员，再提交。"
+        )
     if not host and people == 0:
         return False, (f"{name}需要人物：人物栏现在是空的。请先按{CAST_BUTTON}生成"
                        + ("讲员和人物" if MODE_RULES[mode][0] else "人物")

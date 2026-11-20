@@ -139,18 +139,7 @@ class SceneDisplayMixin:
 
         self.extension_var.set(self._extension_scene_value_to_combo_string(scene_data.get("extension", 0)))
 
-        speaking_text = scene_data.get("speaking", "") or ""
-        old_voiceover = (scene_data.get("voiceover") or "").strip()
-        if old_voiceover and "<" not in speaking_text:
-            if speaking_text.strip():
-                speaking_text = speaking_text.rstrip() + f" <2> {old_voiceover}"
-            else:
-                speaking_text = f"<1> {old_voiceover}"
-            scene_data["speaking"] = speaking_text
-            scene_data.pop("voiceover", None)
-            self.workflow.save_scenes_to_json()
-        if project_manager.scene_is_story_act(scene_data):
-            speaking_text = project_manager.speaking_box_text(scene_data)  # Story Act：显示 story_content
+        speaking_text = scene_data.get("speak_action") or ""
         self.scene_speaking.delete("1.0", tk.END)
         self.scene_speaking.insert("1.0", speaking_text)
 
@@ -247,7 +236,7 @@ class SceneDisplayMixin:
 
             image = scene_image(sc)
             actor_seed = (sc.get("actor") or "").strip()
-            speech_seed = (sc.get("speaking") or sc.get("voiceover") or "").strip()
+            speech_seed = (sc.get("speak_action") or "").strip()
 
             def remix_visual(text, actor=actor_seed, speaking=speech_seed):
                 rows = config_prompt._scene_speakers({"actor": actor})
@@ -316,10 +305,9 @@ class SceneDisplayMixin:
                     sc["actor_before_remix"] = sc.get("actor") or ""
                     sc["actor"] = new_actor
                     sc.pop("speaking_timing", None)
-                if speech != (sc.get("speaking") or sc.get("voiceover") or "").strip():
+                if speech != (sc.get("speak_action") or "").strip():
                     sc.pop("speaking_timing", None)
-                    sc.pop("voiceover", None)
-                    sc["speaking"] = speech
+                    sc["speak_action"] = speech
                 modes = [action for action in (remix_history[0] if remix_history else ())
                          if action in ("Remix 过渡", "Remix Speaking")]
                 if modes and modes[-1] == "Remix 过渡":
@@ -380,7 +368,7 @@ class SceneDisplayMixin:
             initial_edit=initial_edit,
             extra_label="人物（Remix 后的建议，可修改；确定时一起写进 人物 栏）" if is_visual else None,
             extra_initial=(scene.get("actor") or "").strip(),
-            speaking_initial=(scene.get("speaking") or scene.get("voiceover") or "").strip() if is_visual else None,
+            speaking_initial=(scene.get("speak_action") or "").strip() if is_visual else None,
             remix_label="Remix Visual" if is_visual else "Remix",
             extra_remix_actions=extra_actions,
             include_remix_history=is_visual,

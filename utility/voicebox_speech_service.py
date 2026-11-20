@@ -26,9 +26,9 @@ from utility.file_util import safe_copy_overwrite
 # 与 minimax_speech_service 一致，供 GUI import EXPRESSION_STYLES
 EXPRESSION_STYLES = ["happy", "sad", "angry", "fearful", "disgusted", "surprised", "calm"]
 
-def _repo_media_voices_json_path() -> str:
+def _repo_media_voices_json_path(pid: str = "") -> str:
     """音色表：``D:\\AI_MEDIA\\avatar\\voices.json``（``config.AVATAR_PATH``）。"""
-    return os.path.join(config.AVATAR_PATH, "voices.json")
+    return os.path.join(config.channel_avatar_library(config.project_channel_of(pid) if pid else ""), "voices.json")
 
 
 DEFAULT_BASE_URL = config.VOICEBOX_BASE_URL  # .env VOICEBOX_BASE_URL
@@ -765,7 +765,7 @@ def _ensure_voices_for_project(pid: str) -> None:
     if _voice_json_applied_pid == pid:
         return
     VOICES = copy.deepcopy(_VOICES_DEFAULT_SNAPSHOT)
-    path = _repo_media_voices_json_path()
+    path = _repo_media_voices_json_path(pid)
     if os.path.isfile(path):
         try:
             with open(path, "r", encoding="utf-8") as f:

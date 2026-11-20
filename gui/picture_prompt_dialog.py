@@ -12,7 +12,7 @@ from gui.video_prompt_dialog import _place_popup_near
 from gui.prompt_fyi import clean_fyi_history, pack_fyi_note, prepend_fyi
 
 
-PICTURE_CONTENT_CHOICES = (("keep", "保持原图内容（只改画风）"), *config_prompt.STORY_STYLE_CHOICES)
+PICTURE_CONTENT_CHOICES = (("keep", "保持原图内容（只改画风）"), ("story", "故事"))
 _DEFAULT_CHOICE = {"content_mode": "keep", "text": "keep", "backend": "qn"}
 
 
@@ -42,8 +42,11 @@ def _clean_choice(saved) -> dict:
         choice["text"] = saved["text"]
     elif saved.get("text") == "remove":
         choice["text"] = "express"
-    if saved.get("content_mode") in {key for key, _ in PICTURE_CONTENT_CHOICES}:
-        choice["content_mode"] = saved["content_mode"]
+    mode = saved.get("content_mode")
+    if mode in ("story", "story_speak", "story_act", "podcast"):
+        choice["content_mode"] = "story"
+    elif mode == "keep":
+        choice["content_mode"] = "keep"
     from utility.scene_image_slots import IMAGE_CHOICE_KEYS
 
     if saved.get("image") in IMAGE_CHOICE_KEYS:
@@ -51,6 +54,8 @@ def _clean_choice(saved) -> dict:
     choice["fyi_history"] = clean_fyi_history(saved)
     choice["backend"] = picture_edit_backend(saved.get("backend"))
     choice["background"] = bool(saved.get("background", True))
+    for key in ("use_visual", "use_speak_action", "use_actor"):
+        choice[key] = bool(saved.get(key))
     return choice
 
 
@@ -280,6 +285,18 @@ def open_picture_prompt_dialog(
     for value, label in config_prompt.PICTURE_FLOW_TEXT_CHOICES:
         ttk.Radiobutton(text_box, text=label, value=value, variable=text_var).pack(anchor=tk.W)
 
+    scene_box = ttk.LabelFrame(groups, text="本场内容", padding=(8, 4))
+    scene_box.pack(side=tk.LEFT, anchor=tk.N, padx=(8, 0))
+    visual_var = tk.BooleanVar(value=bool(last.get("use_visual")))
+    speak_var = tk.BooleanVar(value=bool(last.get("use_speak_action")))
+    actor_field_var = tk.BooleanVar(value=bool(last.get("use_actor")))
+    for label, var in (
+        ("场景 (visual)", visual_var),
+        ("讲话动作 (speak_action)", speak_var),
+        ("人物 (actor)", actor_field_var),
+    ):
+        ttk.Checkbutton(scene_box, text=label, variable=var).pack(anchor=tk.W)
+
     _img_box = None
     _cover_box = None
     _cover_path = ""
@@ -392,6 +409,9 @@ def open_picture_prompt_dialog(
             "background": bool(bg_include_var.get()),
             "backend": picture_edit_backend(backend_var.get()),
             "mode": mode,
+            "use_visual": bool(visual_var.get()),
+            "use_speak_action": bool(speak_var.get()),
+            "use_actor": bool(actor_field_var.get()),
         }
 
     def remember() -> None:
@@ -440,10 +460,23 @@ def open_picture_prompt_dialog(
                      "可以写「注意 / FYI」（会放在提示词最前面）。回来的图再用 Lanczos 对齐到这个尺寸，写回方式同其他图片修改。",
             )
             return
-        if content_var.get() == "keep":
-            hint.config(text="套用项目的画面风格和场景风格，保留原图内容。")
+        picked = []
+        if visual_var.get():
+            picked.append("场景")
+        if speak_var.get():
+            picked.append("讲话动作")
+        if actor_field_var.get():
+            picked.append("人物")
+        if not picked:
+            if content_var.get() == "keep":
+                hint.config(text="套用项目的画面风格和场景风格，保留原图内容。本场内容都没勾，不按 visual、讲话动作或人物改画面。")
+            else:
+                hint.config(text="选了故事，但本场内容都没勾，画面内容保持原图。要按这一场改，勾上场景、讲话动作或人物。")
         else:
-            hint.config(text="套用项目画风，并按本场内容补全或修正人物。只有本场讲员有肖像时才让讲员出镜。")
+            hint.config(text="勾上的会写进提示词：" + "、".join(picked) + "。"
+                        "这张图是这一场的开始。场景里的镜头或换景用最开始的位置；"
+                        "讲话动作里的发展用开始时的姿势和站位，不用结束时的样子。"
+                        "勾了人物，图里没有的人会补进去。没勾的部分保持原图。")
 
     def close() -> None:
         remember()
@@ -577,27 +610,35 @@ def open_picture_prompt_dialog(
                     raise
                 messagebox.showwarning("图片修改", f"{exc}。", parent=dlg)
                 return None
+            from utility.portrait_refs import number_web_rows, portrait_reference_lines, scene_portrait_rows
+
             rows, refs = [], []
-            if content_mode != "keep":
+            use_visual = bool(visual_var.get())
+            use_speak = bool(speak_var.get())
+            use_actor = bool(actor_field_var.get())
+            # 没勾「人物 (actor)」：只发这一场的图，不查、不附任何人物肖像。
+            # 勾了才发：图1 = 本场图，图2.. = 本场 actor 里有肖像文件的人；没肖像的人只靠文字。
+            if use_actor:
                 rows = scene_actor_reference_images(scene, avatar_dir=actor_avatar_dir, base_image=base, style=style)
                 notes = {i: config_prompt.actor_scene_note(actor) for i, actor in
                          enumerate(config_prompt._scene_speakers(scene), 1)}
-                rows = [dict(row, look=notes.get(row["pos"], "")) for row in rows
-                        if row["role"] != "host" or row.get("image")]
-            if comfy:
-                rows.sort(key=lambda row: row["role"] != "host")
-                rows = [dict(row, image="") if row.get("image") == base else row for row in rows]
-                rows, refs = config_prompt.comfy_cast_rows(rows, comfy)
-            else:
-                for row in rows:
-                    ref = row.get("image")
-                    if ref and ref != base and ref not in refs:
-                        refs.append(ref)
-                    row["image_no"] = refs.index(ref) + 2 if ref in refs else 0
+                rows = scene_portrait_rows([dict(row, look=notes.get(row["pos"], "")) for row in rows],
+                                           use_actor=True)
+                if comfy:
+                    rows.sort(key=lambda row: row["role"] != "host")
+                    rows = [dict(row, image="") if row.get("image") == base else row for row in rows]
+                    rows, refs = config_prompt.comfy_cast_rows(rows, comfy)
+                else:
+                    rows, refs = number_web_rows(rows, base, backend)
             prompt, negative = config_prompt.build_picture_content_edit_prompt(
                 scene, rows, content_mode=content_mode, visual_style=style, scene_style=scene_style,
                 text=text_var.get(), backend=comfy, fyi=fyi, background=background,
+                use_visual=use_visual, use_speak_action=use_speak, use_actor=use_actor,
             )
+            portrait_lines = portrait_reference_lines(rows, backend=comfy or backend, comfy=bool(comfy),
+                                                      use_actor=use_actor) if use_actor else []
+            if portrait_lines:  # 勾了人物才写「图N 是谁的肖像」
+                prompt += "\n\n" + "\n".join(portrait_lines)
             aspect = "" if comfy else config_prompt.output_aspect_line(_project_video_size())
             if aspect:
                 prompt += "\n\n" + aspect
@@ -888,6 +929,9 @@ def open_picture_prompt_dialog(
                     pass
     dlg.protocol("WM_DELETE_WINDOW", close)
     content_var.trace_add("write", refresh)
+    visual_var.trace_add("write", refresh)
+    speak_var.trace_add("write", refresh)
+    actor_field_var.trace_add("write", refresh)
     refresh()
     near = anchor if anchor is not None else parent
     _place_popup_near(dlg, near, below=True)

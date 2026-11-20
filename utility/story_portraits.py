@@ -42,67 +42,15 @@ def _dest_for(src: str, avatar_dir: str) -> str:
 
 
 def adopt_project_portraits(pid: str, channel_path: str, story: dict, project: dict, *, source_pid=""):
-    """Copy the selected story and channel portraits into the project's media/avatar."""
-    from utility.content_pdf import (
-        actor_portrait_path, find_actor_portrait_in, project_avatar_folders,
-    )
-    from utility.portrait_candidates import channel_avatar_dir
-    from utility.scene_json import _parse_scene_json_list
+    """Associate projects with the story-owned portrait folder without copying."""
+    from utility.story_resources import bind_story, story_folder
 
-    channel = project.get("channel") or ""
-    style = project.get("visual_style") or project_manager.current_visual_style()
-    target = config.get_project_avatar_path(pid, channel)
-    project_folders = project_avatar_folders(target)
-    roots = []
-    if source_pid and source_pid != pid:
-        roots += project_avatar_folders(config.get_project_avatar_path(source_pid, channel))
-    roots.append(story_avatar_root())
-    channel_root = channel_avatar_dir(channel_path)
-    texts = []
-    for record in (story, story.get(project_manager.PROJECT_PROFILE_KEY), project):
-        if not isinstance(record, dict):
-            continue
-        texts.append(record.get("story_actors") or "")
-        texts.extend(scene.get("actor") or "" for scene in _parse_scene_json_list(record.get("scene_content")))
-    texts += _scene_actor_texts(os.path.dirname(os.path.dirname(target)))
-    os.makedirs(target, exist_ok=True)
-    copied = []
-    seen = set()
-    for text in texts:
-        for row in project_manager.cast_entries(text):
-            role = row["role"]
-            name, _ = project_manager.split_actor_motion(row["body"])
-            if not name or project_manager.actor_is_absent(name):
-                continue
-            stem = portrait_stem(name)
-            if not stem or stem in seen:
-                continue
-            seen.add(stem)
-            if any(find_actor_portrait_in(folder, stem, style, local_first=True) for folder in project_folders):
-                continue
-            source = next((path for root in roots if (path := find_actor_portrait_in(root, stem, style, local_first=True))), "")
-            if not source:
-                source = find_actor_portrait_in(channel_root, stem, style)
-            if not source and role == "host":
-                source = actor_portrait_path(role, name, style=style)
-            if source:
-                dest = os.path.join(target, stem + os.path.splitext(source)[1])
-                with open(source, "rb") as incoming:
-                    try:
-                        outgoing = open(dest, "xb")
-                    except FileExistsError:
-                        continue
-                    try:
-                        with outgoing:
-                            shutil.copyfileobj(incoming, outgoing)
-                    except OSError:
-                        os.unlink(dest)
-                        raise
-                copied.append((source, dest))
-    return copied
+    project["story_id"] = bind_story(story, channel_path)
+    folder = story_folder(channel_path, project["story_id"])
+    os.makedirs(folder, exist_ok=True)
+    open(os.path.join(folder, ".story-resource"), "a").close()
+    return []
 
-
-# ---------------------------------------------------------------- 迁移 ----
 def _walk_strings(v, fn):
     """把 JSON 里每个字符串交给 fn（返回新串或 None），返回 (新值, 改了几处)。"""
     if isinstance(v, str):

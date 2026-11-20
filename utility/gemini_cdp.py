@@ -199,14 +199,23 @@ def _prompt_landed(text: str, prompt: str) -> bool:
     return want[:30] in body
 
 
+_COMPOSER_JS = """() => {
+    const roots = [...document.querySelectorAll(
+        'input-area-v2 rich-textarea .ql-editor, input-area-v2 .ql-editor[contenteditable="true"]'
+    )];
+    if (!roots.length) {
+        const all = [...document.querySelectorAll('rich-textarea .ql-editor, div.ql-editor[contenteditable="true"]')];
+        return all.length ? all[all.length - 1] : null;
+    }
+    return roots[roots.length - 1];
+}"""
+
+
 def _composer_text(page) -> str:
+    """只读最下面那个输入框。发出去的那条消息也是 ql-editor，不能拿页面上的第一个。"""
     try:
         return page.evaluate(
-            """() => {
-                const el = document.querySelector('rich-textarea .ql-editor')
-                    || document.querySelector('div.ql-editor[contenteditable="true"]');
-                return el ? (el.innerText || '') : '';
-            }"""
+            "() => { const el = (" + _COMPOSER_JS + ")(); return el ? (el.innerText || '') : ''; }"
         ) or ""
     except Exception:
         return ""
@@ -217,8 +226,7 @@ def _insert_prompt(page, prompt: str) -> bool:
     try:
         ok = page.evaluate(
             """(text) => {
-                const el = document.querySelector('rich-textarea .ql-editor')
-                    || document.querySelector('div.ql-editor[contenteditable="true"]');
+                const el = (""" + _COMPOSER_JS + """)();
                 if (!el) return false;
                 el.focus();
                 const sel = window.getSelection();
@@ -258,6 +266,26 @@ def _send_prompt(page) -> None:
         raise RuntimeError("Gemini 输入框里已经有提示词，但没有找到可点的发送按钮")
 
 
+def _turn_sent(page, prompt: str) -> bool:
+    """提示词已经出现在发出去的消息里，或者 Gemini 已经在生成。"""
+    want = re.sub(r"\s+", "", (prompt or "").strip())[:30]
+    try:
+        return bool(page.evaluate(
+            """(want) => {
+                const norm = (t) => (t || '').replace(/\\s+/g, '');
+                const sent = !!want && [...document.querySelectorAll('user-query')]
+                    .some((q) => norm(q.innerText).includes(want));
+                if (sent) return true;
+                return !!document.querySelector(
+                    'button[aria-label*="停止"], button[aria-label*="Stop" i], thinking-dots-animation, .thinking-dots'
+                );
+            }""",
+            want,
+        ))
+    except Exception:
+        return False
+
+
 def _submit_prompt(page, prompt: str, status: Status) -> None:
     if not _insert_prompt(page, prompt):
         got = re.sub(r"\s+", " ", _composer_text(page)).strip()
@@ -266,12 +294,16 @@ def _submit_prompt(page, prompt: str, status: Status) -> None:
     _say(status, "提示词已写入，发送 …")
     before = _composer_text(page)
     _send_prompt(page)
-    deadline = time.monotonic() + 6.0
+    deadline = time.monotonic() + 8.0
     while time.monotonic() < deadline:
+        if _turn_sent(page, prompt):
+            return
         now = re.sub(r"\s+", "", _composer_text(page))
         if len(now) < 12 or not _prompt_landed(now, prompt):
             return
         time.sleep(0.3)
+    if _turn_sent(page, prompt):
+        return
     if _prompt_landed(before, prompt) and _prompt_landed(_composer_text(page), prompt):
         raise RuntimeError("提示词已经在 Gemini 输入框里，但没有发出去。请在那个标签里按一次发送。")
 
@@ -406,6 +438,58 @@ def _paste_files(page, paths: list) -> bool:
         return False
 
 
+def _file_name_shown(blob: str, path: str) -> bool:
+    """Gemini 的文件卡片会把长文件名从中间截断，整段文件名对不上，头尾还在。"""
+    name = os.path.basename(str(path))
+    stem = os.path.splitext(name)[0]
+    compact = re.sub(r"\s+", "", blob or "")
+    if name and name in compact:
+        return True
+    if stem and stem in compact:
+        return True
+    head = stem[:10]
+    tail = stem[-8:] if len(stem) > 12 else ""
+    return bool(head and head in compact and (not tail or tail in compact))
+
+
+def _attachments_landed(page, paths: list, before_images: int) -> bool:
+    """输入框里已经能看到刚放进去的图或 PDF。PDF 不是缩略图，只认文件卡片。"""
+    n = len(paths)
+    if not n:
+        return True
+    now = _image_srcs(page)
+    if (len(now) - before_images) >= n:
+        return True
+    try:
+        chips = page.locator(
+            'button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="关闭附件"], '
+            'button[aria-label*="Remove" i], button[aria-label*="取消"]'
+        ).count()
+    except Exception:
+        chips = 0
+    if chips >= n:
+        return True
+    try:
+        blob = page.locator("body").inner_text(timeout=1000)
+    except Exception:
+        blob = ""
+    pdfs = [p for p in paths if str(p).lower().endswith(".pdf")]
+    if pdfs and len(pdfs) == n:
+        try:
+            previews = page.locator(
+                'uploader-file-preview, .file-preview, [class*="file-preview"], [data-test-id*="file-preview"]'
+            ).count()
+        except Exception:
+            previews = 0
+        if previews >= n:
+            return True
+        # 卡片上写着 PDF，文件名从中间被截成两行，整名对不上。
+        if not re.search(r"PDF", blob or "", re.I):
+            return False
+        return sum(1 for p in pdfs if _file_name_shown(blob, p)) >= n
+    return sum(1 for p in paths if _file_name_shown(blob, p)) >= n
+
+
 def _upload(page, paths: list, status: Status) -> None:
     files = [str(p) for p in paths]
     steps = []
@@ -467,27 +551,14 @@ def _upload(page, paths: list, status: Status) -> None:
     if not done:
         raise RuntimeError("Gemini 图片上传失败：" + "；".join(steps))
     before = before_count
-    names = [os.path.basename(p) for p in paths]
+    pdfs = all(str(p).lower().endswith(".pdf") for p in paths)
     deadline = time.monotonic() + 20.0
     while time.monotonic() < deadline:
-        now = _image_srcs(page)
-        chips = 0
-        try:
-            chips = page.locator(
-                'button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove" i], button[aria-label*="取消"]'
-            ).count()
-        except Exception:
-            chips = 0
-        named = 0
-        try:
-            blob = page.locator("body").inner_text(timeout=1000)
-            named = sum(1 for name in names if name and name in blob)
-        except Exception:
-            named = 0
-        if chips >= len(paths) or (len(now) - before) >= len(paths) or named >= len(paths):
+        if _attachments_landed(page, paths, before):
             return
         time.sleep(0.4)
-    raise RuntimeError("图片没有出现在 Gemini 输入框里，没有发送（上传步骤：" + "；".join(steps) + "）")
+    what = "PDF" if pdfs else "图片"
+    raise RuntimeError(f"{what}没有出现在 Gemini 输入框里，没有发送（上传步骤：" + "；".join(steps) + "）")
 
 
 def _large_results(page) -> list:

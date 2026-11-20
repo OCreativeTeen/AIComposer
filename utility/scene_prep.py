@@ -149,7 +149,7 @@ def _num(value):
 def split_scene_by_text(scene: dict, max_units: int = MAX_UNITS) -> list:
     """没有文字稿时间时拆一场：按讲话拆成几段（深拷贝原场，只改 speaking）。
     原场有 start 和 end 就按字数比例分时间；只有 start 的只留给第一段。没超返回 [scene]。"""
-    texts = split_speaking_text(scene.get("speaking") or "", max_units)
+    texts = split_speaking_text(scene.get("speak_action") or "", max_units)
     if len(texts) < 2:
         return [scene]
     st, en = _num(scene.get("start")), _num(scene.get("end"))
@@ -158,7 +158,7 @@ def split_scene_by_text(scene: dict, max_units: int = MAX_UNITS) -> list:
     parts = []
     for j, text in enumerate(texts):
         part = copy.deepcopy(scene)
-        part["speaking"] = text
+        part["speak_action"] = text
         part.pop("speaking_timing", None)
         if st is not None and en is not None and en > st:
             a = st + (en - st) * done / total
@@ -203,7 +203,7 @@ def split_scenes(scenes: list, transcript_text: str = "", *, max_units: int = MA
         while pos < len(scenes or []) and scenes[pos] is not s:
             pos += 1
         orig = pos if pos < len(scenes or []) else None
-        if isinstance(s, dict) and speaking_units(s.get("speaking") or "") > max_units:
+        if isinstance(s, dict) and speaking_units(s.get("speak_action") or "") > max_units:
             parts = split_scene_by_text(s, max_units)
             if len(parts) > 1:
                 groups.append((orig, parts))
@@ -270,7 +270,7 @@ def remix_scene(scene: dict, *, strata=_Strata, language_label: str = "", conver
         log(f"整理场景：{label} 没有视觉文字，跳过")
         return False
     actor = str(scene.get("actor") or "")
-    speaking = str(scene.get("speaking") or "")
+    speaking = str(scene.get("speak_action") or "")
     image = _first_image(scene)
     new_actor = None
     if image:
@@ -299,7 +299,7 @@ def remix_group(parts: list, parent_visual: str, *, strata=_Strata, language_lab
     if not (parent_visual or "").strip():
         return False
     first = parts[0]
-    vis = strata.remix_group(parent_visual, [p.get("speaking") or "" for p in parts],
+    vis = strata.remix_group(parent_visual, [p.get("speak_action") or "" for p in parts],
                              names=scene_names(first.get("actor") or ""), language_label=language_label,
                              image_path=_first_image(first))
     vis = [conv(v or "") for v in (vis or [])]

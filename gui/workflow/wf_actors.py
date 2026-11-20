@@ -412,13 +412,16 @@ class ActorsMixin:
             return
         self._review_actor_person((entry.get("body") or "").strip())
 
-    def _actor_entry_portrait(self, entry: dict) -> str:
+    def _actor_entry_portrait(self, entry: dict, scene=None) -> str:
         body, _motion = project_manager.split_actor_motion((entry.get("body") or "").strip())
         if project_manager.actor_is_absent(body):
             return ""
-        if entry.get("role") == "host":
-            return self._narrator_portrait_path(body)
-        return self._person_portrait_path(body)
+        from utility.actor_version import version_for
+        from utility.content_pdf import actor_portrait_path
+
+        version = version_for(scene, body) if isinstance(scene, dict) else self._actor_version(body)
+        role = "host" if entry.get("role") == "host" else "person"
+        return actor_portrait_path(role, body, self._project_avatar_dir(), self._portrait_style(), version)
 
     def _portrait_style(self) -> str:
         """找形象图用的画面风格：界面上的场景画面风格 → 项目 visual_style → 上次选的。"""
@@ -508,7 +511,7 @@ class ActorsMixin:
         stem = self._portrait_stem(chosen)
         if not stem:
             raise RuntimeError("这一位没有可选的声音")
-        folder = os.path.join(config.AVATAR_PATH, "voice")
+        folder = os.path.join(config.channel_avatar_library(), "voice")
         os.makedirs(folder, exist_ok=True)
         dest = os.path.join(folder, stem + ".wav")
         if os.path.isfile(dest) and os.path.getsize(dest) > 100:
@@ -534,7 +537,9 @@ class ActorsMixin:
     def _narrator_portrait_path(self, name: str) -> str:
         from utility.content_pdf import actor_portrait_path
 
-        return actor_portrait_path("host", name, self._project_avatar_dir(), self._portrait_style())
+        return actor_portrait_path(
+            "host", name, self._project_avatar_dir(), self._portrait_style(), self._actor_version(name),
+        )
 
     def _narrator_portrait_dest(self, name: str) -> str:
         return self._person_portrait_dest(name)
@@ -543,6 +548,8 @@ class ActorsMixin:
         pid = self.get_pid()
         path = config.get_project_avatar_path(pid)
         os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, ".story-resource"), "a"):
+            pass
         return path
 
     def _narrator_browse_names(self) -> list:
@@ -568,6 +575,10 @@ class ActorsMixin:
                 stem = os.path.splitext(fn)[0]  # 同一 stem 的 png / jpg / webp 只列一次
                 if not stem or stem.startswith("_"):
                     continue
+                from utility.actor_version import is_version_stem
+
+                if is_version_stem(stem):
+                    continue
                 raw = stem.replace("_", "/")
                 if raw not in found:
                     found.append(raw)
@@ -587,9 +598,40 @@ class ActorsMixin:
             found.append(body)
         return found
 
+    def _current_scene(self):
+        workflow = getattr(self, "workflow", None)
+        if workflow is None:
+            return None
+        try:
+            return workflow.get_scene_by_index(self.current_scene_index)
+        except Exception:
+            return None
+
+    def _actor_version(self, name: str) -> int:
+        """这一场这个人的肖像版本。故事栏没有场，是 0（基础图）。"""
+        from utility.actor_version import version_for
+
+        scene = self._current_scene()
+        if not isinstance(scene, dict):
+            return 0
+        workflow = getattr(self, "workflow", None)
+        scenes = getattr(workflow, "scenes", None) if workflow is not None else None
+        if scenes:
+            from utility.actor_version import assign_scene_versions
+
+            if assign_scene_versions(scenes):
+                try:
+                    workflow.save_scenes_to_json()
+                except Exception:
+                    pass
+        return version_for(scene, name)
+
     def _person_portrait_dest(self, name: str) -> str:
+        from utility.actor_version import version_stem
+
         body, _motion = project_manager.split_actor_motion((name or "").strip())
-        stem = self._portrait_stem(body)
+        version = self._actor_version(name)
+        stem = version_stem(body, version) if version else self._portrait_stem(body)
         if not stem:
             return ""
         return os.path.join(self._project_avatar_dir(), stem + ".png")
@@ -597,7 +639,9 @@ class ActorsMixin:
     def _person_portrait_path(self, name: str) -> str:
         from utility.content_pdf import actor_portrait_path
 
-        return actor_portrait_path("person", name, self._project_avatar_dir(), self._portrait_style())
+        return actor_portrait_path(
+            "person", name, self._project_avatar_dir(), self._portrait_style(), self._actor_version(name),
+        )
 
     @staticmethod
     def _backup_portrait(path: str) -> None:
@@ -625,7 +669,7 @@ class ActorsMixin:
         return removed
 
     def _project_portrait_candidates(self, name: str, own_path: str = "") -> tuple:
-        """t443u: 人物窗Alt+左／右翻的候选肖像：项目 avatar（和 avatar/<风格>/）里别的图，不含这一位自己的。"""
+        """Alt+左右只浏览同一故事里的候选肖像。"""
         from utility.portrait_candidates import project_candidates
 
         try:
@@ -633,7 +677,7 @@ class ActorsMixin:
         except Exception:  # noqa: BLE001
             return [], ""
         token = config.visual_style_token(self._portrait_style())
-        return project_candidates(folder, token, exclude=[own_path], body=name), "项目 avatar"
+        return project_candidates(folder, token, exclude=[own_path], body=name), "本故事肖像"
 
     def _review_actor_portrait(self, body: str, kind: str = "new", parent=None) -> str:
         """t329u: 自动提取肖像时给人看这一位（双击人物的同一个窗口），不改这一场的人物栏。
@@ -757,10 +801,10 @@ class ActorsMixin:
         changed = 0
         actor_changed = 0
         for scene in targets:
-            old = (scene.get("speaking") or "").strip()
+            old = (scene.get("speak_action") or "").strip()
             new = self._speaking_as_host_only(old)
             if new != old:
-                scene["speaking"] = new
+                scene["speak_action"] = new
                 changed += 1
             old_actor = (scene.get("actor") or "").strip()
             new_actor = project_manager.normalize_actor_text(
@@ -921,7 +965,7 @@ class ActorsMixin:
             "result": "ok",  # t329u: 关窗 = 留下
             "deleted": False,
         }
-        person_hint = "Ctrl+←／→ 换人物 · Alt+←／→ 换肖像\nCtrl+V 贴图 · 确认保存本场设置"
+        person_hint = "Alt+←／→ 本故事 · Ctrl+Alt+←／→ 频道同画风图库\nCtrl+←／→ 换人物 · Ctrl+V 贴图 · 确认保存"
         host_hint = person_hint.replace("换人物", "换讲员")
 
         def _fill_edit(name: str) -> None:
@@ -1086,15 +1130,29 @@ class ActorsMixin:
         def reset_browser(name: str) -> None:
             """t443u: 大图显示这一位现在的肖像；人物（不是审核）可以Alt+左／右翻项目里别的头像图。"""
             path = holder["path_for"](name) if name else ""
-            if holder.get("mode") == "person" and not review and name:
+            if not review and name:
                 cands, source = self._project_portrait_candidates(name, path)
             else:
                 cands, source = [], ""
             browser.reset(path or "", cands, source)
 
-        def shift(step: int) -> str:
-            if not review:
-                browser.step(step)
+        def shift(step: int, library: bool = False) -> str:
+            if review:
+                return "break"
+            names_now = holder["names"]
+            name = names_now[holder["index"]] if names_now else ""
+            if not name:
+                return "break"
+            if library:
+                from utility.portrait_candidates import channel_style_candidates
+
+                token = config.visual_style_token(self._portrait_style())
+                candidates, source = channel_style_candidates(
+                    config.channel_avatar_library(), token, name, exclude=[browser.current]
+                )
+            else:
+                candidates, source = self._project_portrait_candidates(name, browser.current)
+            browser.step_from(step, candidates, source, library=library)
             return "break"
 
         def shift_person(step: int) -> str:
@@ -1119,9 +1177,11 @@ class ActorsMixin:
             return True
 
         def use_picked() -> None:
-            if holder.get("mode") != "person" or not holder["names"]:
+            if not holder["names"]:
                 return
-            name = _person_body_from_fields() or holder["names"][holder["index"]]
+            name = holder["names"][holder["index"]]
+            if holder.get("mode") == "person":
+                name = _person_body_from_fields() or name
             if apply_picked(name):
                 reset_browser(name)
 
@@ -1339,6 +1399,8 @@ class ActorsMixin:
             else:
                 names_now = holder["names"]
                 name = (names_now[holder["index"]] if names_now else "") or ""
+            if browser.picked() and not apply_picked(name):
+                return
             apply_choice(name, scene_note())
             holder["result"] = "ok"
             dlg.destroy()
@@ -1469,6 +1531,8 @@ class ActorsMixin:
         voice_box.bind("<<ComboboxSelected>>", on_voice_picked)
         image_label.bind("<Button-1>", lambda _e: shift(1))
         image_label.bind("<Button-3>", lambda _e: shift(-1))
+        dlg.bind("<Control-Alt-Left>", lambda _e: shift(-1, library=True))
+        dlg.bind("<Control-Alt-Right>", lambda _e: shift(1, library=True))
         dlg.bind("<Alt-Left>", lambda _e: shift(-1))
         dlg.bind("<Alt-Right>", lambda _e: shift(1))
         dlg.bind("<Control-Left>", lambda _e: shift_person(-1))

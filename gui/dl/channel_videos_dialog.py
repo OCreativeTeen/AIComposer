@@ -1081,9 +1081,9 @@ class ChannelVideosDialogImpl:
                 try:
                     copied = adopt_project_portraits(pid, self.channel_path or "", vd, cfg, source_pid=source_pid)
                     if copied:
-                        print(f"肖像：已复制 {len(copied)} 张到项目 {pid} 的 media/avatar")
+                        print(f"肖像：故事共享资源已关联 {pid}")
                 except OSError as exc:
-                    messagebox.showwarning("项目肖像", f"复制肖像失败：{exc}", parent=parent)
+                    messagebox.showwarning("项目肖像", f"关联故事肖像失败：{exc}", parent=parent)
 
             def _open_bound_project(
                 cfg: dict,
@@ -1193,6 +1193,15 @@ class ChannelVideosDialogImpl:
                 old_pid = (superseded_pid or "").strip()
                 _seed_project_portraits(_pid, selected_config, old_pid)
 
+                previous = vd.get(project_manager.PROJECT_PROFILE_KEY) or {}
+                if previous.get("pid") and previous["pid"] != _pid:
+                    from utility.story_projects import preserved_project_row
+
+                    retained = preserved_project_row(vd)
+                    if viewing_topic_list:
+                        self.downloader.channel_videos.append(retained)
+                    else:
+                        _upsert_topic_category_program_list_row(ch_path, tc, retained)
                 if viewing_topic_list:
                     # 当前列表已是主题分表：项目信息写回这一条，不另建一行。
                     _apply_project_config_to_list_row(
@@ -1208,8 +1217,6 @@ class ChannelVideosDialogImpl:
                         self.downloader.channel_videos, vd
                     )
                     select_key = _channel_list_row_tree_key(vd)
-                    if old_pid and old_pid != _pid:
-                        _remove_pid_from_topic_category_lists(ch_path, old_pid)
 
                 _persist_channel_list_and_refresh_tree(select_key, reopen_summary=False)
 
@@ -2089,8 +2096,30 @@ class ChannelVideosDialogImpl:
                     scene_style=_story_scene_style(),
                 )
 
+            def _refresh_project_button():
+                context = getattr(summary_window, "_summary_drop_ctx", None)
+                refresh = context.get("refresh_project_button") if isinstance(context, dict) else None
+                if callable(refresh):
+                    refresh()
+
+            def _new_project_from_summary():
+                try:
+                    if not save_story_info(quiet=True):
+                        return
+                except Exception as exc:
+                    messagebox.showerror("保存失败", str(exc), parent=summary_window)
+                    return
+                _sync_story_look_into_row()
+                region, era = _story_setting()
+                _run_project_start_for_video_detail(
+                    video_detail, summary_window, forced_action="new",
+                    setting_region=region, setting_era=era, scene_style=_story_scene_style(),
+                    video_size=_story_video_size(),
+                )
+                _refresh_project_button()
+
             def _project_menu_from_summary():
-                """t107u: 一个「打开项目」按钮 → 小窗选「打开已有项目」/「重建项目」(或「创建新项目」)。"""
+                """List projects for this story, with double-click open and confirmed deletion."""
                 # t212: 先按「保存」写回所有可编辑字段(含手改的 scene_content JSON),无效则中止
                 try:
                     if not save_story_info(quiet=True):
@@ -2098,38 +2127,92 @@ class ChannelVideosDialogImpl:
                 except Exception as e:
                     messagebox.showerror("保存失败", f"保存失败，已取消打开项目：{e}", parent=summary_window)
                     return
-                has_pid = bool((_video_detail_project_pid(video_detail) or "").strip())
+                from utility.story_projects import projects_for_story, delete_story_project
+                from utility.story_resources import bind_story
+
+                channel = self.channel_path
+                identity = bind_story(video_detail, channel)
+                try:
+                    projects = projects_for_story(channel, video_detail)
+                except (OSError, ValueError) as exc:
+                    messagebox.showerror("打开项目", str(exc), parent=summary_window)
+                    return
+                if not projects:
+                    _refresh_project_button()
+                    return
                 win = tk.Toplevel(summary_window)
                 win.title("打开项目")
                 win.transient(summary_window)
-                win.resizable(False, False)
-                frm = ttk.Frame(win, padding=16)
+                win.resizable(True, True)
+                win.minsize(580, 320)
+                frm = ttk.Frame(win, padding=12)
                 frm.pack(fill=tk.BOTH, expand=True)
-                ttk.Label(
-                    frm,
-                    text=("这个故事已有项目。" if has_pid else "这个故事还没有项目。"),
-                ).pack(anchor="w", pady=(0, 10))
-                row = ttk.Frame(frm)
-                row.pack(fill=tk.X)
+                list_frame = ttk.Frame(frm)
+                list_frame.pack(fill=tk.BOTH, expand=True)
+                picker = tk.Listbox(list_frame, width=78, height=16, selectmode=tk.SINGLE,
+                                    exportselection=False, activestyle="none")
+                scroll = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=picker.yview)
+                picker.configure(yscrollcommand=scroll.set)
+                scroll.pack(side=tk.RIGHT, fill=tk.Y)
+                picker.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+                ttk.Label(frm, text="单击选中 · 双击打开 · Del 删除项目").pack(anchor="w", pady=(8, 0))
 
-                def _go(fn):
-                    try:
+                def refresh():
+                    picker.delete(0, tk.END)
+                    for project in projects:
+                        picker.insert(tk.END, project["title"])
+                    _refresh_project_button()
+                    if not projects:
                         win.destroy()
-                    except tk.TclError:
-                        pass
-                    fn()
 
-                b_open = ttk.Button(row, text="打开已有项目", width=14,
-                                    command=lambda: _go(_open_project_from_summary))
-                b_open.pack(side=tk.LEFT, padx=(0, 8))
-                if not has_pid:
-                    b_open.state(["disabled"])
-                ttk.Button(
-                    row, text=("重建项目" if has_pid else "创建新项目"), width=14,
-                    command=lambda: _go(_regen_project_from_summary if has_pid else _open_project_from_summary),
-                ).pack(side=tk.LEFT, padx=(0, 8))
-                ttk.Button(row, text="取消", width=8, command=win.destroy).pack(side=tk.LEFT)
+                def open_selected(event=None):
+                    if event is not None and event.type == tk.EventType.ButtonPress:
+                        index = picker.nearest(event.y)
+                        bounds = picker.bbox(index)
+                        if bounds is None or not bounds[1] <= event.y < bounds[1] + bounds[3]:
+                            return "break"
+                    else:
+                        selection = picker.curselection()
+                        if not selection:
+                            return "break"
+                        index = selection[0]
+                    project = projects[index]
+                    win.destroy()
+                    _run_project_start_for_video_detail(
+                        project["row"], summary_window, forced_action="open", bound_pid=project["pid"]
+                    )
+                    return "break"
+
+                def delete_selected(_event=None):
+                    selection = picker.curselection()
+                    if not selection:
+                        return "break"
+                    project = projects[selection[0]]
+                    if not messagebox.askyesno(
+                        "删除项目", f"确定删除项目「{project['title']}」及其场景、媒体文件？",
+                        parent=win,
+                    ):
+                        return "break"
+                    try:
+                        delete_story_project(channel, identity, project["pid"])
+                    except Exception as exc:
+                        messagebox.showerror("删除项目失败", str(exc), parent=win)
+                        return "break"
+                    for row in self.downloader.channel_videos:
+                        if (row.get(project_manager.PROJECT_PROFILE_KEY) or {}).get("pid") == project["pid"]:
+                            row.pop(project_manager.PROJECT_PROFILE_KEY, None)
+                    if (video_detail.get(project_manager.PROJECT_PROFILE_KEY) or {}).get("pid") == project["pid"]:
+                        video_detail.pop(project_manager.PROJECT_PROFILE_KEY, None)
+                    projects[:] = projects_for_story(channel, video_detail)
+                    refresh()
+                    return "break"
+
+                refresh()
+                picker.bind("<Double-Button-1>", open_selected)
+                picker.bind("<Return>", open_selected)
+                picker.bind("<Delete>", delete_selected)
                 win.bind("<Escape>", lambda _e: win.destroy())
+                picker.focus_set()
                 win.update_idletasks()
                 try:
                     x = summary_window.winfo_rootx() + (summary_window.winfo_width() - win.winfo_width()) // 2
@@ -2138,7 +2221,7 @@ class ChannelVideosDialogImpl:
                 except tk.TclError:
                     pass
                 win.grab_set()
-                win.focus_set()
+                picker.focus_set()
 
             def _resummarize_from_summary(**kw):
                 _resummarize_one_video_detail(video_detail, summary_window, **kw)
@@ -2156,7 +2239,8 @@ class ChannelVideosDialogImpl:
                 channel_path=self.channel_path or "",
                 embed_in=scene_host,
                 on_open_project=_project_menu_from_summary,
-                on_regen_project=None,  # t107u: 重生项目并入「打开项目」小窗
+                on_new_project=_new_project_from_summary,
+                on_regen_project=None,
                 on_save_story=save_story_info,
                 on_resummarize=_resummarize_from_summary,
             )

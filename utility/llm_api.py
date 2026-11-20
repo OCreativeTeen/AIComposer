@@ -1839,7 +1839,7 @@ class LLMApi:
                         if str(video_backend).startswith("minimax"):
                             # t152u: 另一台机器上的 ComfyUI 跑 MiniMax H3：同样的提示词 + 起始图；长边 1024，按方向；
                             # 每次（含重试）新的随机 seed。下载到和 Grok / Gemini 视频同一个目录，交给同一个「完成」流程。
-                            # t190u: 逻辑搬到 minimax_dual.minimax_generate（单场和双机全集共用）；双机在里面挑空闲的一台
+                            # 逻辑在 minimax_dual.minimax_generate（单场和双机全集共用）；双机按场轮流，拆开的几段留在同一台
                             from . import minimax_dual as _mmd
 
                             mp4 = _mmd.minimax_generate(

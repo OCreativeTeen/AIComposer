@@ -125,7 +125,7 @@ def _dynamic_cast_text(video_detail, mode: str = "") -> str:
     """t272: 勾了「动态生成人物」时，提示词里加的那一段（可以按出场加新人物，t279: 最多 10 个，id 前后一致）；没勾 = 空串。"""
     from utility import cast_preset
 
-    if not cast_preset.dynamic_cast_enabled(video_detail):
+    if mode == "story_act" or not cast_preset.dynamic_cast_enabled(video_detail):
         return ""
     return cast_preset.dynamic_cast_block(_story_cast_text(video_detail) or "", mode,
                                           fresh=cast_preset.is_fresh_view(video_detail))  # t276
@@ -302,12 +302,14 @@ def _story_cast_rules_block(video_detail) -> str:
         "strengthens a family tie). Build every scene, line and action on that relationship and keep it the same.\n"
         "    ** If the list has no 讲员, do not invent one: there is no narrator, host or voice-over, and nobody "
         "speaks except as the mode rules say. A 讲员 in the list is the only narrator.\n"
-        "    ** ``speaking`` marks every line with <N>, N being that person's place in ``actor`` from 1. At most "
-        "four people in ``actor``, at most three of them speak. Never write <4>. A voice-over that nobody on "
-        "screen speaks is not given to a listed person.\n"
-        "    ** After each id in ``actor`` add parentheses for THIS scene: emotion and action, e.g. "
-        "``woman/mature/chinese/名字(焦虑,低头搓手)``. They are not part of the id and must match ``visual``.\n"
-        "    ** ``visual`` shows where everyone in ``actor`` is and what they do, consistent with their looks."
+        "    ** ``speak_action`` marks every turn with <N>, N being that person's place in ``actor`` from 1. "
+        "No parentheses means spoken. Parentheses mean an action or expression and are not spoken. "
+        "At most four people in ``actor``, at most three have turns. Never write <4>.\n"
+        "    ** After each id in ``actor`` add parentheses for this scene's state, fitted to the tone: attitude, "
+        "the clothes and hair that fit it, the look on the face, and how the hands and body rest, e.g. "
+        "``woman/mature/chinese/名字(衣衫不整,散发,愁容,肩塌)``. Not a specific action; those go in ``speak_action``.\n"
+        "    ** ``visual`` is the place: background, light, camera. You may say where a person stands. "
+        "Do not write their action there."
         + (("\n    " + _dynamic_cast_text(video_detail).replace("\n", "\n    ")) if _dynamic_cast_text(video_detail) else "")
     )
 
@@ -349,7 +351,7 @@ def scene_cast_check(video_detail, prompt_label: str, honor_dynamic: bool = True
     mode = cast_preset.mode_for_label((prompt_label or "").strip())
     if not mode:
         return True, ""
-    if honor_dynamic and cast_preset.dynamic_cast_enabled(video_detail):
+    if mode != "story_act" and honor_dynamic and cast_preset.dynamic_cast_enabled(video_detail):
         return True, ""
     return cast_preset.validate_cast_for_mode(mode, _story_cast_text(video_detail) or "")
 
@@ -372,6 +374,15 @@ def build_program_cast_block(video_detail, mode_label: str = "", output: str = "
     out = _PROGRAM_OUTPUT_NAMES.get(output, "program")
     audio = output == "audio_overview"
     lines = [f"*** PEOPLE AND PRESENTATION (chosen by the user; follow it in this {out})"]
+    if mode == "story_act" and not from_scenes:
+        host = project_manager.actor_host_name(cast or "")
+        if host:
+            lines.append(f"    ** Use this designated narrator only: {host}.")
+        if host_case is None:
+            host_case = scene_host_case(video_detail)
+        lines.append("    ** " + _narration_modes.STORY_PERFORMANCE_GENERATION_RULE)
+        lines.append("    ** " + _narration_modes.speaking_rule(mode, host_case))
+        return "\n".join(lines)
     if from_scenes:
         lines.append(
             "    ** WHO APPEARS: the scenes in content.pdf name their people in each scene's actor field "

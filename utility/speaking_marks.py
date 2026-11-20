@@ -280,24 +280,10 @@ def speaking_has_interactive_dialogue(speaking: str) -> bool:
 
 
 def scene_speaking_source(scene, *, allow_story_content: bool = False) -> str:
-    """Speaking text used for video speaker-mark semantics.
-
-    Always prefer the scene's own ``speaking`` field. Empty speaking means no
-    speech for Story Speak (do not narrate visual or unmarked story_content).
-    Fall back to ``story_content`` only when ``allow_story_content`` is true
-    (Story Act box storage) AND that field itself contains speaker marks.
-    """
+    """这一场的讲话动作。只读 ``speak_action``。"""
     if not isinstance(scene, dict):
         return ""
-    text = str(scene.get("speaking") or "").strip()
-    if text:
-        return text
-    if not allow_story_content:
-        return ""
-    sc = str(scene.get("story_content") or "").strip()
-    if sc and (SPEAKER_TOKEN_RE.search(sc) or speaking_has_monologue(sc)):
-        return sc
-    return ""
+    return str(scene.get("speak_action") or "").strip()
 
 
 def scenes_speaking_is_single_inner_monologue(scenes) -> bool:

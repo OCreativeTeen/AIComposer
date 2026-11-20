@@ -113,6 +113,56 @@ def pack_project_cover_preview(parent, path, *, paths=None, title: str = "项目
     return box
 
 
+def pack_labeled_image_choice(parent, get_path, choices, *, title: str, initial: str, side=tk.LEFT):
+    """一列单选。``choices`` 是 [(key, label), ...]。``get_path(key)`` 给出文件；没有文件就灰掉。
+
+    key 为 ``none`` 时表示不选图，永远可以选。返回 ``(frame, chosen, to_save)``。
+    """
+    box = ttk.LabelFrame(parent, text=title, padding=(8, 4))
+    box.pack(side=side, anchor=tk.N, padx=(8, 0))
+    photos = []
+    available = {"none"}
+    for key, _label in choices:
+        if key == "none":
+            continue
+        try:
+            path = get_path(key) or ""
+        except Exception:
+            path = ""
+        if path and os.path.isfile(path):
+            available.add(key)
+    var = tk.StringVar(master=box, value=initial if initial in available else ("none" if "none" in {k for k, _ in choices} else choices[0][0]))
+    if var.get() not in available and choices:
+        for key, _label in choices:
+            if key in available:
+                var.set(key)
+                break
+    for key, label in choices:
+        row = ttk.Frame(box)
+        row.pack(anchor=tk.W, fill=tk.X)
+        path = ""
+        if key != "none":
+            try:
+                path = get_path(key) or ""
+            except Exception:
+                path = ""
+        ok = key == "none" or (bool(path) and os.path.isfile(path))
+        photo = _thumb(path, 72, 44) if ok and key != "none" else None
+        if photo is not None:
+            photos.append(photo)
+            tk.Label(row, image=photo, bd=0).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Radiobutton(
+            row, text=label, value=key, variable=var, state=("normal" if ok else "disabled"),
+        ).pack(side=tk.LEFT, anchor=tk.W)
+    box._photos = photos
+    box._choice_var = var
+
+    def to_save() -> str:
+        return var.get()
+
+    return box, var.get, to_save
+
+
 def pack_clip_image_choice(parent, get_path, *, title: str = "交给 LLM 的图", side=tk.LEFT, initial: str = "clip_image", fallback_to_start: bool = True):
     """Pack the picker into ``parent``. ``get_path(key)`` returns a slot file.
 
