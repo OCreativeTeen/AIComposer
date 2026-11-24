@@ -375,14 +375,7 @@ class LayoutMixin:
         video_control_frame = ttk.Frame(right_frame)
         video_control_frame.pack(fill=tk.X, pady=5)
 
-        self.btn_scene_edit = ttk.Button(
-            video_control_frame, text="场景分合", command=self._ask_scene_structure, width=8
-        )
-        self.btn_scene_edit.pack(side=tk.LEFT, padx=1)
-
-        separator = ttk.Separator(video_control_frame, orient='vertical')
-        separator.pack(side=tk.LEFT, fill=tk.Y, padx=5)
-
+        # t465u: 原来这里的「场景分合」按钮（删除 / 克隆 / 合并 / 交换）已并进本场内容的「场变换」。
         self.btn_video_treat = ttk.Button(
             video_control_frame, text="视频效果", command=self._ask_video_treatment, width=8
         )
@@ -606,18 +599,18 @@ class LayoutMixin:
         scene_text_row.pack(side=tk.TOP, anchor=tk.W)
         # 出提示和生成媒体的按钮接在同一排后面，中间一条分隔线（见下面 btn_add_scene 之后）。
         scene_prompt_row = ttk.Frame(scene_text_row)
-        # 场景变换和场景拆分合在同一个窗口里：上面变换，下面拆分。
+        # t465u: 所有整场的操作都在「场变换」一个窗口里：变换、合并、增删、排序、拆分。
         self._scene_speech_btn = ttk.Button(
             scene_text_row,
-            text="变换",
-            width=5,
+            text="场变换",  # t464u
+            width=6,
             command=self._ask_scene_transform_or_split,
         )
         self._scene_speech_btn.pack(side=tk.LEFT)
         self._scene_split_btn = self._scene_speech_btn
         self.btn_add_scene = ttk.Button(
             scene_text_row,
-            text="加过渡",
+            text="场扩展",  # t465u（t464u 为场加工）
             width=6,
             command=self.add_scene_insert,
         )
@@ -681,10 +674,6 @@ class LayoutMixin:
             self.video_edit_frame, width=20, height=1, undo=True, maxundo=0, wrap=tk.WORD
         )
         self.scene_visual.grid(row=row_number, column=1, sticky=tk.EW, padx=5, pady=2)
-        self.scene_visual.bind(
-            "<Double-1>",
-            lambda event: self.on_scene_text_review("visual", event, title="审阅文案 — 视觉"),
-        )
         self.scene_visual.bind("<Double-3>", self.on_scene_voiceover_image_action_menu)
         row_number += 1
 

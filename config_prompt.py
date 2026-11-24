@@ -2108,7 +2108,8 @@ def build_scene_speech_transform_prompt(
     span: int = 1,
     later: list | None = None,
 ) -> tuple[str, str] | None:
-    """按当前 actor 重写 speaking 和 voiceover。span 为 2 或 3 时，把后面连续几场的内容并进这一段对话。"""
+    """「话合成一段」：按当前 actor，把后面连续一两场（span 为 2 或 3）的内容并进这一段对话。
+    t466u: 只改这一场（span=1）已去掉，它的规则并进了场扩展的细化本场。"""
     import project_manager
 
     scene = scene if isinstance(scene, dict) else {}
@@ -2147,16 +2148,12 @@ def build_scene_speech_transform_prompt(
     if silent:
         slots.append(f"第4个是 {who(silent[0])}。这个人只出现在画面里，不要给他台词，不要写 <4>。")
 
-    span = 3 if span >= 3 else 2 if span == 2 else 1
+    span = 3 if span >= 3 else 2
     later_scenes = [item for item in (later or []) if isinstance(item, dict)]
-    if span == 1:
-        merged = [scene]
-        after_ref = following if isinstance(following, dict) else None
-    else:
-        merged = [scene, *later_scenes[: span - 1]]
-        if len(merged) < span:
-            return None
-        after_ref = later_scenes[span - 1] if len(later_scenes) >= span else None
+    merged = [scene, *later_scenes[: span - 1]]
+    if len(merged) < span:
+        return None
+    after_ref = later_scenes[span - 1] if len(later_scenes) >= span else None
 
     def dump(item: dict | None, *, empty: str) -> str:
         if not item:
@@ -2176,22 +2173,7 @@ def build_scene_speech_transform_prompt(
         "说话时自然带出这些人是谁、彼此是什么关系、以前有过什么交集，让听众听得出来。",
         "朋友、主客、家人或其他关系，都从下面已经写出的内容里取，不要另编一套关系。",
     ]
-    if span == 1:
-        lines[0:0] = [
-            "下面是这一场现在的内容。请把它变换成新的内容。",
-            "故事里发生的事保持不变。场景结构保持不变。",
-        ]
-        lines.extend([
-            "speaking 用大约 10 到 12 秒说完。不要超过 12 秒。",
-            "10 秒能说完就不要写到 12 秒。",
-            "现在的话如果读起来超过 12 秒，就压缩大约两成，只留下这场必须说的事。",
-            "现在的话如果太短、几秒就说完，就按这个场景的背景再补一点，让它接近 10 秒。仍然不要超过 12 秒。",
-            "补的内容从本场、前一场、后一场已经写出的事里来。不要另编这场没有的情节。",
-            "前一场和后一场只作参考。这一场的话要承上启下，接得上刚才发生的事，也通向接下来的事。",
-            "不要改写前一场和后一场，也不要把它们的整段情节搬进这一场。",
-            "讲员的句子也这样做：承接上一场，通向下一场，并把人物的身份和关系说清楚。",
-        ])
-    elif span == 2:
+    if span == 2:
         lines[0:0] = [
             "把当前这场和紧接着的下一场合成一段对话，写入当前这场的 speaking。",
             "两场里已经写出的事都要说到，按原来的先后，连成一来一往。",
@@ -2221,16 +2203,14 @@ def build_scene_speech_transform_prompt(
     ])
     for offset, item in enumerate(merged):
         title = "当前这场（要说完）" if offset == 0 else f"后面第{offset}场（要说完）"
-        if span == 1:
-            title = "本场现在的内容"
         lines.extend([title + "：", dump(item, empty="（没有）"), ""])
-    tail_title = "后一场（衔接）" if span == 1 else "合并之后的一场（衔接）"
+    tail_title = "合并之后的一场（衔接）"
     lines.extend([
         tail_title + "：",
         dump(after_ref, empty="（没有这场）"),
     ])
     text = "\n".join(lines)
-    shown = label if span == 1 else f"{label}（{span}场）"
+    shown = f"{label}（{span}场）"
     return shown, text
 
 
@@ -2737,17 +2717,39 @@ VIDEO_FLOW_EVOLVE_CHOICES = (
 )
 VIDEO_FLOW_CAMERA_CHOICES = (
     ("none", "默认"),
-    ("wide", "广角 (Wide)"),
-    ("close", "特写 (Close-up)"),
-    ("push", "推进 (Push In)"),
-    ("pull", "拉远 (Pull Back)"),
-    ("arc", "环绕 (Arc)"),
-    ("track", "跟拍 (Tracking)"),
-    ("rotate", "转镜 (Rotate)"),
-    ("timelapse", "延时 (Time-lapse)"),
+    ("wide", "广角"),
+    ("close", "特写"),
+    ("pull", "拉远"),
+    ("track", "跟拍"),
+    ("arc", "环绕"),
 )
-# 旧「动画」里的转镜 / 延时并入运镜；其余动画项已改为项目级「场景风格」。
-_MOTION_TO_CAMERA = {"转镜 (Rotate)": "rotate", "延时 (Time-lapse)": "timelapse"}
+# 旧选项：推进并进特写，转镜并进环绕。延时改到「转场」。
+_CAMERA_ALIASES = {"push": "close", "rotate": "arc", "timelapse": "none"}
+_MOTION_TO_CAMERA = {"转镜 (Rotate)": "arc"}
+VIDEO_FLOW_TRANSITION_CHOICES = (
+    ("still", "不转场"),
+    ("time", "不转场 · 时间变"),
+    ("once", "一次转场"),
+    ("once_time", "一次转场 · 时间变"),
+)
+
+
+def normalize_video_camera(camera: str) -> str:
+    """旧的推进 / 转镜 / 延时收成现在的运镜。不认识的值当默认。"""
+    key = _CAMERA_ALIASES.get(str(camera or "").strip(), str(camera or "").strip() or "none")
+    if key not in {k for k, _ in VIDEO_FLOW_CAMERA_CHOICES}:
+        return "none"
+    return key
+
+
+def normalize_video_transition(value: str, camera: str = "") -> str:
+    """转场四档。以前运镜里的延时 = 不转场但时间光线变。"""
+    key = str(value or "").strip()
+    if key in {k for k, _ in VIDEO_FLOW_TRANSITION_CHOICES}:
+        return key
+    if str(camera or "").strip() == "timelapse":
+        return "time"
+    return "still"
 
 
 def video_flow_choice_label(
@@ -2778,27 +2780,42 @@ def video_flow_choice_label(
 
 
 def _video_flow_camera_line(camera: str) -> str:
-    """默认不写运镜。选了具体镜头，就只写这一句。"""
+    """默认不写运镜。选了具体镜头，就只写这一句。特写含原来的推进；环绕含原来的转镜。"""
+    camera = normalize_video_camera(camera)
     lines = {
         "wide": "** Camera: wide-angle. Show the place and the people together. Do not push in to a face.",
-        "medium": "** Camera: a medium shot. People from about the waist up, with some of the place still visible.",
-        "close": "** Camera: a close-up. Stay on the face or the important detail. Do not pull back to a wide view.",
-        "push": "** Camera move: push in, a slow zoom toward the subject, ending closer than it began.",
+        "close": "** Camera: close-up. Push in toward the face or the important detail, ending closer than it began. Do not pull back.",
         "pull": "** Camera move: pull back, widening from the subject until more of the place is in frame.",
-        "push_pull": "** Camera move: zoom in, hold briefly, then zoom back out. One push and one pull, not a shake.",
-        "pan": "** Camera move: pan across the picture, left or right, following what the scene is looking at.",
-        "tilt": "** Camera move: tilt upward, from a lower part of the picture toward what is above.",
-        "arc": "** Camera move: a short arc around the subject. The place stays recognizable.",
+        "arc": "** Camera move: the camera turns and may arc slowly around the subject. One turn, not a shake. The place stays recognizable.",
         "track": "** Camera move: tracking. The camera travels with the person or the action. Do not leave them behind.",
-        "rotate": "** Camera move: the camera rotates slowly around the scene.",
-        "timelapse": "** Camera: time-lapse. Time passes in the picture. Light shifts, shadows lengthen, and the change is gradual.",
-        "handheld": "** Camera: handheld. A little natural sway. Not a locked tripod, and not a wild shake.",
-        "compound": "** Camera move: one compound move, for example a push-in that also pans. Keep it readable. Do not stack several unrelated moves.",
     }
     return lines.get(camera) or (
         "** Do not prescribe a camera move. No push-in, pull-back, pan, tilt, zoom, arc, tracking, or handheld shake, "
         "unless ``visual`` already describes one."
     )
+
+
+def _video_transition_line(cut: str) -> str:
+    """转场四档。不转场是默认。时间变 = 原来的延时，光线和时间快变，镜头不切。"""
+    lines = {
+        "still": (
+            "** Transition: none. One continuous shot. Do not cut, dissolve, wipe or flash. "
+            "Light and time of day stay the same from the first frame to the last."
+        ),
+        "time": (
+            "** Transition: none. One continuous shot, no cut. Time and light change quickly through the clip "
+            "(time-lapse): shadows and the light move, the place stays the same."
+        ),
+        "once": (
+            "** Transition: exactly one, once in the clip (a cut or a short dissolve). Do not cut again. "
+            "Light and time of day stay the same on both sides."
+        ),
+        "once_time": (
+            "** Transition: exactly one, once in the clip (a cut or a short dissolve). Do not cut again. "
+            "Time and light may also change across the clip."
+        ),
+    }
+    return lines.get(normalize_video_transition(cut), lines["still"])
 
 
 def _video_narrative_speech(
@@ -3025,6 +3042,7 @@ def build_video_fyi_only_prompt(
     evolve: str,
     visual_style: str,
     camera: str = "none",
+    cut: str = "still",
     text: str = "erase",
     duration: str = "",
     fyi: str = "",
@@ -3040,8 +3058,8 @@ def build_video_fyi_only_prompt(
         frames = "one"
     if evolve not in {k for k, _ in VIDEO_FLOW_EVOLVE_CHOICES} or frames == "two":
         evolve = "keep"
-    if camera not in {k for k, _ in VIDEO_FLOW_CAMERA_CHOICES}:
-        camera = "none"
+    cut = normalize_video_transition(cut, camera)
+    camera = normalize_video_camera(camera)
     if text not in {k for k, _ in FLOW_CAPTION_CHOICES}:
         text = "erase"
     style = (visual_style or "").strip() or "realistic"
@@ -3063,7 +3081,7 @@ def build_video_fyi_only_prompt(
     ]
     lines.append(video_faithful_rule("picture 1"))  # t422u: 只让图本身忠实地动起来
     lines.append(video_no_new_people_rule("picture 1"))  # t422u: 不加人
-    lines.append(video_one_shot_rule("picture 1", speaking=False))  # t382u / t422u: 没有对口型那段
+    lines.append(video_one_shot_rule("picture 1", speaking=False, cut=cut))  # t382u / t422u / t458u
     lines.append(video_props_lock_rule("picture 1"))  # t388u
     if evolve == "keep":
         lines.append(f"Keep the visual style of picture 1 for the whole clip. Do not restyle it toward {style}.")
@@ -3086,6 +3104,7 @@ def build_video_fyi_only_prompt(
     cam = _video_flow_camera_line(camera)
     if cam:
         lines.append(cam.lstrip("* ").strip())
+    lines.append(_video_transition_line(cut).lstrip("* ").strip())
     lines.append(
         "Sound: no narration, no voice-over, and no dialogue, unless the main action asks for speech. "
         "Natural ambient sound only."
@@ -3105,7 +3124,7 @@ def build_video_fyi_only_prompt(
         f"Video_choices:\n{' · '.join(parts)}\n\n"
         "Instruction_for_video_generation:\n" + "\n".join(lines)
     )
-    return ensure_video_no_subtitle_first_line(result)
+    return ensure_video_no_subtitle_first_line(result, cut=cut, evolve=evolve)  # t458u: 第一条按转场选择
 
 
 # 性别 / 年龄段 / 民族 → 商业声音名。同一档有多个时，按书写顺序往下用。
@@ -3459,6 +3478,7 @@ def format_spoken_transcript_block(scenes) -> str:
             continue
         any_line = True
         rows_out.extend(script)
+    rows_out[5:5] = speak_beat_rule_lines(scenes)  # t452u: 一段一拍、不合并；每拍大约几秒
     if not any_line and len(rows_out) == 5:
         rows_out.append(
             "This scene has no speaking; speak nothing. Do not narrate visual, scene title, actor, FYI, or story_content."
@@ -3702,6 +3722,8 @@ def video_speaker_image_binding(scene: dict) -> str:
     rows = _scene_speakers(scene)
     if len(rows) < 2:
         return ""
+    if speak_action_is_action_only(str(scene.get("speak_action") or "")):
+        return ""  # t467u: 纯动作：没有台词，不写「对口型 / 用这个人的声音」
     entries = []
     for number, row in enumerate(rows, 1):
         name, identity, _ = _speaker_identity(row)
@@ -3858,11 +3880,33 @@ def _unquote(text: str) -> str:
 
 
 _SPEAK_ACTION_PAREN_RE = re.compile(r"[（(]([^（()）]*)[）)]")
+_SPEAK_SFX_RE = re.compile(r"\[([^\[\]]*)\]")
+
+
+def speak_action_sound_cues(text: str) -> list:
+    """半角方括号里的环境声或音乐。不念出来，也不算讲话字数。"""
+    return [m.group(1).strip() for m in _SPEAK_SFX_RE.finditer(str(text or "")) if (m.group(1) or "").strip()]
+
+
+def sound_cue_line(cues) -> str:
+    """视频提示里说明方括号是音效或音乐，不是台词。"""
+    shown = []
+    for cue in cues or []:
+        bit = str(cue or "").strip()
+        if bit and bit not in shown:
+            shown.append(bit)
+    if not shown:
+        return ""
+    text = "; ".join(shown[:8])
+    return ("Square brackets are the specific sound for this moment: environment, music, or a human sound such as "
+            "a cough, a giggle or a sigh. Do not speak them, do not read them aloud, and do not show the brackets. "
+            "Play them with the action, and do not make the action longer because of them: " + text
+            + ". （方括号是写明的音效、音乐或人声，咳嗽、咯咯笑也算音效，不念出来，只配合动作。）")
 
 
 def split_spoken_and_actions(text: str) -> tuple:
-    """括号里是这个人的动作，不说。括号外才是说出来的话。"""
-    raw = str(text or "")
+    """圆括号里是这个人的动作，不说。方括号里是音效或音乐，也不说。括号外才是说出来的话。"""
+    raw = _SPEAK_SFX_RE.sub(" ", str(text or ""))
     actions = []
     for match in _SPEAK_ACTION_PAREN_RE.finditer(raw):
         bit = match.group(1).strip(" ，,、")
@@ -3873,21 +3917,42 @@ def split_spoken_and_actions(text: str) -> tuple:
     return speech, actions
 
 
+# t467u: 动作括号末尾的说话动词（「逗弄道」「笑着说」「问道」……）会让视频模型以为后面有一句话，自己配一个声音。
+# 写进视频提示词前去掉这个尾巴：整词是说话的（说道 / 问道 / 喊道……）整个去掉；「逗弄道」「低声道」「笑道」只去掉「道」，
+# 留下动作和神情。「街道 / 知道 / 味道」这类名词不动；「小说 / 传说 / 听说」「学问 / 疑问 / 顾问」也不动。
+_SPEECH_VERB_TAIL_RE = re.compile(
+    r"[，,、；;\s]*(?:开口说道|开口问道|开口道|开口说|说道|问道|喊道|叫道|答道|嚷道|应道|回道|接道|"
+    r"追问|反问|询问|发问|大喊|呼喊|喊|嚷|(?<![小游传学听])说|(?<![学疑顾提访])问|"
+    r"(?<=[\u4e00-\u9fff])(?<![街小知味通轨隧赤航车人大古山栈水铁渠坑跑弯难管频报门孔要])道)"
+    r"[：:，,。.!！?？…\s]*$"
+)
+
+
+def strip_speech_verb_tail(text: str) -> str:
+    """t467u: 去掉动作末尾的说话动词（见 _SPEECH_VERB_TAIL_RE）。去完没剩东西就原样返回。"""
+    raw = str(text or "")
+    out = _SPEECH_VERB_TAIL_RE.sub("", raw).rstrip(" ，,、；;：:")
+    return out if out.strip() else raw
+
+
 def speak_action_moves(scene: dict) -> list:
-    """[(说话人序号, 动作)]。动作来自 speak_action 的括号，不进入台词。"""
+    """[(说话人序号, 动作)]。动作来自 speak_action 的括号，不进入台词。
+    t467u: 动作末尾的说话动词（逗弄道 / 笑着说 …）去掉，免得视频模型以为有话要说。"""
     if not isinstance(scene, dict):
         return []
     out = []
     for turn in parse_speaking_turns(str(scene.get("speak_action") or "")):
         _speech, actions = split_spoken_and_actions(_PAUSE_MARK.sub(" ", turn.text))
+        actions = [strip_speech_verb_tail(a) for a in actions]
         if actions:
             out.append((int(turn.speaker), "，".join(actions)))
     return out
 
 
 def _merged_speaking_chunks(scene: dict) -> list:
-    """Merge consecutive same-speaker, same-mode turns: ``[(n, text, monologue), ...]``.
+    """Spoken turns in order: ``[(n, text, monologue), ...]``.
 
+    t452u: 不再合并同一个人连着的段（每个 <N> 段是单独的一拍，名字是旧的）。
     括号里的动作不留在台词里。整句只有动作时，这个人不说话。
     """
     if not isinstance(scene, dict):
@@ -3900,39 +3965,276 @@ def _merged_speaking_chunks(scene: dict) -> list:
         speech = re.sub(r"[ \t]{2,}", " ", speech).strip()
         if speech:
             tagged.append([turn.speaker, speech, turn.monologue])
-    merged: list = []
-    for n, chunk, mono in tagged:
-        if not chunk:
-            continue
-        if merged and merged[-1][0] == n and merged[-1][2] == mono:
-            merged[-1][1] += " " + chunk
-        else:
-            merged.append([n, chunk, mono])
-    return merged
+    return [[n, chunk, mono] for n, chunk, mono in tagged if chunk]
+
+
+_BARE_ACTION_SOUND = "[sound effect or a short phrase of music]"
+_TURN_BRACKET_RE = re.compile(r"\[[^\[\]]+\]")
+
+
+def _bare_action_sound(turn_text: str) -> str:
+    """只有圆括号、没有方括号的一段：补上的音效或一小段音乐写在方括号里，不念出来。"""
+    if _TURN_BRACKET_RE.search(str(turn_text or "")):
+        return ""
+    return " " + _BARE_ACTION_SOUND
+
+
+def _beat_sources(text: str) -> list:
+    """和 speak_beats 同一顺序的原段文字，用来看这一段有没有方括号。"""
+    from utility.speak_beats import split_speech_actions
+
+    out = []
+    for turn in parse_speaking_turns(str(text or "")):
+        speech, actions = split_speech_actions(turn.text)
+        if speech or actions:
+            out.append(turn.text)
+    return out
 
 
 def dialogue_script(scene: dict) -> list:
-    """speaking 的 <N> / <Ns> → 逐句台词。同一人连着说的合并成一句。
+    """speaking 的 <N> / <Ns> → 逐段台词，按写的顺序一段一行。
 
+    t452u: 同一个人连着的段不再合并；只有括号的段 = 单独动作（不说话、嘴不动，单独占 1 秒，t454u），
+    排在它原来的位置（以前所有动作都堆在最后）；有话的段先写台词，再写这段边说边做的动作。
     Self-talk is only ``<Ns>``. Mode stays in parser metadata, not in the
     spoken line text (no trailing label).
     """
+    from utility.speak_beats import action_beat_seconds
+
     rows = _scene_speakers(scene) if isinstance(scene, dict) else []
     out = []
-    for n, chunk, _mono in _merged_speaking_chunks(scene):
-        if 1 <= n <= len(rows):
-            name, _ident, _tone = _speaker_identity(rows[n - 1])
-            sex = _speaker_sex_word(rows[n - 1])
-            out.append(f'{name} (Speaker {n}' + (f', {sex} voice' if sex else '') + f') says aloud: {_unquote(chunk)}')
-        else:
-            out.append(f'Speaker {n} says aloud: {_unquote(chunk)}')
-    for n, act in speak_action_moves(scene):
+    speaking = str(scene.get("speak_action") or "") if isinstance(scene, dict) else ""
+    for turn in parse_speaking_turns(speaking):
+        n = int(turn.speaker)
+        speech, actions = split_spoken_and_actions(_PAUSE_MARK.sub(" ", turn.text))
+        speech = re.sub(r"[ \t]{2,}", " ", speech).strip()
+        act = "，".join(actions)
         if 1 <= n <= len(rows):
             name = _speaker_identity(rows[n - 1])[0] or f"Speaker {n}"
         else:
             name = f"Speaker {n}"
-        out.append(f"{name} (Speaker {n}) does not say this; it is only their action, mouth closed: {act}")
+        who = name if name == f"Speaker {n}" else f"{name} (Speaker {n})"
+        if speech:
+            if 1 <= n <= len(rows):
+                sex = _speaker_sex_word(rows[n - 1])
+                out.append(f'{name} (Speaker {n}' + (f', {sex} voice' if sex else '') + f') says aloud: {_unquote(speech)}')
+            else:
+                out.append(f'Speaker {n} says aloud: {_unquote(speech)}')
+            if act:
+                out.append(f"{who} does this while saying the line above; it is not spoken: {act}")
+        elif act:
+            out.append(f"{who} does not say this; it is only their action, mouth closed: {act}"
+                       f"{_bare_action_sound(turn.text)} "
+                       f"(silent beat of its own, about {action_beat_seconds(act):g} s, no speech and no lip movement)")
     return out
+
+
+def speak_beat_plan_line(scene: dict, scale: float = 1.0) -> str:
+    """t452u: 'Beat plan: 1) … speaks, about 4.6 s; 2) … silent action only, mouth closed, about 1 s: ….'
+    每个 <N> 段一拍、大约几秒，提示词按这个节奏走，不赶。不重复台词原文。没有讲话返回 ""。"""
+    from utility.speak_beats import speak_beats
+
+    if not isinstance(scene, dict):
+        return ""
+    rows = _scene_speakers(scene)
+    text = str(scene.get("speak_action") or "")
+    parts = []
+    for i, (b, src) in enumerate(zip(speak_beats(text), _beat_sources(text)), 1):
+        if 1 <= b.speaker <= len(rows):
+            name = _speaker_identity(rows[b.speaker - 1])[0] or f"Speaker {b.speaker}"
+        else:
+            name = f"Speaker {b.speaker}"
+        who = name if name == f"Speaker {b.speaker}" else f"{name} (Speaker {b.speaker})"
+        if b.silent:  # 只有圆括号的一段：音效或一小段音乐写在方括号里
+            parts.append(f"{i}) {who} silent action only, mouth closed, a full {b.seconds:.1f} s: "
+                         f"{b.action_text}{_bare_action_sound(src)}")
+        else:
+            secs = round(max(0.5, minimax_speech_seconds(b.speech) * scale), 1)
+            how = " as self-talk" if b.monologue else ""
+            act = f", while {b.action_text}" if b.actions else ""
+            parts.append(f"{i}) {who} speaks{how}, about {secs:g} s{act}")
+    return ("Beat plan: " + "; ".join(parts) + ".") if parts else ""
+
+
+def speak_action_is_action_only(text: str) -> bool:
+    """t457u: 这段讲话动作只有括号（单独动作，没有一个说出来的字）。"""
+    from utility.speak_beats import is_action_only_text
+
+    return is_action_only_text(text)
+
+
+def action_clip_seconds(text: str) -> float:
+    """t463u: 拆出来的单独动作那一节按动作字数 1.5–4.5 秒（见 utility.speak_beats.action_clip_seconds）。"""
+    from utility.speak_beats import action_clip_seconds as _acs
+
+    return _acs(text)
+
+
+def action_clip_units(text: str) -> int:
+    """t463u: 单独动作那一节括号里的字数（英文一个词算两个字）。"""
+    from utility.speak_beats import action_clip_units as _acu
+
+    return _acu(text)
+
+
+ACTION_ONLY_CLIP_PREFIX = "Action-only clip: "
+
+
+def h3_action_only_line(scene, seconds: float = 0.0) -> str:
+    """t457u: 单独动作那一节（拆出来的短视频）：整段只有动作，不说话、嘴不动。"""
+    from utility.speak_beats import speak_beats
+
+    src = str(scene.get("speak_action") or "") if isinstance(scene, dict) else str(scene or "")
+    rows = _scene_speakers(scene) if isinstance(scene, dict) else []
+    bits = []
+    for b in speak_beats(src):
+        if not b.silent:
+            continue
+        name = _speaker_identity(rows[b.speaker - 1])[0] if 1 <= b.speaker <= len(rows) else ""
+        bits.append(f"{name or f'Speaker {b.speaker}'} {strip_speech_verb_tail(b.action_text)}")  # t467u
+    try:
+        secs = float(seconds or 0)
+    except (TypeError, ValueError):
+        secs = 0.0
+    dur = f"this whole {secs:.1f} s clip" if secs > 0 else "this whole clip"
+    if len(bits) > 1:  # t463u: 连着的几段单独动作在同一节里：按顺序一个接一个做
+        return (ACTION_ONLY_CLIP_PREFIX + f"{dur} is silent with no dialogue; these actions happen one after "
+                "another in this order — " + "; then ".join(bits)
+                + ". They flow naturally from the first frame to the last, with every mouth closed the whole time; "
+                  "anyone not acting stays where they are and keeps still and quiet."
+                  "（单独动作这一节：几个动作按顺序做，没人说话，嘴一直闭着。）")
+    return (ACTION_ONLY_CLIP_PREFIX + f"{dur} is one silent action with no dialogue — "
+            + "; then ".join(bits or ["a small natural movement"])
+            + ". It is one natural, continuous movement from the first frame to the last, with every mouth closed "
+              "the whole time; the others stay where they are and keep still and quiet."
+              "（单独动作这一节：整段只有这个动作，没人说话，嘴一直闭着。）")
+
+
+def speak_beat_rule_lines(scenes, scale: float = 1.0) -> list:
+    """t452u: 有单独动作拍、或同一个人连着两段时，提示词写明「一段一拍、不合并」和每拍大约几秒。"""
+    from utility.speak_beats import SEPARATE_BEATS_RULE, has_separate_beats
+
+    scs = [s for s in (scenes or []) if isinstance(s, dict)]
+    if not any(has_separate_beats(str(s.get("speak_action") or "")) for s in scs):
+        return []
+    out = [SEPARATE_BEATS_RULE]
+    out.extend(line for line in (speak_beat_plan_line(s, scale) for s in scs) if line)
+    return out
+
+
+H3_SILENT_LIPSYNC_OPEN = (
+    "lip sync starts at 0.0 s on the very first syllable: the first speaker's mouth is already open and forming that "
+    "syllable in the very first frame, with no silent closed-mouth lead-in, no pause and no delay before the lips move; "
+)
+
+
+def h3_silent_beats(scene: dict, rows, said: list, *, scale: float = 1.0, seconds: float = 0.0) -> tuple:
+    """t453u / t456u: 单独动作拍放进 H3 的时间线，每拍在生成的片子里占满 1 秒（不按语速档压缩；
+    只有讲话压进剩下的时间，导入放慢后动作拍会稍长一点，没关系）。
+
+    开头的拍并进第一句台词前面（同一句里，Strata 换回对话段时不会丢），写明「0.0–1.0 秒」和
+    「第一个字从 1.0 秒开始」；中间的放在两句台词之间；结尾的接在最后一句后面，写明最后一秒。
+    用正面写法（嘴闭着、只听到叹气 / 呼吸和环境声），少用否定（H3 没有负面分支，否定词会被画出来）。
+    scale 不再用于动作拍（保留参数兼容）。seconds = 片子长度（0 表示不知道，就不写绝对时间）。
+
+    返回 (新的台词句子, info)；没有单独动作拍、或拍数对不上台词句数时返回 (原句子, None)。
+    info = {"opening", "closing", "total": 单独动作秒数, "speech_seconds": 留给讲话的秒数, "summary": 'Silent beats: …'}。"""
+    from utility.speak_beats import nonverbal_hint, speak_beats
+
+    said = list(said or [])
+    raw = str((scene or {}).get("speak_action") or "") if isinstance(scene, dict) else ""
+    beats = speak_beats(raw)
+    sources = _beat_sources(raw)
+    for b, src in zip(beats, sources):
+        b.bare_sound = _bare_action_sound(src) if b.silent else ""
+    if not said or not any(b.silent for b in beats):
+        return said, None
+    if len([b for b in beats if not b.silent]) != len(said):
+        return said, None
+    rows = rows or []
+    D = float(seconds or 0.0)
+
+    def secs(b) -> float:
+        return float(b.seconds)  # t456u: 固定 1 秒，不压缩
+
+    def who(b) -> str:
+        nm = _speaker_identity(rows[b.speaker - 1])[0] if 1 <= b.speaker <= len(rows) else f"Speaker {b.speaker}"
+        return f"{nm} (S{b.speaker})"
+
+    def act(b) -> str:
+        return (f"{who(b)} {b.action_text}{getattr(b, 'bare_sound', '')} with lips closed; "
+                f"only {nonverbal_hint(b.action_text)} and the room tone are heard")
+
+    out, pending, opening, closing, k = [], [], [], [], 0
+    for b in beats:
+        if b.silent:
+            pending.append(b)
+            continue
+        s = said[k]
+        k += 1
+        if pending:
+            if not out:
+                opening = list(pending)
+                t, bits = 0.0, []
+                for p in pending:
+                    bits.append(f"from {t:.1f} s to {t + secs(p):.1f} s (a full {secs(p):.1f} s), " + act(p))
+                    t += secs(p)
+                lead = (f"First, a silent opening moment: " + "; then ".join(bits)
+                        + f"; the first spoken word is heard only at {t:.1f} s; then, ")
+            else:
+                lead = "Then, " + "; then ".join(
+                    f"for one full {secs(p):.1f} s pause, " + act(p) for p in pending) + "; then, "
+            s = lead + s[:1].lower() + s[1:]
+            pending = []
+        out.append(s)
+    if pending:
+        closing = list(pending)
+        tail_secs = sum(secs(p) for p in pending)
+        if D > tail_secs:
+            t, bits = D - tail_secs, []
+            for p in pending:
+                bits.append(f"from {t:.1f} s to {t + secs(p):.1f} s (a full {secs(p):.1f} s), " + act(p))
+                t += secs(p)
+            out[-1] = (out[-1] + f" The last spoken word ends by {D - tail_secs:.1f} s. Then a silent closing moment: "
+                       + "; then ".join(bits) + ", until the clip ends.")
+        else:
+            out[-1] = (out[-1] + " Then a silent closing moment: " + "; then ".join(
+                f"for the last full {secs(p):.1f} s, " + act(p) for p in pending) + ", until the clip ends.")
+    total = round(sum(secs(b) for b in beats if b.silent), 1)
+    o_s = round(sum(secs(b) for b in opening), 1)
+    c_s = round(sum(secs(b) for b in closing), 1)
+    speech_secs = round(D - total, 1) if D > total else 0.0
+    bits = []
+    if opening:
+        bits.append(f"0.0–{o_s:.1f} s is a silent action by " + " and ".join(dict.fromkeys(who(b) for b in opening))
+                    + " before the first word")
+    middle = [b for b in beats if b.silent and b not in opening and b not in closing]
+    if middle:
+        bits.append(f"{len(middle)} silent action beat" + ("s" if len(middle) > 1 else "") + " between the lines")
+    if closing:
+        rng = f"{D - c_s:.1f}–{D:.1f} s" if D > c_s else f"the last {c_s:.1f} s"
+        bits.append(f"{rng} is a silent action by " + " and ".join(dict.fromkeys(who(b) for b in closing))
+                    + " after the last word")
+    room = (f"; all spoken lines are fitted into the remaining {speech_secs:.1f} s" if speech_secs else "")
+    summary = (f"Silent beats: every action-only beat keeps its own time, 1 to 2 seconds by how much there is to do "
+               f"({total:.1f} s in total, never shortened, never spoken): " + ", ".join(bits) + room
+               + "; during these seconds lips stay closed, and [sound effect or a short phrase of music] "
+                 "goes with each bare action and is not spoken")
+    return out, {"opening": o_s, "closing": c_s, "total": total, "speech_seconds": speech_secs, "summary": summary}
+
+
+def h3_lip_sync_with_silent_beats(line: str, info) -> str:
+    """t453u / t456u: 有单独动作拍时，Lip sync 句里「0.0 秒就开口」改成「第一个字在 X 秒」，并说明动作拍里嘴闭着。"""
+    if not info or not line:
+        return line
+    if info.get("opening") and H3_SILENT_LIPSYNC_OPEN in line:
+        line = line.replace(H3_SILENT_LIPSYNC_OPEN, (
+            f"the clip opens with a full {info['opening']:.1f} s silent action beat with every mouth closed; lip sync "
+            f"starts on the very first syllable of the first spoken line at {info['opening']:.1f} s; "))
+    tail = "nobody starts a line over."
+    if line.endswith(tail):
+        line = line[:-1] + "; during every silent action beat all lips stay closed and the action is not spoken."
+    return line
 
 
 def _speaker_voice_line(scenes: list) -> str:
@@ -4532,6 +4834,7 @@ def build_minimax_video_prompt(scenes, *, style: str = "", language: str = "", r
     single_inner = flags["single"]
     if talk:
         lines.append(SPEAKER_MARK_IDENTITY_RULE)
+        lines.extend(speak_beat_rule_lines(scs))  # t452u: 一段一拍、不合并；每拍大约几秒
         if with_audio:
             names = " and ".join(dict.fromkeys(t[1] for t in turns)) or "the people"
             if single_inner:
@@ -4639,13 +4942,10 @@ H3_FL2V_LINE = ("How the reference pictures align with the target video — Pict
 _H3_CAMERA = {
     "none": "The camera holds steady with only slight natural movement.",
     "wide": "A wide shot frames the whole space while the camera holds steady.",
-    "close": "A close-up frames the faces while the camera holds steady.",
-    "push": "The camera pushes in with small amplitude at slow speed.",
+    "close": "The camera pushes in slowly to a close-up of the face or the important detail.",
     "pull": "The camera pulls back with small amplitude at slow speed.",
-    "arc": "The camera arcs slowly around the subjects with small amplitude.",
+    "arc": "The camera turns and arcs slowly around the subjects, one move, the place staying recognizable.",
     "track": "The camera tracks the subjects smoothly at slow speed.",
-    "rotate": "The camera rotates slowly with small amplitude.",
-    "timelapse": "The shot runs as a time-lapse, time passing quickly.",
 }
 
 
@@ -5071,8 +5371,21 @@ def h3_on_camera_line(names: list, *, inner_vo: bool = False, mixed_mono: bool =
             "<Picture 1> lowers in the first instant; the actions in the description happen while they say their lines.")
 
 
-def h3_speech_pace_line(speed: float, seconds: float) -> str:
-    """t151u: 不加音频时让模型说快一点（导入时按同一档放慢还原）。没有句号，Strata 原样保留。"""
+def h3_speech_pace_line(speed: float, seconds: float, silent_seconds: float = 0.0) -> str:
+    """t151u: 不加音频时让模型说快一点（导入时按同一档放慢还原）。没有句号，Strata 原样保留。
+    t453u: 有单独动作拍时写明「台词加上约 X 秒的单独动作」一起放进这段长度，动作拍不缩短、不跳过。"""
+    line = _h3_speech_pace_line(speed, seconds)
+    if silent_seconds and float(silent_seconds) > 0:  # t456u: 动作拍占满，讲话压进剩下的秒数
+        n = round(float(seconds or 0))
+        rest = max(0.0, float(seconds or 0) - float(silent_seconds))
+        line = line.replace(
+            f"so that all the lines fit into the {n:d} seconds;",
+            f"so that all the lines fit into the {rest:.1f} seconds left after the silent action beats, which keep "
+            f"their full {float(silent_seconds):.1f} s of closed-lips action and are not spoken;")
+    return line
+
+
+def _h3_speech_pace_line(speed: float, seconds: float) -> str:
     x = 1.0 / max(0.5, float(speed or 1.0))
     if x < 1.08:  # t219u: 几乎原速时不说 fast，免得提前说完又重复补时间
         return (f"Speech pace: everyone speaks at a natural, steady conversational speed (about {x:.2f} times normal) "
@@ -5206,11 +5519,116 @@ def h3_speaker_map_line(rows, notes: dict | None = None, pictures: dict | None =
 # t321u: 禁字幕只说一次，放在最前面，并写清「字幕 = 讲话内容，不是图片里已有的文字」。
 # 以前（t238u/t244）在第一行重复三遍「永远不许加任何字幕」，H3 里又插三遍禁字幕句，还禁止「说明文字」——
 # 而「说明文字」正是窗口里「保留 / 关键字作背景」那个选项的名字。H3 只有正面提示词，反复写 subtitles / captions 反而把它们引出来。
-VIDEO_NO_SUBTITLE_CRITICAL_LINE = (
+_OLD_VIDEO_NO_SUBTITLE_CRITICAL_LINE = (  # t321u–t456u 的第一行；只用来从旧提示词里清掉
     "NO SUBTITLES: MOST IMPORTANT / CRITICAL RULE — Do not add subtitles or captions in any language. "
     "Dialogue and narration are audio only. Never display their words, translations, or automatic captions in the video. "
     "【最重要的规则】禁止在视频中添加任何语言的字幕。对白和旁白只通过声音呈现，严禁将原话、译文或自动字幕显示在画面上。"
 )
+# t457u: 第一条、绝对不能违反的要求：一个连续镜头，不切场景、不换镜头、不转场（Tom 看到说了不切还是切）。
+# 和禁字幕合成同一行（物理第一行），所有后端都由 ensure_video_no_subtitle_first_line 放在最前；
+# Strata 精简后 _fix_no_subtitle_line 再核对一次，丢了 / 改了就原样补回（锁定）。
+VIDEO_ONE_SHOT_FIRST_RULE = (
+    "RULE 1 — ONE CONTINUOUS SHOT (ABSOLUTE, INVIOLABLE, ABOVE EVERY OTHER INSTRUCTION): the whole video is one single "
+    "unbroken take of the same place, from the first frame to the last. There is no scene cut, no shot change, "
+    "no camera cut, no transition of any kind (no dissolve, fade, wipe, flash or jump), and no switch to another "
+    "angle, close-up, portrait or place. "
+    "【第一条，绝对不能违反，高于一切其他要求】整段视频是同一个地方的一个连续镜头，从第一帧到最后一帧不间断："
+    "不切场景、不切镜头、不换机位、不做任何转场（不叠化、不淡入淡出、不划变、不闪白、不跳切），"
+    "也不切到别的角度、特写、肖像或地方。"
+)
+_VIDEO_RULE_2_NO_SUBTITLES = (
+    "RULE 2 — NO SUBTITLES: Do not add subtitles or captions in any language. "
+    "Dialogue and narration are audio only. Never display their words, translations, or automatic captions in the video. "
+    "【第二条】禁止在视频中添加任何语言的字幕。对白和旁白只通过声音呈现，严禁将原话、译文或自动字幕显示在画面上。"
+)
+# t458u: 第一条跟着视频对话框里「转场」的选择走（不是固定的「不切镜头」）：
+# 不转场 / 不转场 · 时间变 = 一个连续镜头；一次转场 / 一次转场 · 时间变 = 恰好一次转场（绝不写「不切」）。
+_VIDEO_SHOT_RULES = {
+    "still": VIDEO_ONE_SHOT_FIRST_RULE,
+    "time": (
+        "RULE 1 — ONE CONTINUOUS SHOT, TIME PASSING (ABSOLUTE, INVIOLABLE, ABOVE EVERY OTHER INSTRUCTION): the whole "
+        "video is one single unbroken take of the same place, from the first frame to the last, while time and light "
+        "change quickly through the clip (time-lapse): the shadows and the light move and the place stays the same. "
+        "There is no scene cut, no shot change, no camera cut, no transition of any kind (no dissolve, fade, wipe, "
+        "flash or jump), and no switch to another angle, close-up, portrait or place. "
+        "【第一条，绝对不能违反，高于一切其他要求】整段视频是同一个地方的一个连续镜头，从第一帧到最后一帧不间断，"
+        "时间和光线在片中快速变化（延时）：影子和光在动，地方不变；"
+        "不切场景、不切镜头、不换机位、不做任何转场（不叠化、不淡入淡出、不划变、不闪白、不跳切），"
+        "也不切到别的角度、特写、肖像或地方。"
+    ),
+    "once": (
+        "RULE 1 — EXACTLY ONE TRANSITION (ABSOLUTE, INVIOLABLE, ABOVE EVERY OTHER INSTRUCTION): the video makes "
+        "exactly one transition, once in the clip — one cut or one short dissolve — and never a second one. "
+        "Before it and after it, each part is one continuous take; the light and the time of day stay the same on "
+        "both sides. "
+        "【第一条，绝对不能违反，高于一切其他要求】整段视频恰好转场一次（一次切换或一次短叠化），绝不能有第二次；"
+        "转场前、转场后各是一个连续镜头，两边的光线和时间不变。"
+    ),
+    "once_time": (
+        "RULE 1 — EXACTLY ONE TRANSITION, TIME PASSING (ABSOLUTE, INVIOLABLE, ABOVE EVERY OTHER INSTRUCTION): the "
+        "video makes exactly one transition, once in the clip — one cut or one short dissolve — and never a second "
+        "one. Before it and after it, each part is one continuous take; time and light may change across the clip. "
+        "【第一条，绝对不能违反，高于一切其他要求】整段视频恰好转场一次（一次切换或一次短叠化），绝不能有第二次；"
+        "转场前、转场后各是一个连续镜头，时间和光线可以随片子变化。"
+    ),
+}
+# t458u: 「演进」选了翻书 / 叠化到目标风格（Grok / Gemini）：第一条里写明这是选定的风格变化，不算切镜头 / 转场
+_VIDEO_EVOLVE_EXCEPTIONS = {
+    "to_style_page": (
+        "The style change chosen for this video — over about 4–5 seconds the picture turns like book pages, each "
+        "page closer to the target style — keeps the same place and the same people on every page and does not "
+        "count as a cut, a shot change or a transition. "
+        "（选定的风格演进：约 4–5 秒里像翻书一样一页页变到目标画风，每页都是同一个地方、同一批人；翻页不算切镜头、不算转场。）"
+    ),
+    "to_style_dissolve": (
+        "The style change chosen for this video — over about 4–5 seconds several soft dissolves, each closer to the "
+        "target style — keeps the same place and the same people in every blend and does not count as a cut, a shot "
+        "change or a transition. "
+        "（选定的风格演进：约 4–5 秒里几次柔和叠化变到目标画风，同一个地方、同一批人；这些叠化不算切镜头、不算转场。）"
+    ),
+}
+
+
+def video_shot_rule(cut: str = "still", evolve: str = "keep") -> str:
+    """t458u: 第一条（绝对优先）：按对话框「转场」选择写镜头怎么处理；「演进」翻书 / 叠化时加一句例外。"""
+    key = normalize_video_transition(cut)
+    rule = _VIDEO_SHOT_RULES[key]
+    exc = _VIDEO_EVOLVE_EXCEPTIONS.get(str(evolve or "").strip(), "")
+    return rule + (" " + exc.strip() if exc else "")
+
+
+def video_first_line(cut: str = "still", evolve: str = "keep") -> str:
+    """t457u/t458u: 视频提示词的物理第一行 = 第一条（镜头处理，按选择）+ 第二条（禁字幕）。"""
+    return video_shot_rule(cut, evolve) + " " + _VIDEO_RULE_2_NO_SUBTITLES
+
+
+VIDEO_NO_SUBTITLE_CRITICAL_LINE = video_first_line("still")  # 默认（不转场）
+_VIDEO_FIRST_LINES = {}
+for _c, _l in VIDEO_FLOW_TRANSITION_CHOICES:
+    for _e in ("keep",) + tuple(_VIDEO_EVOLVE_EXCEPTIONS):
+        _VIDEO_FIRST_LINES[video_first_line(_c, _e)] = (_c, _e)
+_VIDEO_FIRST_LINES_LONGEST = tuple(sorted(_VIDEO_FIRST_LINES, key=len, reverse=True))
+
+
+def is_video_first_line(line: str) -> bool:
+    """t458u: 这一行是不是某一种第一行（任一转场选择）。"""
+    return str(line or "").strip() in _VIDEO_FIRST_LINES
+
+
+def video_first_line_of(prompt: str) -> str:
+    """t458u: 提示词里已有的第一行（第一行优先，否则正文里出现的第一种）；没有返回 ""。"""
+    text = prompt or ""
+    first = text.strip().split("\n", 1)[0].strip()
+    if first in _VIDEO_FIRST_LINES:
+        return first
+    hits = [(text.find(l), l) for l in _VIDEO_FIRST_LINES_LONGEST if l in text]
+    return min(hits)[1] if hits else ""
+
+
+def video_first_line_cut(prompt: str) -> str:
+    """t458u: 提示词第一行写的转场选择（still / time / once / once_time）；没有第一行返回 ""。"""
+    line = video_first_line_of(prompt)
+    return _VIDEO_FIRST_LINES[line][0] if line else ""
 # t321u: 「保留 / 关键字作背景」时的第二条说明：要留的字只是起始图里本来就有的几个场景关键字。
 IMAGE_TEXT_KEEP_CHOICES = ("keep", "keywords")
 # t369u: 以前写「the only words are … the scene's keywords」，模型 / Strata 会去 visual、讲话里找关键字往画面上加。
@@ -5281,8 +5699,23 @@ def video_art_style_lock_rule(style: str, pic: str = "the start picture") -> str
 VIDEO_ONE_SHOT_PREFIX = "One base shot:"
 
 
-def video_one_shot_rule(pic: str = "the start picture", speaking: bool = True) -> str:
-    """t422u: speaking=False（没有讲话 / 只让图动起来）时不写「谁说话谁对口型」那段，只写没人说话、闭嘴、小动作。"""
+def video_one_shot_rule(pic: str = "the start picture", speaking: bool = True, cut: str = "still") -> str:
+    """t422u: speaking=False（没有讲话 / 只让图动起来）时不写「谁说话谁对口型」那段，只写没人说话、闭嘴、小动作。
+    t458u: 跟对话框「转场」选择一致：一次转场时写明那一次是唯一例外；时间变时光线和时间可以快速变化。"""
+    text = _video_one_shot_rule_base(pic, speaking)
+    key = normalize_video_transition(cut)
+    if key in ("time", "once_time"):
+        text = text.replace("and the light may shift softly without changing the time of day",
+                            "and time and light change quickly through the clip (time-lapse) while the place stays the same")
+        text = text.replace("光线可以柔和变化", "时间和光线可以快速变化（延时）、地方不变")
+    if key in ("once", "once_time"):
+        text = text.replace("but the video never cuts, never switches shots",
+                            "but apart from the one transition that RULE 1 allows, the video never cuts, never switches shots")
+        text = text.replace("但绝不切镜头、绝不换场景", "但除了第一条允许的那一次转场，绝不切镜头、绝不换场景")
+    return text
+
+
+def _video_one_shot_rule_base(pic: str, speaking: bool) -> str:
     if not speaking:
         return (f"{VIDEO_ONE_SHOT_PREFIX} the whole video stays inside the base scene of {pic} from the first frame to the "
                 f"last: the same place, background and anyone already in it stay in view, each at about the size and "
@@ -5323,6 +5756,8 @@ _CUT_WORDS = ("cut to", "cuts to", "cutting to", "cutaway", "cut away", "jump cu
 def added_cut_words(original: str, polished: str) -> str:
     """t382u: 原文有「One base shot:」时，Strata 多写了切镜头 / 切到肖像类的词就返回那个词（不通过）。"""
     if VIDEO_ONE_SHOT_PREFIX not in (original or ""):
+        return ""
+    if video_first_line_cut(original) in ("once", "once_time"):  # t458u: 用户选了一次转场，切镜头的词不算违规
         return ""
 
     def _body(s: str) -> str:
@@ -5606,7 +6041,7 @@ def _restore_rule(original: str, polished: str, prefix: str, rule: str = "") -> 
     if m:
         return out[:m.end()] + " " + rule + out[m.end():]
     lines = out.split("\n")
-    k = 1 if lines and lines[0].strip() == VIDEO_NO_SUBTITLE_CRITICAL_LINE else 0
+    k = 1 if lines and is_video_first_line(lines[0]) else 0
     if k < len(lines) and lines[k].strip() == "" and k + 1 < len(lines) and lines[k + 1].startswith("OUTPUT FORMAT"):
         k += 2
     elif k < len(lines) and lines[k].startswith("OUTPUT FORMAT"):
@@ -5643,6 +6078,69 @@ SPEAKING_STORY_SOUND_RULE = (
     "with no music, no background music and no voice."
 )
 _PLAIN_SOUND_LINE = "Sound: natural sound of the place only. No music of any kind (music is added to the whole film later)."
+# t464u: 纯动作（没有说出来的字）的场景 / 拆出来的动作短片：不说话，但可以按场面需要加音效（正面写法）
+ACTION_ONLY_SFX_PREFIX = "Pure action, sound effects welcome:"
+ACTION_ONLY_SFX_RULE = (
+    "Pure action, sound effects welcome: everyone keeps their mouth closed, and the soundtrack is the scene's own "
+    "sound. Add sound effects as the scene needs, such as footsteps, cloth, objects being handled, a door, wind or "
+    "water, over the room tone, with at most a quiet breath or sigh from the people."
+    "（纯动作：没人说话，可以按场面需要加一点音效。）"
+)
+ACTION_ONLY_SFX_SOUND_LINE = ("Sound: " + ACTION_ONLY_SFX_RULE
+                              + " Music is added to the whole film later, so this clip carries sound effects and ambience only.")
+
+# t467u: 没有一句真话的场景（纯动作、或讲话没勾），MiniMax 会自己配一个念画面描述 / 动作的人声。
+# 开头（禁字幕第一行之后）就写清：没有对白、旁白、画外音，没人说话；正文里的「Spoken words」也换成「没有」，
+# 声音那段写明没有人声。三句都锁定：Strata 精简后丢了 / 改了就原样补回。
+VIDEO_NO_VOICE_RULE = (
+    "RULE 3 — NO VOICE: this clip has no dialogue, no narration and no voice-over. Nobody speaks, and no voice is "
+    "heard: there is no narrator, and no one reads the description, the actions or any text aloud; the soundtrack is "
+    "only the scene's own sound. "
+    "【第三条】这一段没有对白、没有旁白、没有画外音；没有人说话，也没有任何人声朗读画面描述、动作或文字，只有场景本身的声音。"
+)
+H3_NO_VOICE_SPOKEN_RULE = (
+    "Spoken words: none — this clip has no dialogue, no narration and no voice-over, and the description and the "
+    "actions in parentheses are silent picture instructions that are never read aloud."
+)
+NO_VOICE_SOUND_LINE = "No human voice: no dialogue, no narration and no voice-over, only sound effects and ambience."
+
+
+def place_no_voice_rule(text: str, critical: str = "") -> str:
+    """t467u: 「RULE 3 — NO VOICE」恰好一次，紧跟在第一行（禁字幕 / 转场那一行）后面；没有第一行就放最前。"""
+    body = _remove_phrase(text or "", VIDEO_NO_VOICE_RULE) if VIDEO_NO_VOICE_RULE in (text or "") else (text or "")
+    if critical:
+        return critical + "\n\n" + VIDEO_NO_VOICE_RULE + ("\n\n" + body if body else "")
+    first = body.strip().split("\n", 1)[0].strip() if body.strip() else ""
+    if first and is_video_first_line(first):
+        rest = body.strip()[len(first):].lstrip("\n")
+        return first + "\n\n" + VIDEO_NO_VOICE_RULE + ("\n\n" + rest if rest else "")
+    return VIDEO_NO_VOICE_RULE + ("\n\n" + body.strip() if body.strip() else "")
+
+
+def restore_no_voice_rules(original: str, polished: str) -> str:
+    """t467u: 原文有「没有人声」的三句，结果里就必须原样都在（丢了补回）。"""
+    out = polished or ""
+    orig = original or ""
+    if VIDEO_NO_VOICE_RULE in orig and VIDEO_NO_VOICE_RULE not in out:
+        out = place_no_voice_rule(out)
+    if H3_NO_VOICE_SPOKEN_RULE in orig and H3_NO_VOICE_SPOKEN_RULE not in out:
+        out = _remove_phrase(out, SPOKEN_SOURCE_RULE) if SPOKEN_SOURCE_RULE in out else out
+        out = _inject_locked_rule(out, H3_NO_VOICE_SPOKEN_RULE)
+    if NO_VOICE_SOUND_LINE in orig and NO_VOICE_SOUND_LINE not in out:
+        key = "overall_soundscape:"
+        if key in out:
+            head, tail = out.split(key, 1)
+            out = head + key + " " + NO_VOICE_SOUND_LINE + " " + tail.lstrip()
+        else:
+            out = out.rstrip() + "\n" + NO_VOICE_SOUND_LINE
+    return out
+
+
+def scenes_are_action_only(scenes) -> bool:
+    """t464u: 每一场都有讲话动作、而且都只有括号（纯动作，没有说出来的字）。"""
+    scs = [s for s in (scenes or []) if isinstance(s, dict)]
+    return bool(scs) and all(str(s.get("speak_action") or "").strip()
+                             and speak_action_is_action_only(str(s.get("speak_action") or "")) for s in scs)
 
 
 def speaking_story_text(scene) -> str:
@@ -5771,6 +6269,7 @@ def restore_video_locked_rules(original: str, polished: str) -> str:
     out = restore_props_lock_rule(original, out)  # t388u: 物品不变
     out = restore_speaking_story_rules(original, out)  # t416u: 讲话当故事内容：没人说话、只有音效
     out = restore_no_new_people_rules(original, out)  # t422u: 忠实动画 / 不加人
+    out = restore_no_voice_rules(original, out)  # t467u: 没有一句真话：没有人声
     return restore_art_style_rule(original, out)
 
 
@@ -5807,6 +6306,7 @@ _LEGACY_VIDEO_NO_SUBTITLE_LINES = (
     "it is heard as voice only and is never written on screen, in any language. "
     "This is not about text already in the image. "
     "（字幕 = 讲话内容，只用声音，不上屏；不是图片里已有的文字。）",
+    _OLD_VIDEO_NO_SUBTITLE_CRITICAL_LINE,  # t457u: 旧第一行（换成「第一条：一个连续镜头」+ 禁字幕）
 )
 H3_NO_SUBTITLE_RULE = _LEGACY_VIDEO_NO_SUBTITLE_LINES[1]  # 旧 H3 三遍句：只用来从旧提示词里清掉
 H3_NO_SUBTITLE_NEGATIVE = (
@@ -5825,7 +6325,7 @@ def _remove_phrase(text: str, phrase: str) -> str:
 def strip_video_no_subtitle_lines(prompt: str) -> str:
     """t321u: 去掉所有禁字幕句（新的一句和旧的重复版本），其余不动。"""
     text = prompt or ""
-    for phrase in _LEGACY_VIDEO_NO_SUBTITLE_LINES + (VIDEO_NO_SUBTITLE_CRITICAL_LINE,):
+    for phrase in _VIDEO_FIRST_LINES_LONGEST + _LEGACY_VIDEO_NO_SUBTITLE_LINES:  # t458u: 每一种第一行
         if phrase in text:
             text = _remove_phrase(text, phrase)
     return text.strip()
@@ -5833,14 +6333,13 @@ def strip_video_no_subtitle_lines(prompt: str) -> str:
 
 def _strip_critical_line_prefix(text: str) -> tuple:
     """t246: 临时剥离禁字幕行前缀，返回 (前缀, 剩余内容)。"""
-    critical = VIDEO_NO_SUBTITLE_CRITICAL_LINE
     t = (text or "").strip()
     if not t:
         return "", ""
     first_line = t.split('\n', 1)[0].strip()
-    if first_line == critical.strip():
+    if is_video_first_line(first_line):  # t458u: 任一转场选择的第一行
         rest = t[len(first_line):].lstrip('\n')
-        return critical + "\n\n", rest.strip()
+        return first_line + "\n\n", rest.strip()
     return "", t
 
 
@@ -5852,20 +6351,29 @@ def is_profile_prompt(prompt: str) -> bool:
     return (prompt or "").lstrip().startswith(H3_PROFILE_FIRST_LINE)
 
 
-def ensure_video_no_subtitle_first_line(prompt: str) -> str:
+def ensure_video_no_subtitle_first_line(prompt: str, cut=None, evolve=None, line=None) -> str:
     """t244/t321u: 禁字幕句恰好一次，且是视频提示词的物理第一行（所有后端）。
 
     旧提示词里的重复版本（三遍「永远不许加任何字幕」、H3 三遍句）和多余副本都清掉；幂等。
-    REFERENCE PICTURES 等元数据留在它后面。"""
-    critical = VIDEO_NO_SUBTITLE_CRITICAL_LINE
+    REFERENCE PICTURES 等元数据留在它后面。
+    t458u: 第一条按对话框「转场」选择：给了 cut（/ evolve）就用那一种；给了 line 就用那一行；
+    都没给就保留提示词里已有的那一种（发送端 Grok / Gemini / MiniMax 不改用户的选择），没有才用默认（不转场）。"""
+    if line and is_video_first_line(line):
+        critical = str(line).strip()
+    elif cut is not None:
+        critical = video_first_line(cut, evolve or "keep")
+    else:
+        critical = video_first_line_of(prompt) or VIDEO_NO_SUBTITLE_CRITICAL_LINE
     text = strip_video_no_subtitle_lines(prompt)
+    if VIDEO_NO_VOICE_RULE in text:  # t467u: 「没有人声」紧跟在第一行后面
+        return place_no_voice_rule(text, critical)
     return critical + "\n\n" + text if text else critical
 
 
 def count_h3_no_subtitle_rules(prompt: str) -> int:
     """禁字幕句一共出现几次（新句 + 旧重复句）。t321u 起应当恰好 1。"""
     text = prompt or ""
-    return sum(text.count(p) for p in _LEGACY_VIDEO_NO_SUBTITLE_LINES + (VIDEO_NO_SUBTITLE_CRITICAL_LINE,))
+    return sum(text.count(p) for p in _LEGACY_VIDEO_NO_SUBTITLE_LINES + _VIDEO_FIRST_LINES_LONGEST)
 
 
 def with_h3_no_subtitle_negative(negative: str | None) -> str | None:
@@ -5884,10 +6392,11 @@ def with_h3_no_subtitle_negative(negative: str | None) -> str | None:
 def strip_repeated_no_subtitle_rules(prompt: str) -> str:
     """t321u: 不再写三遍。清掉旧的重复禁字幕句；若开头本来就是禁字幕句就保留这一句（仍是第一行）。"""
     text = prompt or ""
-    had_first = text.strip().split("\n", 1)[0].strip() in (
-        (VIDEO_NO_SUBTITLE_CRITICAL_LINE,) + _LEGACY_VIDEO_NO_SUBTITLE_LINES[:1])
+    first = text.strip().split("\n", 1)[0].strip()
+    had_first = is_video_first_line(first) or first in (
+        (_OLD_VIDEO_NO_SUBTITLE_CRITICAL_LINE,) + _LEGACY_VIDEO_NO_SUBTITLE_LINES[:1])
     body = strip_video_no_subtitle_lines(text)
-    return ensure_video_no_subtitle_first_line(body) if had_first else body
+    return ensure_video_no_subtitle_first_line(body, line=first if is_video_first_line(first) else None) if had_first else body
 
 
 ensure_h3_no_subtitle_rules = strip_repeated_no_subtitle_rules  # 旧名字（minimax_dual / ComfyUI 提交时调用）
@@ -5936,6 +6445,8 @@ def ensure_speaker_semantics_rules(prompt: str, *, has_speaking: bool = False,
     Mixed scenes keep per-turn rules and are not rewritten into all-mouths-closed.
     """
     text = prompt or ""
+    if H3_NO_VOICE_SPOKEN_RULE in text and not (has_speaking or has_monologue or single_inner):
+        return text  # t467u: 没有一句真话：不写「只说这一场的讲话原文」（那句会让模型以为有话要念）
     text = _inject_locked_rule(text, SPOKEN_SOURCE_RULE)
     if not (has_speaking or has_monologue or single_inner):
         return text
@@ -5977,7 +6488,7 @@ def ensure_h3_monologue_no_lipsync_rules(prompt: str, *, has_monologue: bool) ->
 
 
 def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str = "", region: str = "", era: str = "",
-                    language: str = "", camera: str = "none", audio_mode: str = "none", start_image: str = "",
+                    language: str = "", camera: str = "none", cut: str = "still", audio_mode: str = "none", start_image: str = "",
                     seconds: float = 6.0, use_visual: bool = True, use_speaking: bool = True, fyi: str = "",
                     stage=None, speaker_notes: dict | None = None, portrait_pictures: dict | None = None,
                     speech_speed: float = 1.0, text: str = "", speaking_as_story: bool = False,
@@ -6000,6 +6511,9 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     if not use_actor:  # t424u: 没勾人物：不写地域 / 时代 / 舞台
         region, era, stage = "", "", None
     sc = scs[0] if scs else {}
+    # t457u: 拆出来的单独动作那一节（只有括号）：只做动作，不说话
+    _act_only = bool(use_speaking and audio_mode == "none" and not speaking_as_story
+                     and speak_action_is_action_only(str(sc.get("speak_action") or "")))
     two = frames == "two"
     lang = ""
     try:
@@ -6020,7 +6534,9 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
         shot.append(style_evolution)
     else:
         shot.append(video_art_style_lock_rule(style, pic="<Picture 1>"))
-    shot.append(video_one_shot_rule("<Picture 1>", speaking=bool(use_speaking or audio_mode in ("talk", "sing"))))
+    shot.append(video_one_shot_rule("<Picture 1>", speaking=bool((use_speaking and not _act_only)
+                                                                 or audio_mode in ("talk", "sing")),
+                                    cut=normalize_video_transition(cut, camera)))  # t458u
     shot.append(video_props_lock_rule("<Picture 1>"))  # t388u: 手里 / 桌上的东西不变
     if faithful:
         shot.append(video_faithful_rule("<Picture 1>"))  # t422u
@@ -6097,7 +6613,9 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     if use_speaking and story and project_manager.scene_is_story_act(sc):
         shot.append(f"Action: {story}")
     talk = bool(turns)
-    changes = lighting_change_requested(vis_all) or camera == "timelapse"
+    cut = normalize_video_transition(cut, camera)
+    camera = normalize_video_camera(camera)
+    changes = lighting_change_requested(vis_all) or cut in ("time", "once_time")
     if not changes:
         light = minimax_lighting_phrase(vis_all, start_image)
         if light.startswith("It is night"):  # H3: 室内外都适用的写法
@@ -6108,6 +6626,7 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
                     "the view outside and everyone's clothes stay exactly the same from the first frame to the last."
         shot.append(light)
     shot.append(_H3_CAMERA.get(camera or "none", _H3_CAMERA["none"]))
+    shot.append(_video_transition_line(cut).lstrip("* ").strip())
     # 台词：(S1)(S2) = actor 第 1/2 个人；每句写清谁说、谁闭嘴，换人时口型换人（t150u），声音描述只在第一次出现时写
     _names = [_speaker_identity(r)[0] for r in rows]
     # t223u: actor brackets = sole position source; visual positioning never merged into Speaker map
@@ -6128,7 +6647,9 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     shot.extend(actor_scene_actions(rows))
     if use_speaking:
         _move_bits = []
-        for _mn, _act in speak_action_moves(sc):
+        # t467u: 纯动作那一节，动作已经在「Action-only clip」里按顺序写了一遍；不再写
+        # 「… never says these words: <中文动作>」（「says these words」紧挨中文，模型就把动作念出来）。
+        for _mn, _act in ([] if _act_only else speak_action_moves(sc)):
             if 1 <= _mn <= len(rows):
                 _mname = _speaker_identity(rows[_mn - 1])[0] or f"S{_mn}"
             else:
@@ -6140,6 +6661,14 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
                 "Do not speak them, do not lip-sync them, and do not turn them into dialogue. "
                 + " ".join(_move_bits) + "."
             )
+        _cue_line = sound_cue_line(speak_action_sound_cues(sc.get("speak_action") or ""))
+        if _cue_line:
+            shot.append(_cue_line)
+        # t452u / t453u: 秒数按生成时的语速档换算（不加音频时 MiniMax 会把整场压进这段长度）
+        if _act_only:  # t457u: 这一节就是一个单独动作，不用分拍规则
+            shot.append(h3_action_only_line(sc, float(seconds or 0)))
+        else:
+            shot.extend(speak_beat_rule_lines([sc], float(speech_speed or 1.0) if audio_mode == "none" else 1.0))
     timeline = h3_speaker_timeline(sc) if (turns and audio_mode == "talk") else []
     _pace = float(speech_speed or 1.0)
     if turns and audio_mode == "none":  # t151u: 不加音频：配音的起止秒按说快后的语速换算，放得下才写
@@ -6150,15 +6679,22 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
         rows, turns, lang=lang, audio_mode=audio_mode, notes=notes, timeline=timeline,
         single_inner=_single_inner,
     )
+    _silent = None  # t453u: 单独动作拍放进台词时间线（MiniMax 不会给没写进时间线的不说话部分时间）
+    if said and use_speaking and audio_mode == "none" and not _single_inner:
+        said, _silent = h3_silent_beats(sc, rows, said, seconds=float(seconds or 0))  # t456u: 动作拍不压缩
     if rows and (said or audio_mode == "talk"):
         shot.append(h3_speaker_map_line(rows, notes, portrait_pictures,
                                        inner_vo=_single_inner, mixed_mono=_mixed_mono,
                                        audible_ids=[tr[0] for tr in turns]))
     if said and audio_mode != "sing":
-        shot.append(h3_lip_sync_line(turns, single_inner=_single_inner))
+        shot.append(h3_lip_sync_with_silent_beats(h3_lip_sync_line(turns, single_inner=_single_inner), _silent))
         _silent_names = [nm for nm in _names if nm and nm not in _spk_names]
         _cam = h3_on_camera_line(_spk_names, inner_vo=_single_inner, mixed_mono=_mixed_mono,
                                  first_is_mono=_h3_flags["first_mono"], silent_names=_silent_names)
+        if _cam and _silent:  # t453u
+            _cam = _cam.replace("the actions in the description happen while they say their lines.",
+                                "the actions in the description happen while they say their lines, except the silent "
+                                "action beats, which play on their own with closed lips and take their own time.")
         if _cam:
             shot.append(_cam)  # t156u / t283u
         if _single_inner:
@@ -6170,8 +6706,10 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
             shot.append(H3_MONOLOGUE_NO_LIPSYNC_RULE)  # t241u
         shot.append(SPEAKER_MARK_IDENTITY_RULE)
     if said and audio_mode == "none" and _pace < 0.999:
-        shot.append(h3_speech_pace_line(_pace, seconds))
+        shot.append(h3_speech_pace_line(_pace, seconds, (_silent or {}).get("total", 0.0)))
     if said:
+        if _silent:
+            shot.append(_silent["summary"])  # t453u
         shot.append(H3_SPOKEN_LEAD)  # t336u: 讲话 = 音轨 + 一字不多不少，一次，紧挨在台词前
         shot.append(" ".join(said))
         if audio_mode == "sing":
@@ -6220,16 +6758,39 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
         music = "N/A"
         if speaking_as_story:  # t416u: 只有音效
             sound = SPEAKING_STORY_SOUND_RULE
+        elif _act_only:  # t457u / t464u: 纯动作：不说话，可以按场面需要加音效
+            sound += " " + ACTION_ONLY_SFX_RULE
+        _cue_sound = sound_cue_line(speak_action_sound_cues(sc.get("speak_action") or ""))
+        if _cue_sound:
+            sound = _cue_sound + " " + sound
+            music = "as written in the square brackets"
+        if _silent and not speaking_as_story:  # 已有的纯圆括号动作：提示词里补音效或一小段音乐，不补语气词
+            sound += (" During each silent action beat the action is not spoken; it keeps its own time, about 1 to 2 "
+                      "seconds by how much there is to do. A beat that is only an action in parentheses carries "
+                      "[sound effect or a short phrase of music]. That bracket is not spoken and is not an interjection.")
+            if _cue_sound:
+                sound += " Where a beat already has square brackets, use only that sound."
+            else:
+                music = "one sound effect or a short phrase of music fitted to the action and this place"
+    # t467u: 没有一句真话（不送场景音频、不是讲话当故事内容）：开头写清没有对白 / 旁白 / 画外音，没人说话；
+    # 正文「Spoken words」换成「没有」；声音只有音效和环境声（纯动作的音效那句照旧）。
+    _no_voice = bool(not said and audio_mode == "none" and not speaking_as_story and not _single_inner
+                     and not speaking_has_monologue(scene_speaking_source(sc)))
+    if _no_voice:
+        shot.append(H3_NO_VOICE_SPOKEN_RULE)
+        sound = sound.rstrip() + " " + NO_VOICE_SOUND_LINE
     # t321u: 禁字幕只在物理第一行说一次（ensure_video_no_subtitle_first_line），这里不再重复
     raw = (first + "\n\nintegrated_multimodal_description: " + " ".join(shot)
            + "\n\noverall_soundscape: " + sound + "\n\nnon_diegetic_music: " + music)
+    if _no_voice:
+        raw = VIDEO_NO_VOICE_RULE + "\n\n" + raw
     _has_mono = any(len(tr) > 4 and tr[4] for tr in turns) or speaking_has_monologue(scene_speaking_source(sc))
     result = ensure_speaker_semantics_rules(
         raw, has_speaking=bool(said or _has_mono), has_monologue=_has_mono, single_inner=_single_inner,
     )
     # t336u: 不再在末尾附整段 BEGIN_SPOKEN_TRANSCRIPT：台词已经（带说话人和时间）在 <d> 里，
     # 再写一遍 MiniMax 会把一句话说两遍。没有台词时上面已经写了「Nobody speaks」。
-    return ensure_video_no_subtitle_first_line(result)  # t244: 第一行必须是全局禁字幕规则
+    return ensure_video_no_subtitle_first_line(result, cut=cut)  # t244 / t458u: 第一行 = 按转场选择的第一条 + 禁字幕
 
 
 def _video_prompt_assemble(*, head_label: str, style: str, choices: str, instruction: list,
@@ -6364,6 +6925,7 @@ def build_video_flow_prompt(
     language: str = "",
     host_narrator: str = "",
     camera: str = "none",
+    cut: str = "still",
     motion: str = "",
     narrative: str = "story",
     text: str = "erase",
@@ -6386,10 +6948,13 @@ def build_video_flow_prompt(
         background = "none"
     if evolve not in {k for k, _ in VIDEO_FLOW_EVOLVE_CHOICES} or frames == "two":
         evolve = "keep"
-    if (camera in (None, "", "none")) and (motion or "").strip() in _MOTION_TO_CAMERA:
-        camera = _MOTION_TO_CAMERA[(motion or "").strip()]
-    if camera not in {k for k, _ in VIDEO_FLOW_CAMERA_CHOICES}:
-        camera = "none"
+    raw_camera = str(camera or "").strip()
+    if (raw_camera in ("", "none")) and (motion or "").strip() in _MOTION_TO_CAMERA:
+        raw_camera = _MOTION_TO_CAMERA[(motion or "").strip()]
+    if (motion or "").strip() == "延时 (Time-lapse)" and not str(cut or "").strip():
+        cut = "time"
+    cut = normalize_video_transition(cut, raw_camera)
+    camera = normalize_video_camera(raw_camera)
     if narrative not in SLIDE_FLOW_NARRATIVE_NOTES:
         narrative = "story"
     if text not in {k for k, _ in FLOW_CAPTION_CHOICES}:
@@ -6411,7 +6976,7 @@ def build_video_flow_prompt(
     instruction = [_video_style_line(frames, evolve, style)]
     if evolve == "keep":  # t369u: 画风锁定（演进到目标风格时不锁）
         instruction.append(video_art_style_lock_rule(style, pic="picture 1"))
-    instruction.append(video_one_shot_rule("picture 1", speaking=use_speaking))  # t382u / t422u
+    instruction.append(video_one_shot_rule("picture 1", speaking=use_speaking, cut=cut))  # t382u / t422u / t458u
     instruction.append(video_props_lock_rule("picture 1"))  # t388u: 手里 / 桌上的东西不变
     if use_visual:
         instruction.append(
@@ -6424,7 +6989,28 @@ def build_video_flow_prompt(
     instruction += _video_direction_lines(dir_scenes, use_visual)  # t181u
     instruction.append(_video_text_line(text, background, narrative))
     instruction.append(_video_camera_short(camera))
-    instruction.append("Sound: natural sound of the place only. No music of any kind (music is added to the whole film later).")
+    instruction.append(_video_transition_line(cut).lstrip("* ").strip())
+    _flow_cues = []
+    for _sc in scenes:
+        _flow_cues.extend(speak_action_sound_cues(_sc.get("speak_action") or ""))
+    _flow_cue_line = sound_cue_line(_flow_cues)
+    if _flow_cue_line:
+        instruction.append(_flow_cue_line)
+    elif use_speaking and not story_texts and scenes_are_action_only(scenes):  # t464u: 纯动作可以加音效
+        instruction.append(ACTION_ONLY_SFX_SOUND_LINE)
+    else:
+        _flow_silent = use_speaking and any(
+            scene_action_beat_seconds(_sc.get("speak_action") or "") for _sc in scenes
+        )
+        if _flow_silent and not _flow_cues:
+            instruction.append(
+                "Sound: natural sound of the place. During each silent action beat the action is not spoken; it "
+                "keeps its own time, about 1 to 2 seconds by how much there is to do. A beat that is only an action "
+                "in parentheses carries [sound effect or a short phrase of music]. That bracket is not spoken and "
+                "is not an interjection."
+            )
+        else:
+            instruction.append("Sound: natural sound of the place only. No music of any kind (music is added to the whole film later).")
     instruction.append("Never show scene numbers, field names, or these instructions in the picture.")
     payload = _video_payload(vis_scenes, variant="act_two" if frames == "two" else "act_one", host_narrator=host_narrator,
                              use_visual=use_visual, use_speaking=use_speaking, cast=vis_cast, content_key=content_key,
@@ -6432,6 +7018,8 @@ def build_video_flow_prompt(
     choices = story_style_label(sstyle) + " · " + video_flow_choice_label(
         frames, background, evolve, camera, "", narrative, text
     )
+    if cut != "still":
+        choices += " · " + dict(VIDEO_FLOW_TRANSITION_CHOICES).get(cut, cut)
     spoken = content_key in ("speaking", "narration", "dialogue")  # Story Act / 无讲话：不写口语语言
     flags = _speech_scene_flags(scenes)
     if use_speaking and flags["any_mono"]:
@@ -8612,7 +9200,7 @@ def scene_speaker_id_block() -> str:
     return SCENE_SPEAKER_ID_RULE.rstrip() + "\n" + SCENE_MONOLOGUE_RULE.strip() + "\n"
 
 
-def h3_portrait_reference_block(refs: list, *, has_last: bool = False) -> str:
+def h3_portrait_reference_block(refs: list, *, has_last: bool = False, spoken: bool = True) -> str:
     """<Picture 1> 永远是首帧。选了尾帧时 <Picture 2> 是尾帧，人物肖像从 <Picture 3> 起；没选尾帧时肖像从 <Picture 2> 起。"""
     refs = list(refs or [])
     if not refs and not has_last:
@@ -8642,6 +9230,8 @@ def h3_portrait_reference_block(refs: list, *, has_last: bool = False) -> str:
         "Each spoken line is delivered by the person marked by its (S1)/(S2)/(S#) id, the same person as in their "
         "portrait: lip movement and voice on that exact person; the others keep their lips closed while someone else speaks.",
     ]
+    if not spoken:  # t467u: 没有一句真话：不写「每句台词由谁说、口型和声音」
+        lines = lines[:-1]
     return "\n".join(lines)
 
 
@@ -8663,10 +9253,68 @@ MINIMAX_AUDIO_TRUST = 0.3  # 场景音频 / 时间轴跟字数估算差超过 30
 
 
 def minimax_speech_seconds(text: str) -> float:
-    """t157u: 生成视频用的讲话秒数（汉字 / MINIMAX_CJK_PER_SEC(4.6) + 英文词 / MINIMAX_WORDS_PER_SEC(2.5) + 省略号 0.4）。"""
+    """t157u: 生成视频用的讲话秒数（汉字 / MINIMAX_CJK_PER_SEC(4.6) + 英文词 / MINIMAX_WORDS_PER_SEC(2.5) + 省略号 0.4）。
+    圆括号里的动作已经在 speaking_seconds_estimate 里去掉，不算字。"""
     _, d = speaking_seconds_estimate(text)
     return round(d["cjk"] / MINIMAX_CJK_PER_SEC + d["words"] / MINIMAX_WORDS_PER_SEC
                  + d["ellipsis"] * MINIMAX_PAUSE_ELLIPSIS, 1)
+
+
+SCENE_EDGE_PAD = 0.5  # 一场开头、结尾各留 0.5 秒，不要一开口就顶到头
+ACTION_BEAT_SECONDS = 1.0  # 一行里只有括号、没有说出来的话：纯动作，按复杂程度 1–2 秒
+
+
+def scene_timing_extra(text: str) -> tuple:
+    """(单独动作的行数, 头尾垫时)。跟讲话写在同一行的括号是边说边做，不加时间。
+    一行只有圆括号时，这一行算 1 秒。整场只要有讲话或这种动作，开头和结尾各加 0.5 秒。"""
+    beats, _secs, pad = _scene_timing_parts(text)
+    return beats, pad
+
+
+def scene_action_beat_seconds(text: str) -> float:
+    """单独动作（一段 / 一行只有圆括号）一共多给几秒：每段按复杂度 1 到 2 秒。"""
+    return _scene_timing_parts(text)[1]
+
+
+def _scene_timing_parts(text: str) -> tuple:
+    """(单独动作个数, 单独动作秒数, 头尾垫时)。"""
+    from utility.speak_beats import action_beat_seconds
+    import re as _re
+
+    from utility.speaking_marks import parse_speaking_turns
+
+    raw = str(text or "")
+    turns = parse_speaking_turns(raw)
+    chunks = [t.text for t in turns] if turns else ([raw] if raw.strip() else [])
+    beats = 0
+    beat_secs = 0.0
+    has_speech = False
+    for chunk in chunks:
+        for line in _re.split(r"[\r\n]+", chunk):
+            line = line.strip()
+            if not line:
+                continue
+            speech, actions = split_spoken_and_actions(line)
+            speech = _re.sub(r"[<＜]\s*\d+(?:\.\d+)?\s*s?\s*[>＞]", " ", speech)
+            cjk = len(_re.findall(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]", speech))
+            words = len(_re.findall(r"[A-Za-z0-9\u00c0-\u024f']+", speech))
+            if cjk or words:
+                has_speech = True
+            elif actions:
+                beats += 1
+                beat_secs += action_beat_seconds("，".join(actions))
+    if not has_speech and beats == 0:
+        return 0, 0.0, 0.0
+    return beats, round(beat_secs, 1), SCENE_EDGE_PAD * 2
+
+
+def scene_clip_seconds(text: str) -> float:
+    """生视频和蓝色讲话估算用的这场长度。一段里有说出来的字，按字数；只有圆括号动作和方括号、没有说出来的字，按动作 1–2 秒。
+    方括号不另加秒数。再加开头 0.5 和结尾 0.5。"""
+    beats, beat_secs, pad = _scene_timing_parts(text)
+    if beats == 0 and pad == 0.0:
+        return 0.0
+    return round(minimax_speech_seconds(text) + beat_secs + pad, 1)
 
 
 AUTO_LENGTH_SLACK = 0.5  # 估算比选项多不到 0.5 秒仍算放得下
@@ -8679,9 +9327,11 @@ def speaking_seconds_estimate(text: str) -> tuple:
     t, _actions = split_spoken_and_actions(str(text or ""))
     tags = _re.findall(r"<\d+>", t)
     body = _re.sub(r"<\d+>", " ", t)
-    ell = len(_re.findall(r"……|…|\.\.\.", body))
-    body2 = _re.sub(r"……|…|\.\.\.", " ", body)
-    cjk = len(_re.findall(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]", body2))
+    # 每一个 . 和每一个 … 都算一个字，用来把动作的时间站住。不再另外加一段省略号停顿。
+    dots = len(_re.findall(r"[.…]", body))
+    ell = 0
+    body2 = _re.sub(r"[.…]+", " ", body)
+    cjk = len(_re.findall(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]", body2)) + dots
     words = len(_re.findall(r"[A-Za-z0-9\u00c0-\u024f']+", body2))
     ends = len(_re.findall(r"[。？！?!]|(?<=[A-Za-z])\.(?=\s|$)", body2))
     commas = len(_re.findall(r"[，、,;；：:]", body2))
@@ -8721,11 +9371,11 @@ def _minimax_real_seconds(n: float) -> float:
 
 
 def _minimax_frames_for_speech(speech_seconds: float) -> int:
-    """ceil(s×24)+1 then 17n+5, clamped to the 5.17–12.25s product range (124–294)."""
+    """ceil(s×24)+1 then 17n+5, clamped to the 5.17–13.67s product range (124–328)."""
     import math
 
     lo = _minimax_align_frames(max(5, int(round(5 * 24))))
-    hi = _minimax_align_frames(max(5, int(round(12 * 24))))
+    hi = _minimax_align_frames(max(5, int(round(13 * 24))))
     s = float(speech_seconds or 0)
     if s <= 0:
         return lo
@@ -8762,10 +9412,9 @@ def auto_length_speed_choice(text: str, options, normal_secs=None) -> tuple:
     超过最长才用最长 + 放得下的最慢档（最低 0.7，0.7 也放不下就 0.7 并提示）。
     normal_secs = 场景音频长度 > 配音时间轴 > 按字数估算。"""
     opts = sorted(options, key=lambda v: float(str(v).rstrip("sS")))
-    _, d = speaking_seconds_estimate(text)
-    if not (d.get("cjk") or d.get("words")):
+    secs = scene_clip_seconds(text)
+    if secs <= 0:
         return opts[0], 1.0, 0.0, f"没有讲话 → {opts[0][:-1]}秒，语速 1.0"
-    secs = minimax_speech_seconds(text)  # t157u: 按 MiniMax 实测语速
     est = secs
     src = "估算"
     if isinstance(normal_secs, tuple):
@@ -8799,10 +9448,9 @@ def auto_length_speed_choice(text: str, options, normal_secs=None) -> tuple:
 
 def _resolved_speech_seconds(text: str, normal_secs=None) -> tuple:
     """Shared speech-second source: estimate, optionally trust timeline/audio if close."""
-    _, d = speaking_seconds_estimate(text)
-    if not (d.get("cjk") or d.get("words")):
+    secs = scene_clip_seconds(text)
+    if secs <= 0:
         return 0.0, "估算", ""
-    secs = minimax_speech_seconds(text)
     est = secs
     src = "估算"
     note = ""
@@ -8822,10 +9470,10 @@ def _resolved_speech_seconds(text: str, normal_secs=None) -> tuple:
 
 
 def auto_minimax_dynamic_choice(text: str, normal_secs=None) -> tuple:
-    """MiniMax 自动：ceil(台词秒×24)+1，向上对齐 17n+5，夹在 124–294 帧（5.17–12.25 秒）。
+    """MiniMax 自动：ceil(台词秒×24)+1，向上对齐 17n+5，夹在 124–328 帧（5.17–13.67 秒）。
 
     返回 (长度如 '7.291666667s', 语速档 s, 正常语速秒数, 说明)。
-    太短用最短；超过最长用 12.25 秒并沿用现有说快 / 导入放慢。
+    太短用最短；超过最长用 13.67 秒并沿用现有说快 / 导入放慢。分辨率仍是 12 秒那一档。
     """
     secs, src, _ = _resolved_speech_seconds(text, normal_secs)
     if secs <= 0:
@@ -8839,6 +9487,9 @@ def auto_minimax_dynamic_choice(text: str, normal_secs=None) -> tuple:
     if secs <= D + 1e-9:
         return pick, 1.0, secs, f"正常语速约 {secs:.1f} 秒（{src}）→ {D:.2f}秒（{frames}帧），正常语速"
     raw = D / secs
+    _silent = scene_action_beat_seconds(text)  # 纯动作按 1–2 秒占满，只压缩讲话
+    if 0 < _silent < D and secs > _silent:
+        raw = (D - _silent) / (secs - _silent)
     s = round(max(AUTO_SPEED_FLOOR, raw), 3)
     over = (f"（⚠️ 太长：压到下限 {AUTO_SPEED_FLOOR:g} 也要约 {secs * s:.1f} 秒，超过 {D:.2f} 秒，尾巴可能说不完）"
             if raw < AUTO_SPEED_FLOOR else "")
@@ -8868,7 +9519,7 @@ AUTO_LEN_STD = ("6s", "10s", "15s")  # Grok / Gemini 的长度选项（和生场
 
 def auto_length_for_backend(text: str, minimax: bool, normal_secs=None) -> tuple:
     """生场视频「自动」和本场内容里的讲话估算共用：(长度, 语速档, 正常语速秒数, 说明)。
-    MiniMax：动态帧数（5.17–12.25 秒 / 124–294 帧）；Grok / Gemini 仍是 6/10/15。"""
+    MiniMax：动态帧数（5.17–13.67 秒 / 124–328 帧）；Grok / Gemini 仍是 6/10/15。"""
     if minimax:
         return auto_minimax_dynamic_choice(text, normal_secs)
     return auto_length_speed_choice(text, AUTO_LEN_STD, normal_secs)
@@ -8887,8 +9538,7 @@ def speech_pace_line(speed: float) -> str:
 def scene_speech_label(scene) -> str:
     """t165u: 本场内容工具栏的讲话长度估算（和「自动」用的同一个数、同一个函数）。"""
     text = str((scene or {}).get("speak_action") or "") if isinstance(scene, dict) else ""
-    _, d = speaking_seconds_estimate(text)
-    if not (d.get("cjk") or d.get("words")):
+    if scene_clip_seconds(text) <= 0:
         return "讲话 —"
     tl = h3_speaker_timeline(scene) if isinstance(scene, dict) else []
     norm = tl[-1][1] if tl else None
@@ -9394,19 +10044,58 @@ def _picture_scene_field_lines(scene, actor_rows, base, backend, fields, backgro
     return lines
 
 
+_PICTURE_MOVE = {
+    "far": "Move the protagonist farther from the camera, deeper into the scene and smaller in the frame. Same person, same place. Do not remove them.",
+    "near": "Move the protagonist closer to the camera, larger in the frame, at the near end of the scene. Same person, same place.",
+    "left": "Move the protagonist to the left side of the frame. Same person, same place.",
+    "right": "Move the protagonist to the right side of the frame. Same person, same place.",
+    "out": "Move the protagonist completely out of the frame. Keep the place, the other people and the objects. Do not leave a hole, a blur or a ghost where they stood.",
+}
+_PICTURE_LIGHT = {
+    "day": "Change only the light to bright daytime.",
+    "night": "Change only the light to night, with the lights that belong in this place.",
+    "dusk": "Change only the light to dusk, early evening.",
+    "dawn": "Change only the light to dawn, early morning.",
+}
+_PICTURE_CAMERA = {
+    "cam_left": "Reframe this still onto the left side of the scene. A new composition, not a camera move.",
+    "cam_right": "Reframe this still onto the right side of the scene. A new composition, not a camera move.",
+    "cam_top": "Reframe this still onto the upper part of the scene. A new composition, not a camera move.",
+    "wide": "Reframe this still as a wide shot: more of the place is visible and people are smaller. Not a zoom.",
+    "close": "Reframe this still as a close-up of the protagonist, face and shoulders. Not a zoom.",
+}
+
+
+def picture_adjust_line(content: str = "", light: str = "", camera: str = "") -> str:
+    """图片修改里选定的主人公位置、光线、镜头。空字符串表示这次不改这项。"""
+    bits = []
+    if content in _PICTURE_MOVE:
+        bits.append(_PICTURE_MOVE[content])
+    if light in _PICTURE_LIGHT:
+        bits.append(_PICTURE_LIGHT[light] + " Same place and people.")
+    if camera in _PICTURE_CAMERA:
+        bits.append(_PICTURE_CAMERA[camera])
+    if not bits:
+        return ""
+    return "EDIT THIS STILL: " + " ".join(bits) + " Change only what this sentence names."
+
+
 def build_picture_content_edit_prompt(
     scene: dict, actor_rows: list, *, content_mode: str, visual_style: str,
     scene_style: str = "", text: str = "keep", backend: str = "", fyi: str = "",
     background: str = "",
     use_visual: bool | None = None, use_speak_action: bool | None = None, use_actor: bool | None = None,
+    light: str = "", camera: str = "",
 ) -> tuple[str, str]:
     """Still-image content and cast rules shared by web and ComfyUI edits."""
     base = comfy_image_ref(backend, 1) if backend else "Image 1"
+    edit = picture_adjust_line(content_mode, light, camera)
+    hold = ("Keep everything in the picture except the change named below." if edit else
+            "Keep the framing, camera angle, setting, props and spatial arrangement.")
     lines = [
         image_art_style_lock_rule(visual_style, base, restyle=True, zh=False),
         scene_style_line(scene_style),
-        f"Redraw {base} in the project visual style. Keep the framing, camera angle, setting, "
-        "props and spatial arrangement. Other attached images are identity references only.",
+        f"Redraw {base} in the project visual style. {hold} Other attached images are identity references only.",
     ]
     realistic = is_realistic_style(visual_style)
     if realistic:
@@ -9425,9 +10114,12 @@ def build_picture_content_edit_prompt(
         lines.extend(_picture_scene_field_lines(
             scene, actor_rows, base, backend, scene_fields, background,
         ))
-    elif content_mode == "keep":
-        lines.append(f"Keep the original content of {base}: the same people, identities, poses, action and objects. "
-                     "Only change the rendering style and atmosphere, plus any explicit FYI or text edit.")
+    elif content_mode == "keep" or content_mode in _PICTURE_MOVE:
+        if edit:
+            lines.append(f"Keep the original content of {base} except for the change named below.")
+        else:
+            lines.append(f"Keep the original content of {base}: the same people, identities, poses, action and objects. "
+                         "Only change the rendering style and atmosphere, plus any explicit FYI or text edit.")
     else:
         mode = normalize_story_style(content_mode) or scene_story_style(scene)
         directions = {
@@ -9472,6 +10164,8 @@ def build_picture_content_edit_prompt(
         if background:
             lines.append(background)
         lines.append("Do not draw speech bubbles.")
+    if edit:
+        lines.append(edit)
     text_pos, text_neg = _comfy_text_line(text) if text != "keep" else (f"Preserve the existing text in {base}.", "")
     lines.append(text_pos)
     restyle_neg = "pencil sketch, ink outlines, grayscale illustration, paper texture, washed-out colors" if realistic else ""
@@ -9500,32 +10194,38 @@ COMFY_UPSCALE_NEGATIVE = (
     "higher contrast, lower contrast, brighter, darker, changed lighting, relit, HDR, glow, "
     "blurry, low resolution, noise, grain, jpeg artifacts, compression artifacts, "
     "oversharpening, sharpening halos, ringing, over-smoothed, plastic look, deformed face, bad anatomy, "
-    "extra fingers, extra limbs, worst quality, low quality"
+    "extra fingers, extra limbs, worst quality, low quality, "
+    # t462u: 原图可能已经走样：走样的脸 / 手 / 身体都罚
+    "distorted face, asymmetrical eyes, crossed eyes, melted features, malformed hands, missing fingers, "
+    "fused fingers, deformed limbs, twisted body"
 )
+
+# t462u: 提高分辨率 / 尾帧增强的目标 = 增强细节 + 修复失真（特别是脸，也包括整个人）；画风保持原图现有的样子
+UPSCALE_REPAIR_LINES = (
+    "GOAL: enhance fine detail and repair distortion, especially in faces.",
+    "The original may already be distorted or deformed: restore every face to a normal, natural human face with "
+    "fine facial detail (well-formed eyes, eyebrows, nose, lips and teeth), drawn in the image's existing style.",
+    "Also fix any deformed parts of the whole person (hands, fingers, arms, legs, body and limbs) so they look "
+    "normal and anatomically correct in the current visual style.",
+    "Keep each person's identity, pose and expression; repair only what is distorted, do not redesign anyone.",
+)
+UPSCALE_REPAIR_ZH = ("目标：增强细节、修复失真，特别是人脸。原图可能已经走样：把脸修成正常、自然的人脸，五官细节清楚；"
+                     "人物身上走样的地方（手、手指、胳膊、腿、身体）也按现在的画风修正常。人物身份、姿势、表情都不变。")
 
 UPSCALE_RESTORE_PREFIX = "FAITHFUL RESTORE (rule 1, most important):"
 
 
-def upscale_restore_rule(style: str, pic: str = "the attached image", *, zh: bool = True) -> str:
-    """t377u: 提高分辨率 / 尾帧增强的第一条规则（替代 ART STYLE LOCK）：输出和原图一模一样，只提高画质。
-    ``style`` = 项目画风，只当「这张图现在是什么样子」的说明，不是改 / 加强画风的要求。"""
-    st = str(style or "").strip()
-    desc = ""
-    zh_desc = ""
-    if st:
-        en, _stylized = video_art_style_en(st)
-        short = en.split(" (")[0]
-        desc = (f" The picture is currently in {short} style ({st}); this is only a description to help you read it, "
-                "not a request to change, strengthen or improve the style.")
-        zh_desc = f"画风「{st}」只是说明这张图现在是什么样子，不是要求改画风或加强画风。"
-    en_rule = (f"{UPSCALE_RESTORE_PREFIX} the output must look exactly the same as {pic}, only cleaner and sharper: "
-               "the same art style at the same strength, the same colors, contrast, brightness, saturation, tone, "
-               "lighting and shadows, the same composition, people, faces and text." + desc +
-               " Do not make it more cartoonish, more 3D, more realistic, brighter, darker, more colorful or more "
+def upscale_restore_rule(style: str = "", pic: str = "the attached image", *, zh: bool = True) -> str:
+    """t377u: 提高分辨率 / 尾帧增强的第一条规则（替代 ART STYLE LOCK）。
+    t462u: 不再写项目画风（``style`` 只为兼容保留，不用）：原图现在是什么画风就保持什么画风，不改画风；
+    构图、内容、颜色都不变。"""
+    en_rule = (f"{UPSCALE_RESTORE_PREFIX} keep the existing style of {pic} exactly as it is: whatever art style it "
+               "already has, keep that style at the same strength. No restyling. Keep the same composition, the same "
+               "content and the same colors (the same contrast, brightness, saturation, tone, lighting and shadows). "
+               "Do not make it more cartoonish, more 3D, more realistic, brighter, darker, more colorful or more "
                "contrasty.")
-    zh_rule = ("（忠实修复，第一条、最重要：输出和原图看上去一模一样——画风和画风强度、颜色、对比度、亮度、饱和度、"
-               "色调、光线、构图、人物、脸、文字都不变。" + zh_desc +
-               "只修复损伤、去噪点和压缩痕迹、恢复细节、提高分辨率。）")
+    zh_rule = ("（第一条、最重要：保持原图现有的画风，原来是什么画风就是什么画风，不改画风；构图、内容、颜色"
+               "（对比度、亮度、饱和度、色调、光线）都不变。）")
     return en_rule + (" " + zh_rule if zh else "")
 
 
@@ -9544,51 +10244,53 @@ def upscale_ratio_words(width, height) -> str:
 
 def build_upscale_prompt(size, style: str = "") -> str:
     """Grok / Gemini · 提高分辨率（也是尾帧增强的 Grok Image）。size = (宽, 高) 目标尺寸（和原图同比例）。
-    t377u: 第一条 = FAITHFUL RESTORE（看上去一模一样）；``style`` 只当画风说明，不再用 ART STYLE LOCK。"""
+    t377u: 第一条 = FAITHFUL RESTORE。t462u: 不写项目画风（``style`` 只为兼容保留）：保持原图现有画风；
+    目标 = 增强细节、修复失真（特别是脸，也修手 / 身体 / 四肢），身份、姿势、表情不变。"""
     w, h = (int(v) for v in size)
     ratio = upscale_ratio_words(w, h)
     return "\n".join([
-        upscale_restore_rule(style, "the attached image"),
-        f"TASK: FAITHFUL UPSCALE / RESTORE ONLY. Output the same picture at a higher resolution: exactly {w}x{h} "
+        upscale_restore_rule("", "the attached image"),
+        f"TASK: ENHANCE AND RESTORE. Output the same picture at a higher resolution: exactly {w}x{h} "
         f"pixels ({ratio}, the same aspect ratio as the input image).",
-        "Keep the picture identical: the same composition and camera framing (nothing cropped, zoomed, shifted, "
-        "extended or rotated); the same people (same number of people), faces, expressions, poses and clothing; the "
-        "same objects in the same places; the same background; the same text exactly as written (same words, "
-        "letters and position).",
-        "Keep the look identical: the same art style at the same strength, the same colors and color palette, the "
-        "same contrast, brightness, saturation, white balance and tone, the same lighting and shadows. No color "
-        "grading, no relighting, no beautifying, no restyling.",
-        "Do not add, remove, move or redraw anything. No new people, objects, text or details that are not already "
-        "in the image.",
-        "Only restore image quality: repair damaged or smeared areas, remove noise, grain, blur and compression "
-        "artifacts, and recover fine detail (clean edges, hair, fabric and surface textures) faithful to what is "
-        "already there. No oversharpening halos.",
+        "Keep the picture the same: the same composition and camera framing (nothing cropped, zoomed, shifted, "
+        "extended or rotated); the same people (same number of people) with the same identities, expressions, poses "
+        "and clothing; the same objects in the same places; the same background; the same text exactly as written "
+        "(same words, letters and position).",
+        "Keep the image's existing style exactly as it is: the same art style at the same strength, the same colors "
+        "and color palette, the same contrast, brightness, saturation, white balance and tone, the same lighting and "
+        "shadows. No color grading, no relighting, no restyling.",
+        "Do not add, remove or move anything. No new people, objects, text or details that are not already in the "
+        "image.",
+        *UPSCALE_REPAIR_LINES,
+        "Also remove noise, grain, blur and compression artifacts and recover fine detail (clean edges, hair, fabric "
+        "and surface textures). No oversharpening halos.",
         f"Output exactly one image, {w}x{h}.",
         "",
-        "任务：只做忠实修复、提高分辨率。输出和原图看上去一模一样：构图、人物、脸、姿势、衣服、物体、文字、镜头取景都不变；"
-        "画风和画风强度、颜色、对比度、亮度、饱和度、色调、光线都不变，不调色、不重新打光、不美化、不改画风。"
-        f"只修复损伤、去噪点和压缩痕迹、恢复细节。比例和原图一样，输出尺寸 {w}x{h}。",
+        "任务：增强细节、修复、提高分辨率。保持原图现有的画风，原来是什么画风就是什么画风，不改画风；构图、内容、颜色、"
+        "镜头取景、文字都不变，不调色、不重新打光。" + UPSCALE_REPAIR_ZH +
+        f"同时去噪点和压缩痕迹。比例和原图一样，输出尺寸 {w}x{h}。",
     ])
 
 
 def build_comfy_upscale_prompt(size, *, backend: str = "moss", fyi: str = "", style: str = "") -> tuple:
     """MOSS / QN · 提高分辨率（也是尾帧增强）。返回 (正面, 反向)。画布由调用方固定成目标尺寸（16 的倍数），不写比例行。
 
-    t377u: 第一条 = FAITHFUL RESTORE；``style`` 只当画风说明（不加强、不改）。反向提示用 COMFY_UPSCALE_NEGATIVE
-    （更卡通 / 更写实、颜色 / 对比度 / 亮度变化都罚），不再按画风加写实类词。"""
+    t377u: 第一条 = FAITHFUL RESTORE。反向提示用 COMFY_UPSCALE_NEGATIVE（更卡通 / 更写实、颜色 / 对比度 / 亮度变化、
+    走样的脸 / 手 / 身体都罚）。t462u: 不写项目画风（``style`` 只为兼容保留）；目标 = 增强细节、修复失真。"""
     w, h = (int(v) for v in size)
     img1 = comfy_image_ref(backend, 1)
-    lines = [upscale_restore_rule(style, img1, zh=False)]
+    lines = [upscale_restore_rule("", img1, zh=False)]
     if (fyi or "").strip():
         lines.append(fyi.strip())
     lines += [
-        f"Restore {img1} as a clean, sharp, high-resolution {w}x{h} version of exactly the same picture.",
-        "Keep everything identical: composition, camera framing, people, faces, expressions, poses, clothing, "
-        "objects, background and text.",
-        "Keep the look identical: the same art style at the same strength, the same colors, contrast, brightness, "
-        "saturation, tone and lighting. No color grading, no relighting, no restyling.",
-        "Only remove noise, blur and compression artifacts, repair damaged areas and recover fine detail: crisp "
-        "edges and clean textures in hair, fabric and surfaces.",
+        f"Restore {img1} as a clean, sharp, high-resolution {w}x{h} version of the same picture.",
+        "Keep the same composition, camera framing, people, identities, expressions, poses, clothing, objects, "
+        "background and text.",
+        "Keep the image's existing style exactly as it is: the same art style at the same strength, the same colors, "
+        "contrast, brightness, saturation, tone and lighting. No color grading, no relighting, no restyling.",
+        *UPSCALE_REPAIR_LINES,
+        "Also remove noise, blur and compression artifacts and recover fine detail: crisp edges and clean textures "
+        "in hair, fabric and surfaces.",
     ]
     return "\n".join(lines), COMFY_UPSCALE_NEGATIVE
 

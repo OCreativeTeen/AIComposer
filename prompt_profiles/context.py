@@ -9,6 +9,7 @@ class H3Context:
     profile: str
     style: str = ""
     camera: str = "none"
+    cut: str = "still"  # 转场：still / time / once / once_time
     text: str = "erase"  # 说明文字：keep / erase / keywords / express
     start_image: str = ""
     visual: str = ""  # 场景描述（勾了才有；可能是中文）
@@ -32,7 +33,7 @@ def _clean_fyi(fyi: str) -> str:
     return " ".join(" ".join(lines).split())
 
 
-def make_h3_context(profile: str, scenes, *, style: str = "", camera: str = "none", text: str = "erase",
+def make_h3_context(profile: str, scenes, *, style: str = "", camera: str = "none", cut: str = "still", text: str = "erase",
                     start_image: str = "", use_visual: bool = False, story_on: bool = False, fyi: str = "",
                     use_actor: bool = False, region: str = "", era: str = "", stage=None) -> H3Context:
     """M0 不用任何场景资料（只按图 + FYI）；M1 用场景描述 / 讲话当故事内容 / 人物（勾了才用）。
@@ -41,7 +42,8 @@ def make_h3_context(profile: str, scenes, *, style: str = "", camera: str = "non
     from prompt_profiles.select import M0_FAITHFUL
 
     scs = [s for s in (scenes or []) if isinstance(s, dict)]
-    ctx = H3Context(profile=profile, style=style or "", camera=camera or "none", text=text or "erase",
+    ctx = H3Context(profile=profile, style=style or "", camera=camera or "none", cut=cut or "still",
+                    text=text or "erase",
                     start_image=start_image or "", fyi=_clean_fyi(fyi))
     if profile == M0_FAITHFUL:
         return ctx

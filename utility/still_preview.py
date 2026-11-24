@@ -16,7 +16,11 @@ _MAX_PREVIEW_SEC = 120.0
 
 
 def estimate_speaking_preview_seconds(speaking: str) -> float:
-    raw = str(speaking or "")
+    from utility.speak_beats import _PAREN_RE, speak_beats
+
+    # 圆括号里的动作不算讲话的字；只有动作的段按复杂程度 1.5–3 秒
+    beats = sum(b.seconds for b in speak_beats(str(speaking or "")) if b.silent)
+    raw = _PAREN_RE.sub(" ", str(speaking or ""))
     pauses = 0.0
     for match in PAUSE_MARK_RE.finditer(raw):
         num = re.search(r"\d+\.\d+", match.group(0) or "")
@@ -36,7 +40,7 @@ def estimate_speaking_preview_seconds(speaking: str) -> float:
         speech += cjk / _CJK_CHARS_PER_SEC
     if other > 0:
         speech += other / _LATIN_CHARS_PER_SEC
-    duration = pauses + speech
+    duration = pauses + speech + beats
     if duration <= 0:
         duration = 2.0
     return max(_MIN_PREVIEW_SEC, min(_MAX_PREVIEW_SEC, duration))

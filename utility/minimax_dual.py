@@ -162,7 +162,7 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
     _dest = dest_dir or config.WORKING_DIR  # temp gen output goes to D:\AI_MEDIA\working, not Downloads
     _name = time.strftime("minimax_h3_%Y%m%d_%H%M%S") + "_" + key.replace("minimax_", "") + ".mp4"
     if _audio and _adur > _sdp.MINIMAX_MAX_SECONDS:
-        # t201u: 音频 > 12.25 秒：同一台机器上分段依次生成、裁准、接起来、换原声，返回一个 mp4 给原来的导入
+        # 音频超过上限（13.67 秒）：同一台机器上分段依次生成、裁准、接起来、换原声，返回一个 mp4 给原来的导入
         from utility import minimax_segments as _seg
 
         _orient = str(extra.get("orientation") or "landscape")
@@ -323,15 +323,18 @@ class DualRunner:
         lab, sv = j["label"], server_label(key)
         if self.should_stop():
             self._result(j, key, False, "已停止，没有提交")
+            skip = j.get("on_skip")
+            if callable(skip):
+                self.post(skip)
             return
         self._say(f"{lab} → {sv}：生成中…")
         try:
-            path = self.generate(j, key, lambda m, _l=lab, _s=sv: self._say(f"{_l} @ {_s}：{m}"))
+            path = self.generate(j, key, lambda m, _j=j, _s=sv: self._say(f"{_j.get('label') or lab} @ {_s}：{m}"))
             if not (path and os.path.isfile(str(path))):
                 raise RuntimeError("没有拿到视频文件")
         except Exception as exc:  # noqa: BLE001
             n = int(j.get("retries") or 0)
-            if self.retry and n < 1 and not self.should_stop():
+            if self.retry and n < 1 and not j.get("no_retry") and not self.should_stop():
                 j["retries"] = n + 1
                 j.setdefault("tried", []).append(key)
                 self._say(f"⚠️ {lab} 在 {sv} 失败（{exc}），仍在这台再试一次")
@@ -341,6 +344,14 @@ class DualRunner:
                 return
             self._say(f"❌ {lab} 在 {sv} 失败：{exc}")
             self._result(j, key, False, f"生成失败：{exc}")
+            skip = j.get("on_skip")
+            if callable(skip) and not j.get("next_started"):
+                self.post(skip)
+            return
+        if j.get("imported"):
+            msg = j.get("result_msg") or "已导入"
+            self._say(f"✅ {lab} @ {sv}：{msg}")
+            self._result(j, key, True, msg, str(path))
             return
         ev = threading.Event()
         box = {}

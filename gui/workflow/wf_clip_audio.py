@@ -489,6 +489,8 @@ class ClipAudioMixin:
                 _mono, text = strip_monologue_tag(text)
             except Exception:
                 pass
+            from utility.speak_beats import strip_actions_for_tts
+            text = strip_actions_for_tts(text)  # t454u: 括号里的动作不读出来；只有动作的段不送 TTS
             if not (text or "").strip():
                 continue
             turns.append((voice, text))
@@ -528,27 +530,34 @@ class ClipAudioMixin:
                 _mono, body = strip_monologue_tag(body)
             except Exception:
                 pass
-            if not body:
-                continue
-            rows.append((start, end, speaker, body))
-        if not rows:
+            from utility.speak_beats import strip_actions_for_tts
+            # t455u: 只有送去 TTS 的字去掉括号；时间记录里的文字（含括号）和只有动作的段都原样留着
+            rows.append((start, end, speaker, body, strip_actions_for_tts(body)))
+        if not any(row[4] for row in rows):
             return None
         rows.sort(key=lambda row: (row[0], row[1]))
         chain = []
         timing = []
         ap = self.workflow.ffmpeg_audio_processor
         lang = self.workflow.language
-        for index, (start, end, speaker, body) in enumerate(rows):
-            voice_body = bodies[speaker - 1]
-            voice = project_manager.resolve_actor_voice(voice_body) or voice_body
-            if not voice:
-                return False
-            wav = self.speech_service.synthesize_speaker_text_to_wav(voice, body, lang)
-            if not wav:
-                return False
-            dur = float(ap.get_duration(wav) or 0.0)
-            if dur <= 0:
-                return False
+        for index, (start, end, speaker, body, spoken) in enumerate(rows):
+            if spoken:
+                voice_body = bodies[speaker - 1]
+                voice = project_manager.resolve_actor_voice(voice_body) or voice_body
+                if not voice:
+                    return False
+                wav = self.speech_service.synthesize_speaker_text_to_wav(voice, spoken, lang)
+                if not wav:
+                    return False
+                dur = float(ap.get_duration(wav) or 0.0)
+                if dur <= 0:
+                    return False
+            else:  # 只有动作的段不念，按动作复杂程度留 1.5–3 秒
+                from utility.speak_beats import action_beat_seconds
+                dur = action_beat_seconds(body)
+                wav = ap.make_silence(dur)
+                if not wav:
+                    return False
             timing.append({
                 "speaker": speaker,
                 "start": round(start, 2),

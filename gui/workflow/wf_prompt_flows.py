@@ -188,7 +188,6 @@ class PromptFlowsMixin:
             saved_choice=(project_manager.PROJECT_CONFIG or {}).get("picture_prompt"),
             save_choice=save_choice,
             actor_avatar_dir=config.get_project_avatar_path(self.get_pid()),
-            review_portrait=self._portrait_review_from_worker,
         )
 
     def _auto_import_scene_video(self, scene: dict, path: str, on_done) -> None:
@@ -263,12 +262,13 @@ class PromptFlowsMixin:
         threading.Thread(target=build_pair, daemon=True).start()
 
     # ---- t370u: 生场视频动态分节（<Ns> / <s>），见 utility/video_segments.py ----
-    def _video_segment_count(self, scene) -> int:
+    def _video_segment_count(self, scene, split_actions: bool = False) -> int:
         from utility.speaking_marks import speaking_segment_count
 
-        return speaking_segment_count(scene.get("speak_action") or "") if isinstance(scene, dict) else 0
+        # t457u: MiniMax 时只有括号的段（单独动作）也单独一节
+        return speaking_segment_count(scene.get("speak_action") or "", split_actions) if isinstance(scene, dict) else 0
 
-    def _split_video_segment(self, scene):
+    def _split_video_segment(self, scene, split_actions: bool = False):
         """第 1 节克隆成新场景插在前面（只留这一节的讲话；场景音频按时间轴切开），返回 token；不能分返回 None。"""
         from project_manager import refresh_scene_media
         from utility import video_segments as vs
@@ -291,7 +291,7 @@ class PromptFlowsMixin:
 
         tok = vs.split_first_segment(
             scenes, scene, next_id=vs.new_scene_id(scenes), cut_audio=cut_audio,
-            audio_seconds=lambda p: ap.get_duration(p), store_media=store,
+            audio_seconds=lambda p: ap.get_duration(p), store_media=store, split_actions=split_actions,
         )
         if not tok:
             return None

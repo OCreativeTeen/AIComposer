@@ -103,7 +103,14 @@ def light(visual: str, start_image: str) -> str:
 def camera(camera: str) -> str:
     import config_prompt as cp
 
-    return cp._H3_CAMERA.get(camera or "none", cp._H3_CAMERA["none"])
+    key = cp.normalize_video_camera(camera)
+    return cp._H3_CAMERA.get(key, cp._H3_CAMERA["none"])
+
+
+def shot_change(cut: str) -> str:
+    import config_prompt as cp
+
+    return cp._video_transition_line(cut).lstrip("* ").strip()
 
 
 # 声音：明确只有安静的环境声（Pixaroma Act 模板的做法），音乐字段也写死。

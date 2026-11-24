@@ -129,9 +129,14 @@ class EnhanceRoutingTest(unittest.TestCase):
         self.assertEqual(images, [self.frame])
         self.assertFalse(kw["adapt"])
         self.assertEqual((kw["width"], kw["height"]), (1920, 1088))
-        self.assertTrue(prompt.startswith("FAITHFUL RESTORE"))  # t377u
+        self.assertTrue(prompt.startswith("CONTINUITY FRAME REDRAW"))
         self.assertIn("image 1", prompt)
-        self.assertIn("more cartoonish", kw["negative"])
+        self.assertNotIn(STYLE, prompt)  # t462u: 不写项目画风，保持尾帧现有画风
+        self.assertIn("Keep the existing style of image 1 exactly as it is", prompt)
+        self.assertIn("Locally redraw blurred", prompt)
+        self.assertIn("repair distortion, especially in faces", prompt)
+        self.assertIn("malformed hands", kw["negative"])
+        self.assertIn("sharpening halos", kw["negative"])
         self.assertIn("color shift", kw["negative"])
         self.assertEqual(kw["init_denoise"], 0.35)  # t377u: start from the frame, low denoise
         self._check_out(out)
@@ -140,14 +145,21 @@ class EnhanceRoutingTest(unittest.TestCase):
         from utility import video_segments as vs
 
         calls = []
+        realistic = "写实 (Realistic)"
         with self._patched(sd=self._fake_sd(calls)):
-            out, ok, _n = vs.enhance_segment_last_frame(self.frame, mode="qn", style=STYLE)
+            with mock.patch("utility.image_upscale.sharpen_detail", side_effect=lambda img, _: img) as sharpen:
+                out, ok, _n = vs.enhance_segment_last_frame(self.frame, mode="qn", style=realistic)
         self.assertTrue(ok)
+        self.assertIsNone(sharpen.call_args.args[1])
         self.assertEqual([c[0] for c in calls], ["qn"])
         _name, prompt, images, kw = calls[0]
         self.assertEqual(images, [self.frame])
-        self.assertTrue(prompt.startswith("FAITHFUL RESTORE"))  # t377u
+        self.assertTrue(prompt.startswith("CONTINUITY FRAME REDRAW"))
         self.assertIn("Picture 1", prompt)
+        self.assertNotIn(realistic, prompt)  # t462u: 不写项目画风
+        self.assertNotIn("selected visual style", prompt)
+        self.assertIn("normal, natural human face", prompt)
+        self.assertIn("hands, fingers, arms, legs, body and limbs", prompt)
         self.assertEqual(kw["init_denoise"], 0.55)  # t397u: 0.4 -> 0.55
         self.assertIn("1920x1080", prompt)
         self.assertEqual((kw["width"], kw["height"]), (2880, 1616))  # t397u: 1.5x supersample canvas
@@ -165,8 +177,9 @@ class EnhanceRoutingTest(unittest.TestCase):
         self.assertEqual(used, ["tom2"])
         _name, prompt, images, _kw = calls[0]
         self.assertEqual(images, [self.frame])
-        self.assertTrue(prompt.startswith("FAITHFUL RESTORE"))  # t377u
-        self.assertIn("TASK: FAITHFUL UPSCALE / RESTORE ONLY", prompt)
+        self.assertTrue(prompt.startswith("CONTINUITY FRAME REDRAW"))
+        self.assertIn("Locally redraw blurred", prompt)
+        self.assertIn("Avoid: changed identity", prompt)
         self.assertIn("1920x1080", prompt)
         self._check_out(out)
 

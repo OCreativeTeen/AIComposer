@@ -55,8 +55,8 @@ class MiniMaxFrameMathTest(unittest.TestCase):
         self.assertEqual(h3(12), 294)
         self.assertAlmostEqual(exact(12), 294 / 24)
         self.assertEqual(SDP["MINIMAX_MIN_FRAMES"], 124)
-        self.assertEqual(SDP["MINIMAX_MAX_FRAMES"], 294)
-        self.assertAlmostEqual(SDP["MINIMAX_MAX_SECONDS"], 12.25)
+        self.assertEqual(SDP["MINIMAX_MAX_FRAMES"], 328)
+        self.assertAlmostEqual(SDP["MINIMAX_MAX_SECONDS"], 328 / 24)
 
     def test_legal_frames_are_17n_plus_5_not_8n_plus_1(self):
         for frames in (124, 141, 158, 175, 192, 209, 226, 243, 260, 277, 294):
@@ -78,9 +78,9 @@ class MiniMaxFrameMathTest(unittest.TestCase):
         self.assertEqual(speech(0), 124)
         self.assertEqual(speech(1.0), 124)
         self.assertEqual(speech(4.9), 124)
-        self.assertEqual(speech(20.0), 294)
-        self.assertEqual(speech(12.25), 294)
-        self.assertEqual(speech(13.0), 294)
+        self.assertEqual(speech(20.0), 328)
+        self.assertEqual(speech(12.25), 311)
+        self.assertEqual(speech(13.0), 328)
 
     def test_submit_seconds_does_not_snap_middle_to_bucket(self):
         sec = SDP["minimax_seconds_from_frames"]
@@ -102,8 +102,8 @@ class MiniMaxFrameMathTest(unittest.TestCase):
     def test_audio_follows_same_alignment_keeps_4s_floor(self):
         audio = SDP["minimax_audio_video_seconds"]
         h3 = SDP["minimax_h3_frames"]
-        self.assertAlmostEqual(audio(0), 12.25)
-        self.assertAlmostEqual(audio(20), 12.25)
+        self.assertAlmostEqual(audio(0), 328 / 24)
+        self.assertAlmostEqual(audio(20), 328 / 24)
         self.assertEqual(h3(audio(4.0)), 107)
         self.assertGreaterEqual(audio(5.5) * 24, 107)
         self.assertEqual(h3(audio(5.5)), 141)
@@ -120,6 +120,8 @@ class MiniMaxFrameMathTest(unittest.TestCase):
         self.assertEqual((w, h), (1280, 704))
         w, h, _ = size_for("landscape", 12.25, False)
         self.assertEqual((w, h), (1120, 640))
+        w, h, _ = size_for("landscape", 328 / 24, False)
+        self.assertEqual((w, h), (1120, 640))
 
 
 class MiniMaxDynamicChoiceTest(unittest.TestCase):
@@ -133,10 +135,10 @@ class MiniMaxDynamicChoiceTest(unittest.TestCase):
         self.assertIn(str(SDP["MINIMAX_MIN_FRAMES"]), why)
 
     def test_middle_speech_not_bucketed(self):
-        from config_prompt import auto_minimax_dynamic_choice, minimax_speech_seconds
+        from config_prompt import auto_minimax_dynamic_choice, scene_clip_seconds
 
         text = "这是一句普通的中文台词，用来确认中间时长不会被套进六九十二十三档。"
-        est = minimax_speech_seconds(text)
+        est = scene_clip_seconds(text)
         self.assertGreater(est, 0)
         frames = SDP["minimax_frames_for_speech"](est)
         length, speed, normal, why = auto_minimax_dynamic_choice(text)
@@ -147,10 +149,10 @@ class MiniMaxDynamicChoiceTest(unittest.TestCase):
         self.assertAlmostEqual(normal, est)
 
     def test_over_max_speedup_and_slowback_use_actual_12_25(self):
-        from config_prompt import AUTO_SPEED_FLOOR, auto_minimax_dynamic_choice, minimax_speech_seconds
+        from config_prompt import AUTO_SPEED_FLOOR, auto_minimax_dynamic_choice, scene_clip_seconds
 
         text = "测试超长台词。" * 80
-        est = minimax_speech_seconds(text)
+        est = scene_clip_seconds(text)
         self.assertGreater(est, SDP["MINIMAX_MAX_SECONDS"])
         length, speed, normal, why = auto_minimax_dynamic_choice(text)
         self.assertAlmostEqual(float(length.rstrip("s")), SDP["MINIMAX_MAX_SECONDS"])

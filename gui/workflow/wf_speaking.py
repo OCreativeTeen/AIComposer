@@ -128,35 +128,18 @@ class SpeakingMixin:
         return parts
 
     def _collapse_same_speaker_parts(self, parts) -> list[tuple[int, str]]:
-        """挨在一起、又是同一个人的两段，合成一段。人没有换，不该再切开。"""
-        merged = []
+        """t452u: 不再合并同一个人连着的两段（单独动作的一段要单独占时间）。只去掉空段。"""
+        kept = []
         for speaker, body in parts or []:
             body = (body or "").strip()
-            if not body:
-                continue
-            if merged and merged[-1][0] == speaker:
-                merged[-1] = (speaker, (merged[-1][1] + body).strip())
-            else:
-                merged.append((speaker, body))
-        return merged
+            if body:
+                kept.append((speaker, body))
+        return kept
 
     def _apply_collapsed_speaking(self, scene: dict, original: str) -> str:
-        from utility.speaking_marks import speaking_segment_count
-
-        if speaking_segment_count(original) > 1:  # t370u: 合并同一个人会吃掉 <Ns> / <s> 分节，不合并
-            return (original or "").strip()
-        parts = self._speaking_turn_parts(original)
-        collapsed = self._collapse_same_speaker_parts(parts)
-        if len(collapsed) >= len(parts):
-            return (original or "").strip()
-        text = "".join(f"<{speaker}> {body}" for speaker, body in collapsed)
-        scene["speak_action"] = text
-        current = None
-        if getattr(self, "workflow", None):
-            current = self.workflow.get_scene_by_index(self.current_scene_index)
-        if current is scene and threading.current_thread() is threading.main_thread():
-            self._put_speaking_text(text)
-        return text
+        """t452u: 以前把同一个人连着的 <N> 段合成一段并写回讲话框（单独动作因此和说话叠在一起）。
+        现在不再合并、不再改写，原样返回。名字留着给调用的地方用。"""
+        return (original or "").strip()
 
     def _speaking_part_weight(self, body: str) -> int:
         """按字数分时间。每一句结尾多算一个字，当作句末那一点停顿。"""
@@ -576,12 +559,7 @@ class SpeakingMixin:
             except (TypeError, ValueError):
                 continue
             body = (section.get("text") or "").strip()
-            if merged and merged[-1]["speaker"] == speaker:
-                prev = merged[-1]
-                prev["start"] = round(min(float(prev["start"]), start), 2)
-                prev["end"] = round(max(float(prev["end"]), end), 2)
-                prev["text"] = ((prev.get("text") or "").strip() + body).strip()
-                continue
+            # t452u: 同一个人连着的两段不合并，各占各的时间
             merged.append({
                 "speaker": speaker,
                 "start": round(start, 2),

@@ -208,9 +208,11 @@ class DialogScopeTest(unittest.TestCase):
         self.assertIn('big_submit_button(dlg, bottom, lambda: on_submit("scene"), text="提交")', self.src)
         self.assertIn('big_submit_button(dlg, bottom, lambda: on_submit("episode"), text="全集提交")', self.src)
         btn = self.src.split('text="全集提交"', 1)[0][-400:]
-        self.assertIn('if mode != "portrait" and callable(batch_scenes) and callable(run_batch):', btn)
+        # t461u: 提取人物肖像移到人物窗，这里不再按 portrait 分支
+        self.assertIn('if callable(batch_scenes) and callable(run_batch):', btn)
+        self.assertNotIn('mode != "portrait"', btn)
         sub = self.src.split("def on_submit", 1)[1].split("\n    def ", 1)[0]
-        self.assertIn('_submit_scope["v"] = "episode" if scope == "episode" and mode != "portrait" else "scene"', sub)
+        self.assertIn('_submit_scope["v"] = "episode" if scope == "episode" else "scene"', sub)
 
     def test_resolve_scope_behaviour(self):
         body = self.src.split("    def _resolve_scope(note: str):", 1)[1].split("\n    def ", 1)[0]

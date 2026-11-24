@@ -88,7 +88,7 @@ def build_h3(ctx, en: dict | None = None) -> H3Build:
 
     # detailed_description
     locked = [blocks.camera(ctx.camera), blocks.art_style_lock(ctx.style), blocks.one_base_shot(),
-              blocks.objects_lock()]
+              blocks.shot_change(ctx.cut), blocks.objects_lock()]
     if m0:
         locked.append(blocks.faithful())
     if not ctx.use_actor:

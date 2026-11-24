@@ -20,16 +20,16 @@ class SegmentParseTest(unittest.TestCase):
         self.assertEqual(speaking_segments(text), [
             "<1> 一。 <2> 二。", "<1> 三。 <2> 四。 <1> 五。", "<2> 六。 <1> 七。"])
 
-    def test_ns_at_start_and_end_are_own_segments(self):
+    def test_ns_stays_in_the_same_segment(self):
         from utility.speaking_marks import speaking_segments
 
         self.assertEqual(speaking_segments("<1s> 我怎么又这样。<2> 你累了？<1> 还好。"),
-                         ["<1s> 我怎么又这样。", "<2> 你累了？ <1> 还好。"])
+                         ["<1s> 我怎么又这样。 <2> 你累了？ <1> 还好。"])
         self.assertEqual(speaking_segments("<2> 先坐下。<1> 好。<1s> 原来如此。<1s> 再想想。"),
-                         ["<2> 先坐下。 <1> 好。", "<1s> 原来如此。 <1s> 再想想。"])
-        # both ends and with a manual cut in the middle
+                         ["<2> 先坐下。 <1> 好。 <1s> 原来如此。 <1s> 再想想。"])
+        # <Ns> 不拆；只有手工 <s> 切开
         self.assertEqual(len(__import__("utility.speaking_marks", fromlist=["x"]).speaking_segments(
-            "<1s> a <2> b <s><1> c <1s> d")), 4)
+            "<1s> a <2> b <s><1> c <1s> d")), 2)
 
     def test_no_marks_one_segment(self):
         from utility.speaking_marks import speaking_segment_count, speaking_segments
@@ -75,7 +75,7 @@ class SegmentParseTest(unittest.TestCase):
     def test_portrait_filter_ignores_s(self):
         from utility.actor_portrait_extract import speaking_actor_slots
 
-        self.assertEqual(set(speaking_actor_slots({"speaking": "<1> a <s><3> b"}, 3)), {1, 3})
+        self.assertEqual(set(speaking_actor_slots({"speak_action": "<1> a <s><3> b"}, 3)), {1, 3})
 
 
 class SplitBookkeepingTest(unittest.TestCase):
@@ -106,7 +106,7 @@ class SplitBookkeepingTest(unittest.TestCase):
         sc[key] = path
 
     def _scene(self, speaking, sections=None):
-        sc = {"id": 300, "caption": "c", "visual": "v", "actor": "a", "speaking": speaking,
+        sc = {"id": 300, "caption": "c", "visual": "v", "actor": "a", "speak_action": speaking,
               "clip": os.path.join(self.tmp, "old.mp4"), "clip_audio": self.audio,
               "clip_image": "/img/start.webp", "zero_image_last": "/img/zl.webp", "episode": "e1"}
         if sections is not None:
@@ -120,7 +120,7 @@ class SplitBookkeepingTest(unittest.TestCase):
                                    cut_audio=self._cut, audio_seconds=lambda p: total, store_media=self._store)
 
     def test_clone_inserted_before_with_first_segment_and_timing_cut(self):
-        sp = "<1s> 想一想。<2> 你好。<1> 好啊。"
+        sp = "<1s> 想一想。<s><2> 你好。<1> 好啊。"
         secs = [{"speaker": 1, "start": 0.2, "end": 2.0, "text": "想一想。"},
                 {"speaker": 2, "start": 2.4, "end": 5.0, "text": "你好。"},
                 {"speaker": 1, "start": 5.2, "end": 9.0, "text": "好啊。"}]
@@ -132,8 +132,8 @@ class SplitBookkeepingTest(unittest.TestCase):
         clone = tok["clone"]
         self.assertEqual([s.get("id") for s in scenes], [400, 10500, 300])
         self.assertIs(scenes[2], scene)
-        self.assertEqual(clone["speaking"], "<1s> 想一想。")
-        self.assertEqual(scene["speaking"], "<2> 你好。 <1> 好啊。")
+        self.assertEqual(clone["speak_action"], "<1s> 想一想。")
+        self.assertEqual(scene["speak_action"], "<2> 你好。 <1> 好啊。")
         self.assertEqual(tok["cut_source"], "timing")
         self.assertAlmostEqual(tok["cut"], 2.2)
         self.assertEqual(self.cuts, [(0.0, 2.2), (2.2, 7.8)])
@@ -142,7 +142,7 @@ class SplitBookkeepingTest(unittest.TestCase):
         self.assertNotIn("clip", scene)
         self.assertEqual(clone["clip_image"], "/img/start.webp.copy10500")
         # rebased timing
-        self.assertEqual(scene["speaking_timing"]["text"], scene["speaking"])
+        self.assertEqual(scene["speaking_timing"]["text"], scene["speak_action"])
         self.assertEqual([(x["start"], x["end"]) for x in scene["speaking_timing"]["sections"]], [(0.2, 2.8), (3.0, 6.8)])
         self.assertEqual(clone["speaking_timing"]["sections"][0]["end"], 2.0)
         self.assertEqual(clone["video_segment_of"], 300)
@@ -154,7 +154,7 @@ class SplitBookkeepingTest(unittest.TestCase):
         self.assertEqual(t1["cut_source"], "estimate")
         t2 = self._split(scenes, scene, total=6.0, next_id=None)
         self.assertIsNone(self._split(scenes, scene, next_id=None))  # last segment: no clone
-        self.assertEqual([s["speaking"] for s in scenes], ["<1> a <2> b", "<1> c", "<2> d"])
+        self.assertEqual([s["speak_action"] for s in scenes], ["<1> a <2> b", "<1> c", "<2> d"])
         self.assertIs(scenes[-1], scene)
         self.assertIs(scenes[0], t1["clone"])
         self.assertIs(scenes[1], t2["clone"])
@@ -172,7 +172,7 @@ class SplitBookkeepingTest(unittest.TestCase):
         self.assertEqual(len(scenes), 2)
         self.assertTrue(undo_first_segment(scenes, tok))
         self.assertEqual(scenes, [scene])
-        for key in ("speaking", "speaking_timing", "clip_audio", "clip"):
+        for key in ("speak_action", "speaking_timing", "clip_audio", "clip"):
             self.assertEqual(scene.get(key), before.get(key))
         self.assertNotIn("monologue_split", scene)
 
@@ -181,7 +181,7 @@ class SplitBookkeepingTest(unittest.TestCase):
         from utility.video_segments import turn_spans_from_timing
 
         sp = "<1> 一二三 <s><1> 四五六 <2> 七"
-        sc = {"speaking": sp, "speaking_timing": {"text": sp, "sections": [
+        sc = {"speak_action": sp, "speaking_timing": {"text": sp, "sections": [
             {"speaker": 1, "start": 0.0, "end": 4.0, "text": "一二三四五六"},
             {"speaker": 2, "start": 4.0, "end": 5.0, "text": "七"}]}}
         spans = turn_spans_from_timing(sc, parse_speaking_turns(sp))
@@ -257,16 +257,16 @@ class LastFrameUpscaleTest(unittest.TestCase):
 
         base_pos, base_neg = cp.build_comfy_upscale_prompt((1920, 1080), backend="moss")
         pos, neg = cp.build_comfy_upscale_prompt((1920, 1080), backend="moss", style="三维卡通 (Pixar-Art-Cartoon)")
-        # t377u: style is only a description (faithful restore); the negative is the same for every style
-        self.assertNotIn("currently in", base_pos)
-        self.assertIn("currently in 3D animation style", pos)
-        self.assertIn("not a request to change, strengthen or improve the style", pos)
+        # t462u: the project style is no longer written; keep the image's existing style; same prompt for every style
+        self.assertEqual(pos, base_pos)
+        self.assertNotIn("三维卡通", pos)
+        self.assertIn("keep the existing style of image 1 exactly as it is", pos)
         self.assertNotIn("photorealistic", pos)
         self.assertEqual(neg, base_neg)
         self.assertEqual(neg, cp.COMFY_UPSCALE_NEGATIVE)
         rpos, rneg = cp.build_comfy_upscale_prompt((1920, 1080), backend="moss", style="写实 (Realistic)")
         self.assertEqual(rneg, neg)
-        self.assertIn("写实 (Realistic)", rpos)
+        self.assertNotIn("写实 (Realistic)", rpos)
         self.assertTrue(pos.startswith(cp.UPSCALE_RESTORE_PREFIX))
 
 
@@ -289,9 +289,9 @@ class WiringTest(unittest.TestCase):
     def test_dialog_and_flow_hooks(self):
         dlg = self._src("gui/video_prompt_dialog.py")
         self.assertIn('on_episode_submit(single=True)', dlg)
-        self.assertIn('episode["split"](target)', dlg)
+        self.assertIn('_seg_hook(episode["split"], target)', dlg)
         self.assertIn('_seg_start["path"]', dlg)
-        self.assertIn("not single and not _seg_scenes", dlg)
+        self.assertIn("_seg_count(target) > 1", dlg)
         flows = self._src("gui/workflow/wf_prompt_flows.py")
         for key in ('"segments": self._video_segment_count', '"split": self._split_video_segment',
                     '"unsplit": self._undo_video_segment', '"chain": self._chain_video_segment',
@@ -302,7 +302,7 @@ class WiringTest(unittest.TestCase):
         import config_prompt as cp
 
         scene = {"id": 1, "caption": "c", "visual": "客厅", "actor": "人物1:woman/young/chinese/小美\n人物2:man/young/chinese/阿哲",
-                 "speaking": "<1> 你好。<s><2> 你好呀。"}
+                 "speak_action": "<1> 你好。<s><2> 你好呀。"}
         p = cp.build_video_flow_prompt(frames="one", background="keep", evolve="keep", visual_style="三维卡通",
                                        scene_content=[scene], language="zh", host_narrator="")
         self.assertNotIn("<s>", p)

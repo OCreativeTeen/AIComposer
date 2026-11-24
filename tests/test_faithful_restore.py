@@ -29,15 +29,18 @@ def _refs(wf, nid):
 
 class RestorePromptTest(unittest.TestCase):
     def test_rule_text(self):
+        # t462u: 不写项目画风：原来是什么画风就保持什么画风
         r = cp.upscale_restore_rule(CARTOON, "Image 1")
         self.assertTrue(r.startswith(cp.UPSCALE_RESTORE_PREFIX))
-        for bit in ("look exactly the same as Image 1", "same art style at the same strength",
-                    "colors, contrast, brightness, saturation, tone", "currently in 3D animation style",
-                    "only a description", "not a request to change, strengthen or improve the style",
-                    "more cartoonish, more 3D, more realistic", "看上去一模一样", "只是说明这张图现在是什么样子"):
+        for bit in ("keep the existing style of Image 1 exactly as it is", "whatever art style it already has",
+                    "same strength", "No restyling", "same composition, the same content and the same colors",
+                    "contrast, brightness, saturation, tone", "more cartoonish, more 3D, more realistic",
+                    "原来是什么画风就是什么画风", "不改画风"):
             self.assertIn(bit, r)
-        self.assertNotIn("忠实修复", cp.upscale_restore_rule(CARTOON, zh=False))
-        self.assertNotIn("currently in", cp.upscale_restore_rule(""))
+        self.assertNotIn(CARTOON, r)
+        self.assertNotIn("currently in", r)
+        self.assertEqual(r, cp.upscale_restore_rule("", "Image 1"))
+        self.assertNotIn("第一条", cp.upscale_restore_rule(CARTOON, zh=False))
 
     def test_style_lock_first_moves_restore_rule(self):
         p = "FYI 脸清楚一点\n\n" + cp.build_upscale_prompt((1920, 1080), CARTOON)

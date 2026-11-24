@@ -904,6 +904,7 @@ class ActorsMixin:
         caption_var = tk.StringVar()
         ttk.Label(dlg, textvariable=caption_var, foreground="#555", wraplength=640).pack(pady=(0, 4))
         browser = PortraitBrowser(image_label, caption_var, size=(480, 560))
+        browser.pick_hint = "确认 = 设为这一位的肖像"  # t461u: 没有「用这张」按钮了
         name_var = tk.StringVar()
         ttk.Label(dlg, textvariable=name_var, font=("TkDefaultFont", 12, "bold")).pack(pady=(4, 4))
         opened_motion = ""
@@ -1176,14 +1177,87 @@ class ActorsMixin:
                 return False
             return True
 
-        def use_picked() -> None:
-            if not holder["names"]:
+        def extract_portrait() -> None:
+            """t461u: 「提取肖像」：只给这一位人物从当前这一场的 clip_image 重新提取头部肖像（Grok Image，一次）；
+            同原来「图片修改 → 提取人物肖像」：已有肖像也重新提取，确认 = 换上（原来的改名 .bak），忽略 = 原来的保持。
+            讲员不提取（按钮在讲员时不能按）。Grok 在后台线程跑，审核窗排到主线程。"""
+            if holder.get("mode") != "person" or not holder["names"]:
                 return
-            name = holder["names"][holder["index"]]
-            if holder.get("mode") == "person":
-                name = _person_body_from_fields() or name
-            if apply_picked(name):
-                reset_browser(name)
+            name = _person_body_from_fields() or holder["names"][holder["index"]]
+            body = project_manager.split_actor_motion((name or "").strip())[0]
+            if not body or project_manager.actor_is_absent(body) or len([p for p in body.split("/") if p.strip()]) < 4:
+                messagebox.showwarning(title, "请先填好人物资料（性别 / 年龄 / 民族 / 名字）。", parent=dlg)
+                return
+            from utility.file_util import get_file_path
+
+            scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
+            image = get_file_path(scene, "clip_image") if isinstance(scene, dict) else ""
+            if not image or not os.path.isfile(image):
+                messagebox.showinfo(title, "这一场还没有场景图（clip_image），没法提取肖像。", parent=dlg)
+                return
+            from gui.picture_prompt_dialog import ask_llm_and_account
+
+            dlg.grab_release()
+            try:
+                picked = ask_llm_and_account(dlg, title="提取肖像（Grok）", fixed_backend="grok")
+            finally:
+                if dlg.winfo_exists():
+                    dlg.grab_set()
+            if not picked:
+                return
+            account = picked[1]
+            from utility.actor_portrait_extract import (
+                extract_single_actor_portrait,
+                format_actor_result_line,
+                generate_portrait_with_grok,
+            )
+
+            avatar_dir = self._project_avatar_dir()
+            style = self._portrait_style()
+            extract_btn.state(["disabled"])
+            hint_var.set(f"提取肖像 · Grok：{body}…")
+
+            def generate(image_path, actor, prompt):
+                return generate_portrait_with_grok(image_path, actor, prompt, account=account)
+
+            def review(actor, _path, kind):
+                return self._portrait_review_from_worker(actor, kind, parent=dlg)
+
+            def done(out, error=""):
+                if not dlg.winfo_exists():
+                    return
+                try:
+                    dlg.grab_set()
+                except tk.TclError:
+                    pass
+                extract_btn.state(["!disabled"])
+                hint_var.set(person_hint)
+                if error:
+                    messagebox.showwarning(title, f"提取肖像失败：{error}", parent=dlg)
+                    return
+                if out.get("reason") == "no_scene_clip_image":
+                    messagebox.showinfo(title, "这一场的场景图（clip_image）已不可用，没法提取肖像。", parent=dlg)
+                    return
+                rows = out.get("results") or []
+                line = format_actor_result_line(rows[0]) if rows else "没有提取。"
+                print(f"提取肖像（{os.path.basename(out.get('source') or image)}）：{line}")
+                if holder.get("mode") == "person" and holder["names"]:
+                    current = _person_body_from_fields() or holder["names"][holder["index"]]
+                    if project_manager.split_actor_motion((current or "").strip())[0] == body:
+                        reset_browser(current)  # 确认了就显示新肖像；忽略就还是原来的
+                hint_var.set(line)
+
+            def work():
+                try:
+                    out = extract_single_actor_portrait(
+                        scene, body, avatar_dir, style=style, generate=generate, review=review, account=account,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    self.root.after(0, lambda e=str(exc): done({}, e))
+                    return
+                self.root.after(0, lambda: done(out))
+
+            threading.Thread(target=work, daemon=True).start()
 
         def paste(_event=None) -> str:
             names_now = holder["names"]
@@ -1477,6 +1551,10 @@ class ActorsMixin:
                 hint_var.set(person_hint)
                 switch_btn.config(text="切换成讲员")
                 force_btn.pack_forget()
+            try:  # t461u: 讲员不提取肖像
+                extract_btn.state(["disabled"] if holder["mode"] == "host" else ["!disabled"])
+            except (NameError, tk.TclError):
+                pass
             if not add_btn.winfo_ismapped():
                 add_btn.pack(side=tk.LEFT, padx=6, before=confirm_btn)
 
@@ -1511,9 +1589,10 @@ class ActorsMixin:
             switch_btn.pack(side=tk.LEFT, padx=6)
         force_btn = ttk.Button(btns, text="全改讲员", command=ask_force_host_speaking)
         add_btn = ttk.Button(btns, text="增加人物", command=add_person)
-        use_btn = ttk.Button(btns, text="用这张", command=use_picked)
+        # t461u: 「用这张」去掉（确认也会先把正在看的候选图设为肖像）；同一位置放「提取肖像」（只提取这一位）
+        extract_btn = ttk.Button(btns, text="提取肖像", command=extract_portrait)
         if not review:
-            use_btn.pack(side=tk.LEFT, padx=6)
+            extract_btn.pack(side=tk.LEFT, padx=6)
         portrait_btn = ttk.Button(btns, text="肖像处理", command=process_portrait)
         portrait_btn.pack(side=tk.LEFT, padx=6)
         confirm_btn = ttk.Button(btns, text="确认", command=confirm)

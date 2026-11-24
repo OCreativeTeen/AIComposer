@@ -12,8 +12,30 @@ from gui.video_prompt_dialog import _place_popup_near
 from gui.prompt_fyi import clean_fyi_history, pack_fyi_note, prepend_fyi
 
 
-PICTURE_CONTENT_CHOICES = (("keep", "保持原图内容（只改画风）"), ("story", "故事"))
-_DEFAULT_CHOICE = {"content_mode": "keep", "text": "keep", "backend": "qn"}
+PICTURE_CONTENT_CHOICES = (
+    ("keep", "保持原图内容（只改画风）"),
+    ("far", "主人公移到远端"),
+    ("near", "主人公移到近端"),
+    ("left", "主人公移到左边"),
+    ("right", "主人公移到右边"),
+    ("out", "主人公移出画面"),
+)
+PICTURE_LIGHT_CHOICES = (
+    ("none", "不改"),
+    ("day", "画面移到白天"),
+    ("night", "画面移到晚上"),
+    ("dusk", "画面移到傍晚"),
+    ("dawn", "画面移到清晨"),
+)
+PICTURE_CAMERA_CHOICES = (
+    ("none", "不改"),
+    ("cam_left", "镜头在左边"),
+    ("cam_right", "镜头在右边"),
+    ("cam_top", "镜头在上面"),
+    ("wide", "广角"),
+    ("close", "特写"),
+)
+_DEFAULT_CHOICE = {"content_mode": "keep", "light": "none", "camera": "none", "text": "keep", "backend": "qn"}
 
 
 # t415u: 图片修改窗口里直接选生图后端。MOSS / QN 走本机 ComfyUI（config.COMFYUI_QN_URL / COMFYUI_MOSS_URL，
@@ -43,10 +65,14 @@ def _clean_choice(saved) -> dict:
     elif saved.get("text") == "remove":
         choice["text"] = "express"
     mode = saved.get("content_mode")
-    if mode in ("story", "story_speak", "story_act", "podcast"):
-        choice["content_mode"] = "story"
-    elif mode == "keep":
-        choice["content_mode"] = "keep"
+    if mode in {k for k, _ in PICTURE_CONTENT_CHOICES}:
+        choice["content_mode"] = mode
+    light = saved.get("light")
+    if light in {k for k, _ in PICTURE_LIGHT_CHOICES}:
+        choice["light"] = light
+    camera = saved.get("camera")
+    if camera in {k for k, _ in PICTURE_CAMERA_CHOICES}:
+        choice["camera"] = camera
     from utility.scene_image_slots import IMAGE_CHOICE_KEYS
 
     if saved.get("image") in IMAGE_CHOICE_KEYS:
@@ -169,15 +195,14 @@ PICTURE_EDIT_MODES = (
      "套用项目画风，可保持原图内容，或按场景人物和肖像调整。"),
     ("cover", "从封面提取",
      "把现在的图当封面，从里面取出这一场的画面。不加字，不改画风。"),
-    ("portrait", "提取人物肖像",
-     "从「交给 LLM 的图」中选定的图里重新提取每个人物的头部肖像，已有肖像也重新提取；满意就确定替换，不满意就忽略，保留原来的肖像。"),
     ("upscale", "提高分辨率",
      "按原图比例提高到 1920 级（长边 1920，16:9 = 1920x1080），只加清晰度和细节；构图、内容、文字、画风都不改。"),
 )
 
 
 def ask_picture_edit_mode(parent, anchor=None, *, initial: str = "modify", step_no: int = 0):
-    """t216u / t315u / t366u: 图片修改第一步：选类型。返回 "modify" / "cover" / "portrait" / "upscale"，取消返回 None。"""
+    """t216u / t315u / t366u: 图片修改第一步：选类型。返回 "modify" / "cover" / "upscale"，取消返回 None。
+    t461u: 「提取人物肖像」移到双击人物窗的「提取肖像」（只提取这一位）。"""
     box = tk.Toplevel(parent)
     box.title("图片修改 · 选类型")
     box.transient(parent)
@@ -238,7 +263,6 @@ def open_picture_prompt_dialog(
     get_project_cover=None,
     get_project_covers=None,
     mode=None,
-    review_portrait=None,
 ) -> None:
     """选内容模式并套用项目画风。全集提交使用每场自己的图片和演员。"""
     step_no = 0
@@ -252,7 +276,7 @@ def open_picture_prompt_dialog(
         mode = ask_picture_edit_mode(parent, anchor, initial=prev or "modify", step_no=step_no)
         if mode is None:
             return
-    if mode == "cast" or (mode == "cover" and step_no <= 0):
+    if mode in ("cast", "portrait") or (mode == "cover" and step_no <= 0):  # t461u: 旧的 portrait 选择改回修改图片
         mode = "modify"
     dlg = tk.Toplevel(parent)
     dlg.title("图片修改 · " + dict((k, t) for k, t, _d in PICTURE_EDIT_MODES).get(mode, ""))
@@ -273,12 +297,22 @@ def open_picture_prompt_dialog(
 
     text_var = tk.StringVar(value=last["text"])
     content_var = tk.StringVar(value=last["content_mode"])
+    light_var = tk.StringVar(value=last.get("light") or "none")
+    camera_var = tk.StringVar(value=last.get("camera") or "none")
     backend_var = tk.StringVar(value=picture_edit_backend(last.get("backend")))
 
     content_box = ttk.LabelFrame(groups, text="图片内容", padding=(8, 4))
     content_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
     for value, label in PICTURE_CONTENT_CHOICES:
         ttk.Radiobutton(content_box, text=label, value=value, variable=content_var).pack(anchor=tk.W)
+    light_box = ttk.LabelFrame(groups, text="光线", padding=(8, 4))
+    light_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
+    for value, label in PICTURE_LIGHT_CHOICES:
+        ttk.Radiobutton(light_box, text=label, value=value, variable=light_var).pack(anchor=tk.W)
+    camera_box = ttk.LabelFrame(groups, text="镜头", padding=(8, 4))
+    camera_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
+    for value, label in PICTURE_CAMERA_CHOICES:
+        ttk.Radiobutton(camera_box, text=label, value=value, variable=camera_var).pack(anchor=tk.W)
 
     text_box = ttk.LabelFrame(groups, text="说明文字", padding=(8, 4))
     text_box.pack(side=tk.LEFT, anchor=tk.N)
@@ -404,6 +438,8 @@ def open_picture_prompt_dialog(
         return {
             "text": text_var.get(),
             "content_mode": content_var.get(),
+            "light": light_var.get(),
+            "camera": camera_var.get(),
             "image": image_to_save(),
             "fyi_history": get_fyi_history(),
             "background": bool(bg_include_var.get()),
@@ -444,14 +480,6 @@ def open_picture_prompt_dialog(
                     text="从封面提取：没有可用的项目封面，无法提交。不会改用场景里选中的图或链式末帧。",
                 )
             return
-        if mode == "portrait":
-            hint.config(
-                foreground="",
-                text="提取人物肖像：用 Grok Image 从「交给 LLM 的图」中选定的图为每个人物重新提取头部/肩部，"
-                     "已有肖像的也重新提取。提示词带上性别、年龄、国别和括号里的形象描述；图里不明显存在就不要编造。"
-                     "每一张都给你看：确认 = 换上新的（原来的改名 .bak 备份），忽略 = 原来的肖像保持。不改场景图。",
-            )
-            return
         if mode == "upscale":
             hint.config(
                 foreground="",
@@ -467,13 +495,21 @@ def open_picture_prompt_dialog(
             picked.append("讲话动作")
         if actor_field_var.get():
             picked.append("人物")
+        edits = []
+        if content_var.get() != "keep":
+            edits.append(dict(PICTURE_CONTENT_CHOICES).get(content_var.get(), ""))
+        if light_var.get() != "none":
+            edits.append(dict(PICTURE_LIGHT_CHOICES).get(light_var.get(), ""))
+        if camera_var.get() != "none":
+            edits.append(dict(PICTURE_CAMERA_CHOICES).get(camera_var.get(), ""))
+        edit_note = ("这次改：" + "、".join(e for e in edits if e) + "。其余保持原图。") if edits else ""
         if not picked:
-            if content_var.get() == "keep":
+            if content_var.get() == "keep" and not edits:
                 hint.config(text="套用项目的画面风格和场景风格，保留原图内容。本场内容都没勾，不按 visual、讲话动作或人物改画面。")
             else:
-                hint.config(text="选了故事，但本场内容都没勾，画面内容保持原图。要按这一场改，勾上场景、讲话动作或人物。")
+                hint.config(text=edit_note + "本场内容都没勾，不按 visual、讲话动作或人物改画面。")
         else:
-            hint.config(text="勾上的会写进提示词：" + "、".join(picked) + "。"
+            hint.config(text=edit_note + "勾上的会写进提示词：" + "、".join(picked) + "。"
                         "这张图是这一场的开始。场景里的镜头或换景用最开始的位置；"
                         "讲话动作里的发展用开始时的姿势和站位，不用结束时的样子。"
                         "勾了人物，图里没有的人会补进去。没勾的部分保持原图。")
@@ -505,9 +541,6 @@ def open_picture_prompt_dialog(
             return pos, [prep["image"]], {"aspect": "", "actors": [], "base": prep["image"], "comfy": True,
                                           "negative": neg, "size": comfy_size}
 
-        if mode == "portrait":
-            _run_portrait_extract(account)
-            return
         if mode == "upscale":
             _go_upscale(backend, account, comfy)
             return
@@ -634,6 +667,7 @@ def open_picture_prompt_dialog(
                 scene, rows, content_mode=content_mode, visual_style=style, scene_style=scene_style,
                 text=text_var.get(), backend=comfy, fyi=fyi, background=background,
                 use_visual=use_visual, use_speak_action=use_speak, use_actor=use_actor,
+                light=light_var.get(), camera=camera_var.get(),
             )
             portrait_lines = portrait_reference_lines(rows, backend=comfy or backend, comfy=bool(comfy),
                                                       use_actor=use_actor) if use_actor else []
@@ -693,8 +727,7 @@ def open_picture_prompt_dialog(
         from utility.image_upscale import comfy_upscale_canvas, upscale_init_denoise, upscale_target_for_image
 
         fyi_up = (get_fyi_text() or "").strip() if fyi_include_var.get() else ""
-        # t377u: 项目画风只当画风说明写进第一条（FAITHFUL RESTORE：看上去一模一样，不改 / 不加强画风）
-        style_up = (get_style() or "").strip() or (project_manager.LAST_VISUAL_STYLE or "").strip()
+        # t462u: 不再把项目画风写进提高分辨率的提示词：保持原图现有画风；增强细节、修复失真（特别是脸）
 
         def _upscale_job(sc) -> tuple:
             path = selected_scene_image(sc)
@@ -706,11 +739,11 @@ def open_picture_prompt_dialog(
                 raise ValueError("读不出图的尺寸")
             if comfy:
                 canvas = comfy_upscale_canvas(target)
-                pos, neg = config_prompt.build_comfy_upscale_prompt(target, backend=comfy, fyi=fyi_up, style=style_up)
+                pos, neg = config_prompt.build_comfy_upscale_prompt(target, backend=comfy, fyi=fyi_up)
                 return pos, [path], {"aspect": "", "actors": [], "base": path, "comfy": True, "negative": neg,
                                      "size": canvas, "upscale_size": target,
                                      "init_denoise": upscale_init_denoise(comfy)}  # t377u
-            prompt = prepend_fyi(config_prompt.build_upscale_prompt(target, style_up), fyi_up, include=bool(fyi_up))
+            prompt = prepend_fyi(config_prompt.build_upscale_prompt(target), fyi_up, include=bool(fyi_up))
             return prompt, [path], {"aspect": "", "actors": [], "base": path, "upscale_size": target}
 
         # t413u: 「提交」= 只做当前这一场；「全集提交」= 从当前场景到本集结束，每一场同样处理
@@ -776,78 +809,6 @@ def open_picture_prompt_dialog(
             except TypeError:
                 open_manual(prompt, images)
 
-    def _run_portrait_extract(account: str = "") -> None:
-        """t319u / t329u / t343u: 使用明确选定的场景图，为每一位人物（已有肖像也一样）各调一次 Grok；
-        每拿到一张就在人物窗里给人看（确认 = 换上，忽略 = 原来的保持，删除肖像 = 都不要）。不用 Strata。
-        在后台线程跑，界面不卡；审核窗由 ``review_portrait(actor, kind)`` 排到主线程。"""
-        import threading
-
-        from utility.actor_portrait_extract import (
-            REVIEW_OK,
-            actors_from_scene,
-            format_actor_result_line,
-            generate_portrait_with_grok,
-            review_portraits_for_scene,
-        )
-
-        scene = get_scene() if get_scene is not None else None
-        if not isinstance(scene, dict):
-            messagebox.showwarning("图片修改", "没有当前场景", parent=dlg)
-            return
-        try:
-            image = selected_scene_image(scene)
-        except ValueError as exc:
-            messagebox.showwarning("提取人物肖像", f"{exc}，请选择一张可用的图。", parent=dlg)
-            return
-        actors = actors_from_scene(scene)
-        if not actors:
-            messagebox.showinfo("图片修改", "这一场没有人物，不用提取肖像。", parent=dlg)
-            return
-        style = (get_style() or "").strip() if callable(get_style) else ""
-        try:  # 同双击人物看肖像（wf_actors._portrait_style）的风格目录
-            import config as _cfg
-
-            style = _cfg.match_visual_style(style) or style or project_manager.current_visual_style()
-        except Exception:  # noqa: BLE001
-            pass
-
-        def generate(image_path, actor, prompt):
-            return generate_portrait_with_grok(image_path, actor, prompt, account=account)
-
-        def review(actor, _path, kind):
-            if not callable(review_portrait):
-                return REVIEW_OK
-            return review_portrait(actor, kind)
-
-        remember()
-        dlg.destroy()
-        avatar_dir = actor_avatar_dir or ""
-
-        def show_summary(lines, error=""):
-            if error:
-                messagebox.showwarning("提取人物肖像", f"提取人物肖像失败：{error}", parent=parent)
-                return
-            print("提取人物肖像（" + os.path.basename(image) + "）：\n" + "\n".join(lines))
-            messagebox.showinfo("提取人物肖像", "\n".join(lines) if lines else "没有可处理的人物。", parent=parent)
-
-        def work():
-            try:
-                out = review_portraits_for_scene(
-                    scene, avatar_dir, source_image=image, style=style, generate=generate, review=review,
-                    confirmed=set(), existing="replace", stop_on_failure=False, account=account,
-                )
-            except Exception as exc:  # noqa: BLE001
-                parent.after(0, lambda e=str(exc): show_summary([], e))
-                return
-            if out.get("reason") == "no_scene_clip_image":
-                parent.after(0, lambda: show_summary([], "所选场景图已不可用，请重新选择。"))
-                return
-            rows = out.get("results") or []
-            lines = [format_actor_result_line(row) for row in rows]
-            parent.after(0, lambda: show_summary(lines))
-
-        threading.Thread(target=work, daemon=True).start()
-
     _submit_scope = {"v": "scene"}  # t413u: 按的是「提交」(scene) 还是「全集提交」(episode)
 
     def _resolve_scope(note: str):
@@ -881,12 +842,7 @@ def open_picture_prompt_dialog(
     def on_submit(scope: str = "scene") -> None:
         """t129u / t229u: 「提交」先问后端（Grok / Gemini / MOSS / QN）和 Chrome 账户；MOSS/QN 本机 ComfyUI，不用账户。
         t413u: ``scope`` = "scene"（提交）/ "episode"（全集提交）。"""
-        _submit_scope["v"] = "episode" if scope == "episode" and mode != "portrait" else "scene"
-        if mode == "portrait":
-            picked = ask_llm_and_account(dlg, title="提取人物肖像（Grok）", fixed_backend="grok")
-            if picked:
-                _run_portrait_extract(picked[1])
-            return
+        _submit_scope["v"] = "episode" if scope == "episode" else "scene"
         # t415u: 后端在窗口里已经选好（默认 QN）。MOSS / QN = 本机 ComfyUI，直接发；Grok / Gemini 只再问 Chrome 账户。
         backend = picture_edit_backend(backend_var.get())
         if backend in COMFY_PICTURE_BACKENDS:
@@ -904,17 +860,17 @@ def open_picture_prompt_dialog(
 
     from gui.slide_prompt_dialog import big_submit_button
 
-    if mode != "portrait":  # t415u: 生图后端（提取人物肖像固定 Grok，不显示）
-        backend_box = ttk.LabelFrame(bottom, text="生图后端", padding=(6, 2))
-        backend_box.pack(side=tk.LEFT, anchor=tk.N, padx=(12, 0))
-        for _v, _t in PICTURE_EDIT_BACKENDS:
-            ttk.Radiobutton(backend_box, text=_t, value=_v, variable=backend_var).pack(anchor=tk.W)
+    # t415u: 生图后端（t461u: 提取人物肖像已移到人物窗）
+    backend_box = ttk.LabelFrame(bottom, text="生图后端", padding=(6, 2))
+    backend_box.pack(side=tk.LEFT, anchor=tk.N, padx=(12, 0))
+    for _v, _t in PICTURE_EDIT_BACKENDS:
+        ttk.Radiobutton(backend_box, text=_t, value=_v, variable=backend_var).pack(anchor=tk.W)
 
     submit_btn = big_submit_button(dlg, bottom, lambda: on_submit("scene"), text="提交")
     submit_btn.pack(side=tk.LEFT, anchor=tk.S, padx=(12, 0))
     _buttons = [submit_btn]
-    if mode != "portrait" and callable(batch_scenes) and callable(run_batch):
-        # t413u: 从当前场景到本集结束，每一场同样处理（提取人物肖像按人物、要逐位确认，只做当前场景）
+    if callable(batch_scenes) and callable(run_batch):
+        # t413u: 从当前场景到本集结束，每一场同样处理
         episode_btn = big_submit_button(dlg, bottom, lambda: on_submit("episode"), text="全集提交")
         episode_btn.pack(side=tk.LEFT, anchor=tk.S, padx=(8, 0))
         _buttons.append(episode_btn)
@@ -929,6 +885,8 @@ def open_picture_prompt_dialog(
                     pass
     dlg.protocol("WM_DELETE_WINDOW", close)
     content_var.trace_add("write", refresh)
+    light_var.trace_add("write", refresh)
+    camera_var.trace_add("write", refresh)
     visual_var.trace_add("write", refresh)
     speak_var.trace_add("write", refresh)
     actor_field_var.trace_add("write", refresh)

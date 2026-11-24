@@ -1942,6 +1942,24 @@ class MagicWorkflow(EpisodeOpsMixin):
         ext = os.path.splitext(src)[1] or default_ext
         refresh_scene_media(dup, key, ext, src, True)
 
+    def clone_scene(self, index: int):
+        """t459u: 场景分合「克隆本场」：深拷贝这一场插在它后面，新 id；画面 / 声音 / 图片都另存新文件，
+        两场以后各改各的。成功返回新场景（还没存盘，调用方 save_scenes_to_json）。"""
+        from utility.scene_clone import clone_scene_at, copy_other_scene_media
+
+        if not (0 <= int(index) < len(self.scenes or [])):
+            return None
+        source = self.scenes[index]
+
+        def _media(dup, src):
+            self.copy_inserted_scene_media(dup, src, bridge=False)  # 视频 / 音频 / 各槽位图 + 本集另占一页
+            copy_other_scene_media(src, dup)  # 其余还指着原场景文件的槽位（如 clip_left / clip_right）
+
+        return clone_scene_at(
+            self.scenes, index, first_id=self.max_id(source) + 1,
+            copy_media=_media, retarget=self._retarget_actor_versions,
+        )
+
     def copy_inserted_scene_media(
         self,
         dup: dict,

@@ -865,7 +865,7 @@ def _parse_size(text: str, fallback: tuple) -> tuple:
 
 MINIMAX_LENGTHS = (6, 9, 12)  # 旧 UI 三档名义秒；分辨率门槛仍按 158 / 226 / 294 帧
 MINIMAX_MIN_NOMINAL = 5  # 工作流 PrimitiveFloat 默认 5.0 秒（不是产品里发明的更短下限）
-MINIMAX_MAX_NOMINAL = 12
+MINIMAX_MAX_NOMINAL = 13  # 对齐后 328 帧 = 13.666… 秒。比这更长就说快，导入再放慢。分辨率仍用 12 秒档。
 
 
 def minimax_exact_seconds(seconds) -> float:
@@ -874,9 +874,9 @@ def minimax_exact_seconds(seconds) -> float:
 
 
 MINIMAX_MIN_FRAMES = minimax_h3_frames(MINIMAX_MIN_NOMINAL)  # 124 帧 = 5.167 秒
-MINIMAX_MAX_FRAMES = minimax_h3_frames(MINIMAX_MAX_NOMINAL)  # 294 帧 = 12.25 秒
+MINIMAX_MAX_FRAMES = minimax_h3_frames(MINIMAX_MAX_NOMINAL)  # 328 帧 = 13.666… 秒
 MINIMAX_MIN_SECONDS = minimax_exact_seconds(MINIMAX_MIN_NOMINAL)
-MINIMAX_MAX_SECONDS = minimax_exact_seconds(MINIMAX_MAX_NOMINAL)  # 294 帧 = 12.25 秒
+MINIMAX_MAX_SECONDS = minimax_exact_seconds(MINIMAX_MAX_NOMINAL)  # 328 帧 = 13.666… 秒
 MINIMAX_AUDIO_MIN_SECONDS = 4.0  # 带场景音频时的现有下限（不是无声自动的 5 秒）
 MINIMAX_AUDIO_MIN_FRAMES = minimax_h3_frames(MINIMAX_AUDIO_MIN_SECONDS)  # 107 帧 = 4.458 秒
 
@@ -885,7 +885,7 @@ def minimax_frames_for_speech(speech_seconds: float, fps: int = MINIMAX_H3_FPS,
                              min_frames: int | None = None, max_frames: int | None = None) -> int:
     """台词/目标秒数 → 提交帧数：ceil(s×fps)+1 安全帧，再向上对齐 17n+5。
 
-    默认夹在无声自动的 124–294（5.17–12.25 秒）。带场景音频时传入 min_frames=107（4 秒档）。
+    默认夹在无声自动的 124–328（5.17–13.67 秒）。带场景音频时传入 min_frames=107（4 秒档）。
     """
     import math
 
@@ -908,7 +908,7 @@ def minimax_submit_seconds(duration) -> float:
     Does **not** snap to 6/9/12. Legacy bucket strings ('6s'/'9s'/'12s', plus
     old 7/10/15 mappings) become that bucket's exact frame length. Numeric
     values (including already-aligned 7.2916…) are aligned via 17n+5 and
-    clamped to 124–294 frames so a later builder cannot round them back.
+    clamped to 124–328 frames so a later builder cannot round them back.
     """
     raw = str(duration or "").strip()
     key = raw.lower()
@@ -920,6 +920,34 @@ def minimax_submit_seconds(duration) -> float:
         s = float(MINIMAX_MIN_NOMINAL)
     frames = max(MINIMAX_MIN_FRAMES, min(MINIMAX_MAX_FRAMES, minimax_h3_frames(s)))
     return minimax_seconds_from_frames(frames)
+
+
+ACTION_CLIP_MIN_S = 1.5  # t463u: 拆出来的单独动作那一节 1.5–4.5 秒
+ACTION_CLIP_MAX_S = 4.5
+
+
+def minimax_action_clip_frame_options(fps: int = MINIMAX_H3_FPS) -> list:
+    """t463u: H3 帧格（17n+5）里落在 1.5–4.5 秒之间的帧数：39 / 56 / 73 / 90 / 107
+    （1.625 / 2.333 / 3.042 / 3.75 / 4.458 秒；36 帧 = 1.5 秒、108 帧 = 4.5 秒都不在格上）。"""
+    lo, hi = ACTION_CLIP_MIN_S * fps, ACTION_CLIP_MAX_S * fps
+    return [f for f in range(5, int(hi) + 1, 17) if lo - 1e-9 <= f <= hi + 1e-9]
+
+
+def minimax_action_clip_frames(seconds, fps: int = MINIMAX_H3_FPS) -> int:
+    """t463u: 目标秒数 → 1.5–4.5 秒之间最近的合法帧数（一样近取长的）；不受 124 帧（5.17 秒）的最短限制。"""
+    try:
+        s = float(seconds or 0)
+    except (TypeError, ValueError):
+        s = ACTION_CLIP_MIN_S
+    s = max(ACTION_CLIP_MIN_S, min(ACTION_CLIP_MAX_S, s))
+    opts = minimax_action_clip_frame_options(fps)
+    return min(opts, key=lambda f: (abs(f - s * fps), -f))
+
+
+def minimax_action_clip_seconds(seconds) -> float:
+    """t457u / t463u: 拆出来的单独动作那一节的实际生成长度：对到 1.5–4.5 秒之间最近的 H3 帧格（17n+5）。
+    工作流里的帧数公式只要求至少 5 帧，没有更高的硬下限。"""
+    return minimax_seconds_from_frames(minimax_action_clip_frames(seconds))
 
 
 def minimax_snap_seconds(seconds) -> int:
@@ -935,7 +963,7 @@ def minimax_snap_seconds(seconds) -> int:
 
 
 def minimax_audio_video_seconds(audio_seconds) -> float:
-    """有音频时的视频长度：跟音频走（至少 4 秒），ceil×24 +1 再对齐 17n+5，最长 12.25 秒（294 帧）。"""
+    """有音频时的视频长度：跟音频走（至少 4 秒），ceil×24 +1 再对齐 17n+5，最长 13.67 秒（328 帧）。"""
     a = float(audio_seconds or 0)
     if a <= 0 or a > MINIMAX_MAX_SECONDS:
         return MINIMAX_MAX_SECONDS
@@ -952,7 +980,7 @@ MINIMAX_HIRES_MAX_SECONDS = minimax_exact_seconds(9)  # t178u: 9 秒档 226 帧 
 
 def minimax_size_for(orientation: str, seconds: float, has_audio: bool, audio_seconds=None) -> tuple:
     """返回 (宽, 高, 说明)。t178u: 按实际视频长度挑分辨率：≤ 6.583 秒（6 秒档）1312x736（竖屏 736x1312），≤ 9.417 秒（9 秒档）1280x704（竖屏 704x1280），
-    更长（12 秒档）1120x640（竖屏 640x1120）。有音频时长度 = 音频（最长 12.25）。"""
+    更长用 12 秒档 1120x640（竖屏 640x1120），包括拉到 13.67 秒的上限。有音频时长度 = 音频（最长 13.67）。"""
     if has_audio:
         a = float(audio_seconds or 0)
         what = f"音频 {a:.1f} 秒" if a > 0 else "音频时长读不到"
@@ -1053,7 +1081,7 @@ def generate_video_comfy(image_path: str, prompt: str, seconds: float, width: in
     audio_local = None
     if audio_path and os.path.isfile(audio_path):
         dur = h3_audio_seconds(audio_path)
-        seconds = minimax_audio_video_seconds(dur)  # t200u: 跟音频（至少 4 秒），最长 12.25 秒（294 帧）
+        seconds = minimax_audio_video_seconds(dur)  # 跟音频（至少 4 秒），最长 13.67 秒（328 帧，分辨率仍是 12 秒档）
         if dur > MINIMAX_MAX_SECONDS:
             say(f"场景音频 {dur:.1f} 秒，超过 {MINIMAX_MAX_SECONDS:.2f} 秒，只用前 {MINIMAX_MAX_SECONDS:.2f} 秒")
         audio_local = os.path.join(tempfile.gettempdir(), f"h3_{stamp}_audio.wav")

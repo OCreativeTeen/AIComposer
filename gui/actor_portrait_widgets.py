@@ -120,6 +120,7 @@ class PortraitBrowser:
         self.pos = -1
         self.empty_text = "没有头像"
         self.shortcut = "Alt+←／→"
+        self.pick_hint = "「用这张」或确认 = 设为这一位的肖像"  # t461u: 人物窗没有「用这张」了，改成只写确认
 
     def reset(self, current: str, candidates=(), source: str = "", empty_text: str = "没有头像") -> None:
         self.shortcut = "Alt+←／→"
@@ -162,7 +163,7 @@ class PortraitBrowser:
             self.caption.set(text + more)
         else:
             self.caption.set(f"候选 {self.pos + 1}/{n}（{self.source}）：{os.path.basename(path)}"
-                             "    「用这张」或确认 = 设为这一位的肖像")
+                             "    " + self.pick_hint)
         if not path or not os.path.isfile(path):
             self.photo = None
             self.label.configure(image="", text=self.empty_text if self.pos < 0 else os.path.basename(path or ""))

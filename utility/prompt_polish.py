@@ -11,7 +11,7 @@ POLISH_TIMEOUT_S = 60.0
 _SYS_GENERAL = """You are an expert prompt editor for AI video generation (Grok Imagine / Google Veo).
 Rewrite the user's video prompt into ONE concise, precise video-generation prompt in English.
 Keep ALL hard facts:
-- FIRST LINE (t321u): if the prompt begins with the line starting "NO SUBTITLES:", copy that whole line verbatim as the very first line of your output, once. It defines subtitles / captions as the speaking content (heard as voice only, never written on screen); it is not about text already in the image. Do not repeat it anywhere else and do not add any other wording about subtitles, captions or on-screen text.
+- FIRST LINE (t321u/t457u/t458u): if the prompt begins with the line starting "RULE 1 —", copy that whole line verbatim as the very first line of your output, once. Rule 1 states the shot / transition handling the user chose (for example one continuous shot with no cut, or exactly one transition); it is absolute and overrides everything else: follow exactly what it says and never write a cut, a shot change, a scene change or a transition beyond what it allows (when it allows exactly one transition, that one is the only exception to every other no-cut wording). Rule 2 in the same line defines subtitles / captions as the speaking content (heard as voice only, never written on screen); it is not about text already in the image. Do not repeat it anywhere else and do not add any other wording about subtitles, captions or on-screen text.
 - Copy the entire "Style evolution:" instruction verbatim when present, including its timing and intermediate stages.
 - Exact speech (t336u): if the prompt has the sentence starting "Exact speech:", copy it verbatim, once, in the same place (right before the first dialogue line, or inside the spoken transcript). The speaking text itself is never changed: do not repeat, split, merge, reword, translate, shorten or extend any spoken line, add no words to it, and never write a spoken line a second time anywhere else in the prompt.
 - Portraits (t340u): if the prompt has the paragraph starting "Single scene shot:", copy it verbatim, once, where it is. The video is one continuous shot of picture 1 (the scene); never write that it cuts, switches or transitions to a portrait or shows a portrait as a shot. Any portrait picture (<Picture 2>, <Picture 3> ... or reference image 2, 3 ...) only identifies a person in picture 1; keep those mentions as identity references.
@@ -19,7 +19,7 @@ Keep ALL hard facts:
 - One base shot (t382u): if the prompt has the sentence starting "One base shot:", copy it verbatim, once. The whole video stays in the base scene of picture 1 with the same composition: never write a cut, a shot change, a scene change, or a cut / switch to a portrait, a close-up or a single-person shot of whoever speaks. Each speaker talks where they are in the base scene (lips in sync for spoken lines), the others keep their mouths closed and may make small movements, and any change is slow and local. The camera may move slowly within that same place (pan, turn, reposition), but never write a zoom in to one face, and never describe a person as framed like their portrait (t391u).
 - Objects lock (t388u): if the prompt has the sentence starting "Objects lock:", copy it verbatim, once. Everything in the base picture stays as it is for the whole clip: empty hands stay empty, and a hand that holds something keeps holding the same thing. Never write that an object changes into another, appears, disappears, is picked up, put down, handed over or put away. Never name any object that the original prompt does not already name, and never give an empty hand something to hold.
 - Art style (t369u): if the prompt has the sentence starting "Art style lock:", copy it verbatim, once. The video keeps the start picture's own art style exactly as named there (for example 3D animation / Pixar-style 3D cartoon). Keep that style name wherever the style is mentioned; never rewrite the style as live-action, photorealistic, realistic, real footage, real camera or a film shot.
-- The OUTPUT FORMAT line(s) at the very top (right after the NO SUBTITLES line if present), copied verbatim.
+- The OUTPUT FORMAT line(s) at the very top (right after the "RULE 1 —" line if present), copied verbatim.
 - Every dialogue line verbatim (same words and punctuation, same order), each with its speaker's name and that speaker's voice (gender, age, voice name).
 - Who is in the clip and the cast lock (exactly these people, nobody else), their look and age.
 - Lighting / time of day and the real-time continuity of the moment.
@@ -39,7 +39,7 @@ Output only the final prompt text: no preface, no notes, no markdown fences."""
 
 _SYS_H3 = """You are an expert prompt editor for the MiniMax H3 audio-video model.
 The user gives a prompt already in the official H3 format. Return an improved prompt in EXACTLY the same structure:
-FIRST LINE (t321u): if the prompt begins with the line starting "NO SUBTITLES:", copy that whole line verbatim as the very first line of your output, once. It defines subtitles / captions as the speaking content (heard as voice only, never written on screen); it is not about text already in the image. Do not repeat it anywhere else and do not add any other wording about subtitles, captions or on-screen text.
+FIRST LINE (t321u/t457u/t458u): if the prompt begins with the line starting "RULE 1 —", copy that whole line verbatim as the very first line of your output, once. Rule 1 states the shot / transition handling the user chose (for example one continuous shot with no cut, or exactly one transition); it is absolute and overrides everything else: follow exactly what it says and never write a cut, a shot change, a scene change or a transition beyond what it allows (when it allows exactly one transition, that one is the only exception to every other no-cut wording). It defines subtitles / captions as the speaking content (heard as voice only, never written on screen); it is not about text already in the image. Do not repeat it anywhere else and do not add any other wording about subtitles, captions or on-screen text.
 - Copy the entire "Style evolution:" instruction verbatim when present, including its timing and intermediate stages.
 Exact speech (t336u): if the prompt has the sentence starting "Exact speech:", copy it verbatim, once, in the same place (right before the first dialogue line, or inside the spoken transcript). The speaking text itself is never changed: do not repeat, split, merge, reword, translate, shorten or extend any spoken line, add no words to it, and never write a spoken line a second time anywhere else in the prompt.
 Portraits (t340u): if the prompt has the paragraph starting "Single scene shot:", copy it verbatim, once, where it is. The video is one continuous shot of picture 1 (the scene); never write that it cuts, switches or transitions to a portrait or shows a portrait as a shot. Any portrait picture (<Picture 2>, <Picture 3> ... or reference image 2, 3 ...) only identifies a person in picture 1; keep those mentions as identity references.
@@ -47,7 +47,7 @@ Image keywords (t321u/t369u/t398u): if the prompt has the sentence starting "Ima
 One base shot (t382u): if the prompt has the sentence starting "One base shot:", copy it verbatim, once. The whole video stays in the base scene of picture 1 with the same composition: never write a cut, a shot change, a scene change, or a cut / switch to a portrait, a close-up or a single-person shot of whoever speaks. Each speaker talks where they are in the base scene (lips in sync for spoken lines), the others keep their mouths closed and may make small movements, and any change is slow and local. The camera may move slowly within that same place (pan, turn, reposition), but never write a zoom in to one face, and never describe a person as framed like their portrait (t391u).
 Objects lock (t388u): if the prompt has the sentence starting "Objects lock:", copy it verbatim, once. Everything in the base picture stays as it is for the whole clip: empty hands stay empty, and a hand that holds something keeps holding the same thing. Never write that an object changes into another, appears, disappears, is picked up, put down, handed over or put away. Never name any object that the original prompt does not already name, and never give an empty hand something to hold.
 Art style (t369u): if the prompt has the sentence starting "Art style lock:", copy it verbatim, once, right after the [Shot 1] style sentence. The video keeps <Picture 1>'s own art style exactly as named there (for example 3D animation / Pixar-style 3D cartoon). Keep the style name in the [Shot 1] opening; never rewrite the style as live-action, photorealistic, realistic, real footage, real camera or a film shot.
-1. The first line (the NO SUBTITLES line, or the H3 mode line when there is none) copied verbatim, then one blank line; when the NO SUBTITLES line is first, the H3 mode line follows it unchanged.
+1. The first line (the "RULE 1 —" line, or the H3 mode line when there is none) copied verbatim, then one blank line; when that RULE 1 line is first, the H3 mode line follows it unchanged.
 2. Then exactly these three fields, each starting on its own line, in this order:
 integrated_multimodal_description: [Shot 1] ...
 overall_soundscape: ...
@@ -68,6 +68,18 @@ Rules:
 - Copy the sentence starting "On camera:" verbatim. If that sentence describes closed-mouth / off-mouth delivery of the exact speaking text, keep that meaning: do not rewrite it as visible lip movement and do not invent picture narration. If it describes interactive spoken dialogue, a person who speaks is seen speaking on camera with moving lips, never as a different narrator: never describe an interactive speaker with a hand on the chin or over the mouth, looking down, with the head bowed, turned away or with the face hidden, and never make a speaker walk or change place while talking. When there is interactive dialogue, write the actions as happening while they say their lines and add no silence or quiet wording; this never means more speech: no spoken words are added, repeated or continued.
 - No speech (t416u): if the prompt has the sentence starting "No speech:", nobody speaks in this clip. Copy the sentences starting "No speech:" and "Tell the story in pictures:" verbatim, once each, and keep overall_soundscape and non_diegetic_music exactly as given. Never add dialogue, <d> lines, voices, narration, singing or music; the story content is acted out in the picture.
 Output only the final prompt: no preface, no notes, no markdown fences."""
+
+
+# t452u: 一个 <N> 段一拍，Strata 不能把同一个人连着的段合并，也不能把单独动作并进说话
+_BEATS_BULLET = (
+    "- Separate beats (t452u): every speaking line / <N> section is its own beat, in the written order. Never merge "
+    "two consecutive lines or sections of the same speaker into one, never fold an action-only beat into a spoken "
+    "line, and never make a silent action happen while someone speaks. An action-only beat is silent (mouth closed, "
+    "no lip movement) and takes its own time; a spoken beat is spoken, with its own action if it has one. If the "
+    "prompt has the sentences starting \"Separate beats:\" or \"Beat plan:\", copy them verbatim, once each.\n"
+)
+_SYS_GENERAL = _SYS_GENERAL.replace("\nOutput only the final prompt", "\n" + _BEATS_BULLET + "Output only the final prompt", 1)
+_SYS_H3 = _SYS_H3.replace("\nOutput only the final prompt", "\n" + _BEATS_BULLET + "Output only the final prompt", 1)
 
 
 def _clean(text: str) -> str:
@@ -176,7 +188,8 @@ def restore_direction_lines(original: str, polished: str) -> str:
 _H3_LOCKED = ("Speaker map: ", "Lip sync: ", "On camera: ", "Speech pace: ",
               "Speaker marks: ", "Self-talk: ", "Entire-scene self-talk: ",
               "Entire-scene inner monologue: ", "Spoken words: ",
-              "Audible voices: ", "Single audible voice: ", "Speak once: ")  # t150u / t283u / t284u / t286u
+              "Audible voices: ", "Single audible voice: ", "Speak once: ",
+              "Separate beats: ", "Beat plan: ", "Silent beats: ", "Action-only clip: ")  # t150u / t283u / t284u / t286u
 
 
 def _locked_sentence(text: str, prefix: str):
@@ -221,22 +234,30 @@ def split_reference_block(prompt: str) -> tuple:
     
     # t246: 检查是否以禁字幕行开头
     try:
-        from config_prompt import VIDEO_NO_SUBTITLE_CRITICAL_LINE
-        critical = VIDEO_NO_SUBTITLE_CRITICAL_LINE
+        from config_prompt import is_video_first_line  # t458u: 任一转场选择的第一行
     except ImportError:
-        critical = None
+        is_video_first_line = None
     
     critical_prefix = ""
     working_text = text
     
-    if critical:
+    if is_video_first_line:
         first_line = text.split('\n', 1)[0].strip() if text else ""
-        if first_line == critical.strip():
+        if is_video_first_line(first_line):
             # 移除第一行和紧随的空行
             rest = text[len(first_line):].lstrip('\n')
-            critical_prefix = critical + "\n\n"
+            critical_prefix = first_line + "\n\n"
             working_text = rest.strip()
     
+    # t467u: 「RULE 3 — NO VOICE」紧跟在第一行后面，和第一行一起留在不改的前缀里
+    try:
+        from config_prompt import VIDEO_NO_VOICE_RULE as _no_voice
+    except ImportError:
+        _no_voice = ""
+    if critical_prefix and _no_voice and working_text.startswith(_no_voice):
+        critical_prefix += _no_voice + "\n\n"
+        working_text = working_text[len(_no_voice):].lstrip("\n").strip()
+
     # 现在检查 REFERENCE PICTURES
     if working_text.startswith("REFERENCE PICTURES:") and "\n\n" in working_text:
         head, rest = working_text.split("\n\n", 1)
@@ -348,11 +369,11 @@ def validate(original: str, polished: str, backend: str) -> str:
 
 def _fix_no_subtitle_line(original: str, out: str) -> str:
     """t321u: 原文以禁字幕句开头 → 结果里它恰好一次且在第一行；原文没有（参考图正文另算）→ 结果里一句也不留。"""
-    from config_prompt import VIDEO_NO_SUBTITLE_CRITICAL_LINE, ensure_video_no_subtitle_first_line, strip_video_no_subtitle_lines
+    from config_prompt import ensure_video_no_subtitle_first_line, is_video_first_line, strip_video_no_subtitle_lines
 
     first = (original or "").strip().split("\n", 1)[0].strip()
-    if first == VIDEO_NO_SUBTITLE_CRITICAL_LINE:
-        return ensure_video_no_subtitle_first_line(out)
+    if is_video_first_line(first):  # t458u: 原文那一种（按转场选择）原样补回，Strata 改成别的也换回来
+        return ensure_video_no_subtitle_first_line(out, line=first)
     return strip_video_no_subtitle_lines(out)
 
 

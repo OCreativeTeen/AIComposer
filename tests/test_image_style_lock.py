@@ -99,13 +99,13 @@ class GrokGeminiPromptsTest(unittest.TestCase):
             self.assertIn(CARTOON, _first(p))
 
     def test_upscale_leads_with_faithful_restore_not_style_lock(self):
-        # t377u: upscale / last-frame enhance = faithful restore; the style is only a description
+        # t377u: upscale / last-frame enhance = faithful restore. t462u: no project style; keep the existing style
         p = cp.build_upscale_prompt((1920, 1080), CARTOON)
         self.assertTrue(p.startswith(cp.UPSCALE_RESTORE_PREFIX), p[:120])
         self.assertNotIn(cp.IMAGE_STYLE_LOCK_PREFIX, p)
         self.assertNotIn("never photorealistic", p)
-        self.assertIn(CARTOON, _first(p))
-        self.assertIn("only a description", _first(p))
+        self.assertNotIn(CARTOON, p)
+        self.assertIn("keep the existing style of the attached image exactly as it is", _first(p))
         pos, neg = cp.build_comfy_upscale_prompt((1920, 1080), backend="moss", style=CARTOON)
         self.assertTrue(pos.startswith(cp.UPSCALE_RESTORE_PREFIX))
         self.assertNotIn("忠实修复", pos)  # ComfyUI: English only
@@ -138,7 +138,7 @@ class SinkWiringTest(unittest.TestCase):
         self.assertIn("config_prompt.style_lock_first(j[1])", batch.split("def in_episode_label", 1)[0])
         self.assertIn('return config_prompt.style_lock_first("\\n".join(parts)), base + attach', batch)
         dlg = Path(ROOT, "gui/picture_prompt_dialog.py").read_text(encoding="utf-8")
-        self.assertIn("build_upscale_prompt(target, style_up)", dlg)
+        self.assertIn("build_upscale_prompt(target)", dlg)  # t462u: 不写项目画风
 
 
 if __name__ == "__main__":

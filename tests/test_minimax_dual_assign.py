@@ -77,6 +77,50 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(done.wait(5))
         self.assertEqual(calls, [servers[0], servers[0]])
 
+    def test_split_scene_is_not_imported_twice_or_retried(self):
+        """同一场的几节在生成函数里导入完。调度不再导第二次，失败也不整场重来。"""
+        servers = ["minimax_5070ti", "minimax_5060"]
+        imports = []
+        calls = []
+        skipped = []
+        done = threading.Event()
+        results = {}
+
+        def generate(job, key, status):
+            calls.append(key)
+            if job.get("split"):
+                job["imported"] = True
+                job["result_msg"] = "已导入（2 节，都在这台）"
+                if job.get("boom"):
+                    raise RuntimeError("boom")
+            return __file__
+
+        def finish(rows):
+            results["rows"] = rows
+            done.set()
+
+        runner = DualRunner(
+            servers, generate, lambda fn: fn(),
+            lambda scene, p, cb: imports.append(p) or cb(True, ""),
+            lambda msg: None, finish,
+        )
+        runner.start()
+        runner.add({
+            "i": 0, "label": "第1场", "scene": {}, "server": servers[0],
+            "split": True, "no_retry": True, "boom": True, "next_started": True,
+            "on_skip": lambda: skipped.append("skip"),
+        })
+        runner.add({"i": 1, "label": "第2场", "scene": {}, "server": servers[1], "split": True, "no_retry": True})
+        runner.close()
+        self.assertTrue(done.wait(5))
+        self.assertEqual(calls, [servers[0], servers[1]])
+        self.assertEqual(imports, [])
+        self.assertEqual(skipped, [])
+        by_i = {r["i"]: r for r in results["rows"]}
+        self.assertFalse(by_i[0]["ok"])
+        self.assertTrue(by_i[1]["ok"])
+        self.assertIn("2 节", by_i[1]["msg"])
+
 
 if __name__ == "__main__":
     unittest.main()

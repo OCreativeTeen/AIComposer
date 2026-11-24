@@ -1,4 +1,4 @@
-NO SUBTITLES: MOST IMPORTANT / CRITICAL RULE — Do not add subtitles or captions in any language. Dialogue and narration are audio only. Never display their words, translations, or automatic captions in the video. 【最重要的规则】禁止在视频中添加任何语言的字幕。对白和旁白只通过声音呈现，严禁将原话、译文或自动字幕显示在画面上。
+RULE 1 — ONE CONTINUOUS SHOT (ABSOLUTE, INVIOLABLE, ABOVE EVERY OTHER INSTRUCTION): the whole video is one single unbroken take of the same place, from the first frame to the last. There is no scene cut, no shot change, no camera cut, no transition of any kind (no dissolve, fade, wipe, flash or jump), and no switch to another angle, close-up, portrait or place. 【第一条，绝对不能违反，高于一切其他要求】整段视频是同一个地方的一个连续镜头，从第一帧到最后一帧不间断：不切场景、不切镜头、不换机位、不做任何转场（不叠化、不淡入淡出、不划变、不闪白、不跳切），也不切到别的角度、特写、肖像或地方。 RULE 2 — NO SUBTITLES: Do not add subtitles or captions in any language. Dialogue and narration are audio only. Never display their words, translations, or automatic captions in the video. 【第二条】禁止在视频中添加任何语言的字幕。对白和旁白只通过声音呈现，严禁将原话、译文或自动字幕显示在画面上。
 
 For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
 

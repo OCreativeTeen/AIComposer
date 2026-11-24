@@ -122,6 +122,9 @@ def pack_labeled_image_choice(parent, get_path, choices, *, title: str, initial:
     box.pack(side=side, anchor=tk.N, padx=(8, 0))
     photos = []
     available = {"none"}
+    box._radios = {}
+    box._rows = {}
+    box._file_ok = {}
     for key, _label in choices:
         if key == "none":
             continue
@@ -151,9 +154,13 @@ def pack_labeled_image_choice(parent, get_path, choices, *, title: str, initial:
         if photo is not None:
             photos.append(photo)
             tk.Label(row, image=photo, bd=0).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Radiobutton(
+        btn = ttk.Radiobutton(
             row, text=label, value=key, variable=var, state=("normal" if ok else "disabled"),
-        ).pack(side=tk.LEFT, anchor=tk.W)
+        )
+        btn.pack(side=tk.LEFT, anchor=tk.W)
+        box._radios[key] = btn
+        box._rows[key] = row
+        box._file_ok[key] = ok
     box._photos = photos
     box._choice_var = var
 

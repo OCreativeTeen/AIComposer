@@ -163,10 +163,12 @@ class GrokGeminiUnchangedTest(unittest.TestCase):
         # every use of the comfy helpers sits under an ``if comfy`` guard
         self.assertEqual(src.count("_comfy_step_job(step_no") + src.count("_comfy_step_job(k,"), 2)
         self.assertGreaterEqual(src.count("if comfy:"), 4)
-        # portrait extraction stays Grok-only: no comfy code in _run_portrait_extract
-        start = src.index("def _run_portrait_extract")
-        end = src.index("def on_submit")
-        self.assertNotIn("comfy", src[start:end])
+        # t461u: portrait extraction moved to the actor window (提取肖像), still Grok-only
+        self.assertNotIn("def _run_portrait_extract", src)
+        act = (ROOT / "gui" / "workflow" / "wf_actors.py").read_text(encoding="utf-8")
+        run = act[act.index("def extract_portrait()"):act.index("def paste(")]
+        self.assertNotIn("comfy", run)
+        self.assertIn('fixed_backend="grok"', run)
 
 
 class CoverPanelLayoutTest(unittest.TestCase):

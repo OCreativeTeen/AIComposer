@@ -1,9 +1,18 @@
 import unittest
 
-from gui.workflow.wf_scene_structure import action_only_text, build_narrator_transition, keep_narrator_first
+from gui.workflow.wf_scene_structure import (
+    action_only_text, build_narrator_transition, clean_speak_action, keep_narrator_first, spoken_flat,
+)
 
 
 class NarratorTransitionTest(unittest.TestCase):
+    def test_clean_speak_action_keeps_speech_and_round_parens(self):
+        raw = '<1> 【微笑】“你好”\n<2> 「回头见」\n(点头)'
+        self.assertEqual(clean_speak_action(raw), "<1> (微笑)你好\n<2> 回头见\n(点头)")
+        self.assertEqual(clean_speak_action("<1>(慢慢站起)嗯…… [庭院虫鸣]"), "<1>(慢慢站起)嗯…… [庭院虫鸣]")
+        self.assertEqual(spoken_flat("<1> 你好\n(点头)\n<1> 再见"), "你好再见")
+        self.assertEqual(spoken_flat("<1>哈哈 [远处更鼓]"), "哈哈")
+
     def test_action_only_keeps_both_parenthesis_styles(self):
         self.assertEqual(action_only_text("(抬手)小姐快看（回头）"), "(抬手)（回头）")
         self.assertEqual(action_only_text("没有括号"), "")

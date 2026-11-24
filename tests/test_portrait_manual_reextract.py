@@ -201,12 +201,13 @@ class ManualReextractWiringTest(unittest.TestCase):
         return ast.get_source_segment(src, node)
 
     def test_manual_dialog_uses_replace_and_new_description(self):
+        # t461u: 手动重新提取移到人物窗「提取肖像」（只这一位，同样走 _reextract_one）
         dlg = self._src("gui/picture_prompt_dialog.py")
-        run = dlg[dlg.index("def _run_portrait_extract"):dlg.index("def on_submit")]
-        self.assertIn('existing="replace"', run)
-        self.assertNotIn('existing="skip"', run)
-        self.assertIn("已有肖像也重新提取；满意就确定替换，不满意就忽略，保留原来的肖像。", dlg)
-        self.assertNotIn("提取还没有肖像的人物头部。已经有肖像的不改", dlg)
+        self.assertNotIn("def _run_portrait_extract", dlg)
+        self.assertNotIn("提取人物肖像", dlg.split("PICTURE_EDIT_MODES = (", 1)[1].split("\n)\n", 1)[0])
+        one = self._seg("utility/actor_portrait_extract.py", "extract_single_actor_portrait")
+        self.assertIn("_reextract_one(row, image", one)
+        self.assertNotIn('existing="skip"', one)
 
     def test_auto_flow_unchanged(self):
         step = self._seg("gui/workflow/wf_prompt_flows.py", "_run_picture_batch")

@@ -49,7 +49,7 @@ STATUS_LABEL = {
 DEFAULT_IMAGE_SLOT = "clip_image"
 
 EXTRACT_PROMPT_INTRO = (
-    "Extract a head-and-shoulders character portrait of ONLY the person described below "
+    "Extract a front-facing head-and-shoulders character portrait of ONLY the person described below "
     "from Image 1 (the scene picture), and only if that person is clearly present. "
     "Draw it in exactly the same art style as Image 1."
 )
@@ -249,8 +249,13 @@ def build_portrait_extract_prompt(actor: dict, style: str = "") -> str:
         "Rules:",
         "- Extract only if this exact person is clearly present in Image 1.",
         "- Do not invent a face, do not substitute another person, and do not guess from the text alone.",
-        "- Show the head and shoulders. Keep the same face, hair, age, gender presentation, and clothing as in the "
-        "scene, drawn the way Image 1 draws them (same art style, same character design).",
+        # t462u: 正面肖像，脸看得清楚；人是谁仍然只按场景图来
+        "- Frontal view: show the head and shoulders facing the camera, looking straight at the camera, with both "
+        "eyes and the whole face clearly visible and unobstructed (no hair, hands, objects, masks or shadows covering "
+        "the face; not a profile, three-quarter or back view).",
+        "- The identity comes from Image 1: keep the same face, hair, age, gender presentation, and clothing as in "
+        "the scene, drawn the way Image 1 draws them (same art style, same character design). If the person is "
+        "turned away or partly hidden in the scene, turn them to face the camera without changing who they are.",
         "- Use a plain, simple background in the same art style. No extra people, scenery, props, or text.",
         "- If the person is not clearly in the picture, do not produce a portrait.",
     ])
@@ -630,6 +635,59 @@ def _reextract_one(row, image, avatar_dir, style, generate, review, remove, port
             remove_portrait_files(row, avatar_dir, style, portrait_path, portrait_dest)
         return dict(row, status=STATUS_DELETED, dest="")
     return dict(row, status=STATUS_REPLACED if backups else STATUS_OK, dest=saved)
+
+
+def extract_single_actor_portrait(
+    scene,
+    actor,
+    avatar_dir: str = "",
+    *,
+    style: str = "",
+    generate=None,
+    review=None,
+    account: str = "",
+    portrait_path=None,
+    portrait_dest=None,
+) -> dict:
+    """t461u: 人物窗「提取肖像」：只给这一位（``actor`` = 行 dict 或 actor 文本）从这一场的 clip_image 调一次 Grok，
+    已有肖像也重新提取（同原来的手动提取 ``_reextract_one``：确认 = 换上，原来的改名 .bak；忽略 = 原来的保持）。
+    按身份（性别 / 年龄 / 民族 / 名字）对人，括号里的本场表现不算身份；讲员不提取；不用 Strata。
+    返回 {"source", "results", "reason", "grok_calls"}；reason：no_actor / host / no_scene_clip_image / ""。"""
+    out = {"source": "", "results": [], "reason": "", "grok_calls": 0}
+    row = dict(actor) if isinstance(actor, dict) else actor_ref_from_entry({"body": str(actor or ""), "role": "person"})
+    if not row or not row.get("body"):
+        out["reason"] = "no_actor"
+        return out
+    if (row.get("role") or "person") not in REVIEW_ROLES:
+        out["reason"] = "host"
+        return out
+    row["body"] = actor_identity(row.get("body") or "")
+    row.setdefault("role", "person")
+    row.setdefault("label", "人物")
+    row.setdefault("name", row["body"].split("/")[-1])
+    key = confirm_key(row)
+    for a in actors_from_scene(scene):  # 这一场 actor 栏里就是这个人：用那一行（带括号里的形象描述）
+        if (a.get("role") or "person") == "person" and confirm_key(dict(a, body=actor_identity(a.get("body") or ""))) == key:
+            row = dict(a, body=actor_identity(a.get("body") or ""))
+            break
+    row["key"] = key
+    if not row["body"]:
+        out["reason"] = "no_actor"
+        return out
+    image = scene.get(DEFAULT_IMAGE_SLOT) if isinstance(scene, dict) else ""
+    if not (isinstance(image, str) and image and os.path.isfile(image)):
+        out["reason"] = "no_scene_clip_image"
+        return out
+    image = os.path.abspath(image)
+    out["source"] = image
+    portrait_path = portrait_path or _default_portrait_path
+    portrait_dest = portrait_dest or _default_portrait_dest
+    generate = generate or (lambda img, act, pr: generate_portrait_with_grok(img, act, pr, account=account))
+    review = review or (lambda _actor, _path, _kind: REVIEW_OK)
+    out["grok_calls"] = 1
+    out["results"].append(_reextract_one(row, image, avatar_dir, style, generate, review, None,
+                                         portrait_path, portrait_dest))
+    return out
 
 
 def scan_scenes_for_portraits(

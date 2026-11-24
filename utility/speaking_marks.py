@@ -8,9 +8,10 @@ Lifecycle:
     text, never control syntax and never a self-talk mark.
   - ``<0.5>``-style decimal marks are pauses, never speaker ids.
 
-Self-talk is generation-time only: a scene is never split into two scenes
-because of ``<Ns>`` (t373u removed the old split-after-image path completely). At video time, ``<Ns>`` runs and manual
-``<s>`` marks become segments generated one by one (utility/video_segments.py).
+Self-talk is generation-time only: ``<Ns>`` marks inner speech (same person, mouth
+closed) and does not cut a scene into segments. A scene is never split into two
+scenes because of ``<Ns>``. At video time only a manual ``<s>`` (Ctrl+S) and a run of
+action-only turns become segments generated one by one (utility/video_segments.py).
 """
 from __future__ import annotations
 
@@ -156,19 +157,48 @@ def speaking_has_segment_marks(text: str) -> bool:
     return bool(SEGMENT_MARK_RE.search(str(text or "")))
 
 
-def speaking_segment_turns(text: str) -> list:
+def turn_is_action_only(turn) -> bool:
+    """这一段有圆括号动作、没有说出来的字。方括号里的音效 / 音乐不是人声，也不算纯动作。"""
+    raw = str(getattr(turn, "text", "") or "")
+    if not _ACTION_PAREN_RE.search(raw):
+        return False
+    t = _ACTION_PAREN_RE.sub(" ", raw)
+    t = _SFX_BRACKET_RE.sub(" ", t)
+    return not _has_spoken(t)
+
+
+_ACTION_PAREN_RE = re.compile(r"[（(]([^（()）]*)[）)]")
+_SFX_BRACKET_RE = re.compile(r"\[[^\[\]]*\]")
+
+
+def speaking_segment_turns(text: str, split_actions: bool = False) -> list:
     """t370u: speaking → segments (节), each a list of ``SpeechTurn``.
 
-    A new segment starts at every manual ``<s>`` mark and wherever self-talk
-    (``<Ns>``) starts or stops, so a run of ``<Ns>`` lines is its own segment.
+    A new segment starts at every manual ``<s>`` mark. ``<Ns>`` is inner speech
+    and stays in the same segment as the lines around it.
     One segment (or none) means the scene is generated in one go.
+
+    t457u: ``split_actions=True`` (MiniMax) — action-only turns (only
+    parentheses, no spoken words) are generated as their own short silent clip.
+
+    t463u: a run of consecutive action-only turns is ONE segment (never split
+    from each other), and it is split off only where it meets a speech turn
+    (speech, or speech plus action) in the same scene. A scene that is all
+    action-only turns stays one segment (manual ``<s>`` still cuts). Each turn
+    keeps its own ``<N>`` mark inside the segment.
     """
     groups: list = []
     for turn in parse_speaking_turns(text):
-        if groups and not turn.cut_before and bool(turn.monologue) == bool(groups[-1][-1].monologue):
-            groups[-1].append(turn)
-        else:
-            groups.append([turn])
+        act = bool(split_actions) and turn_is_action_only(turn)
+        if groups and not turn.cut_before:
+            prev_act = bool(split_actions) and turn_is_action_only(groups[-1][-1])
+            if act and prev_act:  # t463u: 连着的单独动作合成一节
+                groups[-1].append(turn)
+                continue
+            if not act and not prev_act:  # <Ns> 自言自语留在同一节，不单独拆场
+                groups[-1].append(turn)
+                continue
+        groups.append([turn])
     return groups
 
 
@@ -250,8 +280,8 @@ def segment_mark_insert(text: str, pos: int) -> tuple:
     return before_core + piece + after_core, len(before_core) + len(piece), ""
 
 
-def speaking_segment_count(text: str) -> int:
-    return len(speaking_segment_turns(text))
+def speaking_segment_count(text: str, split_actions: bool = False) -> int:
+    return len(speaking_segment_turns(text, split_actions))
 
 
 def split_speaking_turns(text: str) -> list:

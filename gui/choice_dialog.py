@@ -327,7 +327,11 @@ def ask_speaking_concise_review_dialog(
 
     ttk.Button(btn_bar, text="还原原文", command=reset_from_original).pack(side=tk.LEFT, padx=(0, 6))
     remix_buttons = []
-    for label, action in ((remix_label, remix_fn), *extra_remix_actions):
+    remix_pairs = []
+    if remix_fn is not None:
+        remix_pairs.append((remix_label, remix_fn))
+    remix_pairs.extend(extra_remix_actions or ())
+    for label, action in remix_pairs:
         button = ttk.Button(btn_bar, text=label)
         button.configure(command=lambda fn=action, btn=button, text=label: do_remix(fn, btn, text))
         button.pack(side=tk.LEFT, padx=(0, 6))

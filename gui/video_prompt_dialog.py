@@ -141,40 +141,23 @@ def ask_video_submit_confirm(
     ss_var = tk.StringVar(master=box, value=ss_key_to_lab.get(ss_key, ss_labels[0] if ss_labels else "(空)"))
     _row(1, "场景风格", ttk.Combobox(grid, textvariable=ss_var, values=ss_labels, state="readonly", width=42))
 
-    story_pairs = list(config_prompt.STORY_STYLE_CHOICES or [])
-    story_lab_to_key = {lab: key for key, lab in story_pairs}
-    story_key_to_lab = {key: lab for key, lab in story_pairs}
-    st0 = config_prompt.normalize_story_style(init.get("story_style")) or config_prompt.DEFAULT_STORY_STYLE
-    story_label_var = tk.StringVar(master=box, value=story_key_to_lab.get(st0, st0))
-    _row(
-        2,
-        "叙事风格",
-        ttk.Combobox(
-            grid,
-            textvariable=story_label_var,
-            values=[lab for _k, lab in story_pairs],
-            state="readonly",
-            width=42,
-        ),
-    )
-
     narr_opts = [""] + [x for x in config.narrator_person_options() if (x or "").strip()]
     nar0 = (init.get("narrator") or "").strip()
     if nar0 and nar0 not in narr_opts:
         narr_opts = narr_opts + [nar0]
     nar_var = tk.StringVar(master=box, value=nar0)
-    _row(3, "默认讲员", ttk.Combobox(grid, textvariable=nar_var, values=narr_opts, width=42))
+    _row(2, "默认讲员", ttk.Combobox(grid, textvariable=nar_var, values=narr_opts, width=42))
 
     regions = [""] + list(config_prompt.SETTING_PLACES.keys())
     reg0 = (init.get("region") or "").strip()
     if reg0 and reg0 not in regions:
         regions = regions + [reg0]
     reg_var = tk.StringVar(master=box, value=reg0 if reg0 in regions else "")
-    _row(4, "地域", ttk.Combobox(grid, textvariable=reg_var, values=regions, state="readonly", width=42))
+    _row(3, "地域", ttk.Combobox(grid, textvariable=reg_var, values=regions, state="readonly", width=42))
 
     era_var = tk.StringVar(master=box, value=(init.get("era") or "").strip())
     era_cb = ttk.Combobox(grid, textvariable=era_var, values=(), state="readonly", width=42)
-    _row(5, "时代", era_cb)
+    _row(4, "时代", era_cb)
 
     def _sync_eras(*_a):
         region = (reg_var.get() or "").strip()
@@ -208,13 +191,10 @@ def ask_video_submit_confirm(
             pass
 
     def _ok(_e=None):
-        lab = (story_label_var.get() or "").strip()
-        st_key = story_lab_to_key.get(lab) or config_prompt.normalize_story_style(lab)
         ss_lab = (ss_var.get() or "").strip()
         res["v"] = {
             "visual_style": config.match_visual_style(vs_var.get() or "") or (vs_var.get() or "").strip(),
             "scene_style": ss_lab_to_key.get(ss_lab, ""),
-            "story_style": st_key,
             "narrator": (nar_var.get() or "").strip(),
             "region": (reg_var.get() or "").strip(),
             "era": (era_var.get() or "").strip(),
@@ -394,33 +374,16 @@ def open_video_prompt_dialog(
     frame_var = tk.StringVar(value="one" if frame_fallback else saved_frame)
     bg_var = tk.StringVar(value=_pick("bg", config_prompt.VIDEO_FLOW_BACKGROUND_CHOICES, "none"))
     evolve_var = tk.StringVar(value=_pick("evolve", config_prompt.VIDEO_FLOW_EVOLVE_CHOICES, "keep"))
-    camera_var = tk.StringVar(value=_pick("camera", config_prompt.VIDEO_FLOW_CAMERA_CHOICES, "none"))
+    _saved_camera = str(_sv.get("camera") or "")
+    camera_var = tk.StringVar(value=config_prompt.normalize_video_camera(_saved_camera))
+    cut_var = tk.StringVar(value=config_prompt.normalize_video_transition(_sv.get("cut") or "", _saved_camera))
     motion_var = tk.StringVar(value="")
 
     from gui.slide_prompt_dialog import pack_narrative_choices, pack_scene_field_choices
 
     narrative_row = ttk.Frame(body)
     narrative_row.pack(anchor=tk.W, fill=tk.X, pady=(0, 8))
-    style_box = ttk.LabelFrame(narrative_row, text="叙事风格（= 故事风格）", padding=(8, 4))
-    style_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
-    for value, label in config_prompt.STORY_STYLE_CHOICES:
-        ttk.Radiobutton(style_box, text=label, value=value, variable=style_var,
-                        command=lambda key=value: on_story_style(key) if on_story_style else None).pack(anchor=tk.W)
-    # t334u: 叙事风格的说明不放在框里（框太高、把下面挤下去），放到这一行最右边单独一列（见下面运镜之后）
-    style_note = ttk.Label(narrative_row, foreground="#1f5fbf", wraplength=300, justify=tk.LEFT)
-
-    def _style_help(key):
-        return config_prompt.story_style_mode_text(key, bool(actor_var.get()))
-
-    def _on_style(*_a) -> None:
-        key = config_prompt.normalize_story_style(style_var.get()) or config_prompt.DEFAULT_STORY_STYLE
-        narrative_var.set(config_prompt.story_style_narrative(key))
-        style_note.config(text=_style_help(key))
-
-    style_var.trace_add("write", _on_style)
-    actor_var.trace_add("write", lambda *_a: style_note.config(
-        text=_style_help(style_var.get())))
-    style_note.config(text=_style_help(style_var.get()))
+    # 叙事风格在生成场景时已经写进人物和讲话，这里不再改。
     text_box = ttk.LabelFrame(narrative_row, text="说明文字", padding=(8, 4))
     text_box.pack(side=tk.LEFT, anchor=tk.N)
     for value, label in config_prompt.FLOW_CAPTION_CHOICES:
@@ -451,11 +414,13 @@ def open_video_prompt_dialog(
         evolve_buttons.append(btn)
 
     camera_box = ttk.LabelFrame(groups, text="运镜", padding=(8, 4))
-    camera_box.pack(side=tk.LEFT, anchor=tk.N)
+    camera_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
     for value, label in config_prompt.VIDEO_FLOW_CAMERA_CHOICES:
         ttk.Radiobutton(camera_box, text=label, value=value, variable=camera_var).pack(anchor=tk.W)
-    # t334u: 叙事风格说明 = 这一行最右边的一列（运镜右边），换风格 / 勾人物时照样更新
-    style_note.pack(side=tk.LEFT, anchor=tk.N, padx=(12, 0), pady=(6, 0))
+    cut_box = ttk.LabelFrame(groups, text="转场", padding=(8, 4))
+    cut_box.pack(side=tk.LEFT, anchor=tk.N)
+    for value, label in config_prompt.VIDEO_FLOW_TRANSITION_CHOICES:
+        ttk.Radiobutton(cut_box, text=label, value=value, variable=cut_var).pack(anchor=tk.W)
 
 
     def current_choice() -> dict:
@@ -478,6 +443,7 @@ def open_video_prompt_dialog(
             "bg": bg_var.get(),
             "evolve": evolve_var.get(),
             "camera": camera_var.get(),
+            "cut": cut_var.get(),
             "fyi_include": bool(fyi_include_var.get()),
             "backend": backend_var.get(),
             "audio_mode": audio_mode_var.get(),
@@ -503,7 +469,8 @@ def open_video_prompt_dialog(
             btn.configure(state=("normal" if keep_words else "disabled"))
         go.config(text="提交")
         base = (
-            "勾选的场景描述、讲话动作、人物会写进提示词。括号里是这个人的动作，不念出来；括号外才是说出来的话。"
+            "勾选的场景描述、讲话动作、人物会写进提示词。圆括号里是这个人的动作，不念出来；括号外才是说出来的话。"
+            "半角方括号里是环境声或音乐，也不念出来。"
             + ("尾帧选了，视频从首帧走到尾帧。" if two else "没选尾帧就只有首帧。")
             + "选 Grok / Gemini / MiniMax 后点提交。选择记在项目里。"
         )
@@ -526,7 +493,7 @@ def open_video_prompt_dialog(
         """t370u: 这一场讲话按 <Ns> / <s> 分成几节（1 = 不分）。
         t418u: MiniMax 没有讲话（讲话当故事内容 / 讲话没勾）不分节：选的长度最多 12 秒，一段就够。"""
         try:
-            mode = selected(style_var)
+            mode = (sc or {}).get("story_style") if isinstance(sc, dict) else ""
             if config_prompt.normalize_story_style(mode) == "story_act":
                 return 1
             if _cfg_mm.is_minimax(selected(backend_var)) and (selected(story_var) or not selected(speaking_var)):
@@ -537,9 +504,13 @@ def open_video_prompt_dialog(
         if not callable(fn) or not isinstance(sc, dict):
             return 1
         try:
-            return max(1, int(fn(sc) or 1))
+            return max(1, int(_seg_hook(fn, sc) or 1))
         except Exception:  # noqa: BLE001
             return 1
+
+    def _seg_hook(fn, sc):
+        """纯动作和说话留在同一场，不再把只有括号的几段拆成单独一场。只有手工 <s> 才分成多节。"""
+        return fn(sc)
 
     def _segmented_single() -> bool:
         if not (isinstance(episode, dict) and callable(open_manual)
@@ -564,8 +535,26 @@ def open_video_prompt_dialog(
         if not scenes:
             messagebox.showwarning("视频提示", "没有可用场景", parent=dlg)
             return
-        scene_mode = selected(style_var)
-        performance = config_prompt.normalize_story_style(scene_mode) == "story_act"
+        try:  # t467u: 承接场的首尾图还在后台增强：等它好了再用这两张图
+            from utility import bridge_enhance as _bridge_enh
+
+            _pending_bridge = len(scenes) == 1 and _bridge_enh.is_pending(scenes[0])
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 承接场增强状态没查到：{exc}")
+            _pending_bridge = False
+        if _pending_bridge:
+            if quiet:  # 全集 / 本集：过几秒再做这一场（批量等 deliver 回来）
+                print("⏳ 承接场首尾图还在增强，等它好了再做提示词…")
+                _episode_state["started"] = True
+                dlg.after(3000, lambda: on_go(backend, account, deliver=deliver, quiet=quiet))
+            else:
+                messagebox.showinfo("视频提示", "这一场是承接场，首尾两张图还在后台增强（通常一两分钟）。"
+                                    "好了会自动换上，请稍后再提交。", parent=dlg)
+            return
+        scene_mode = config_prompt.normalize_story_style(
+            (scenes[0].get("story_style") if scenes else "") or style_var.get()
+        ) or "story_speak"
+        performance = scene_mode == "story_act"
         performance_host = False
         if performance:
             scenes, performance_host = config_prompt.story_performance_video_scenes(
@@ -624,6 +613,8 @@ def open_video_prompt_dialog(
                 _speech_speed = 1.0
             _cap = str(scenes[0].get("caption") or scenes[0].get("title") or "").strip()
             print(f"⏱ 自动长度：{_cap[:20] or '这一场'} {_why}")
+        # 每一场都走上面的自动长度：最短约 5.17 秒（124 帧），最长约 13.67 秒（328 帧）。
+        # 不再把单独动作压成 4.5 秒短片。
         style = (_look.get("visual_style") or get_style() or "").strip()  # t235u
         if not style:
             style = (project_manager.LAST_VISUAL_STYLE or "").strip() or config.VISUAL_STYLE_OPTIONS[0]
@@ -639,6 +630,15 @@ def open_video_prompt_dialog(
         _last_token = "none" if batch_settings is not None else last_choice()
         if batch_settings is not None:
             _last_token = batch_settings.get("last_frame") or "none"
+            try:  # t464u: 批量里承接场也用本场末做尾帧（从首帧走到尾帧）
+                from utility.scene_clone import is_bridge_scene as _is_bridge_b
+
+                _raw0 = [s for s in (get_scenes() or []) if isinstance(s, dict)]
+                if (_last_token == "none" and len(_raw0) == 1 and _is_bridge_b(_raw0[0])
+                        and _frame_path("current:clip_image_last")):
+                    _last_token = "current:clip_image_last"
+            except Exception as exc:  # noqa: BLE001
+                print(f"⚠️ 承接场尾帧没有接上：{exc}")
         _last_path = _frame_path(_last_token)
         frames = "two" if _last_path else ("one" if performance else "one")
         target_style = ", ".join(filter(None, (style, config_prompt.scene_style_short(_look.get("scene_style")))))
@@ -663,6 +663,7 @@ def open_video_prompt_dialog(
                     evolve=selected(evolve_var),
                     visual_style=style,
                     camera=selected(camera_var),
+                    cut=selected(cut_var),
                     text=selected(text_var),
                     duration=_dur,
                     fyi=fyi_now,
@@ -677,6 +678,7 @@ def open_video_prompt_dialog(
                     language=language or "",
                     host_narrator=_host,
                     camera=selected(camera_var),
+                    cut=selected(cut_var),
                     motion=selected(motion_var),
                     narrative=config_prompt.story_style_narrative(scene_mode),
                     story_style=scene_mode,
@@ -809,7 +811,6 @@ def open_video_prompt_dialog(
                 from utility import sd_image_processor as _sdp
 
                 _secs = float(_sdp.minimax_submit_seconds(_dur))
-
                 if _amode in ("talk", "sing"):
                     _secs = _sdp.minimax_audio_video_seconds(_sdp.h3_audio_seconds(get_image("clip_audio") or ""))
             except Exception as exc:  # noqa: BLE001
@@ -820,7 +821,8 @@ def open_video_prompt_dialog(
             _h3_args = dict(
                 frames=frames, transition=_tr, style=style, style_evolution=timing,
                 region=bg_region if _bg_on else "", era=bg_era if _bg_on else "",
-                language=language or "", camera=selected(camera_var), audio_mode=_amode, start_image=_start,
+                language=language or "", camera=selected(camera_var), cut=selected(cut_var),
+                audio_mode=_amode, start_image=_start,
                 seconds=_secs, use_visual=bool(selected(visual_var)), use_speaking=use_sp,
                 speaking_as_story=story_on,  # t416u
                 fyi=fyi_now,
@@ -839,6 +841,7 @@ def open_video_prompt_dialog(
                 if _pres["refs"] or _args.get("frames") == "two":
                     p = config_prompt.h3_portrait_reference_block(
                         _pres["refs"], has_last=(_args.get("frames") == "two"),
+                        spoken=config_prompt.VIDEO_NO_VOICE_RULE not in p,  # t467u
                     ) + "\n\n" + p
                 return p
 
@@ -881,7 +884,8 @@ def open_video_prompt_dialog(
                 from prompt_profiles.h3 import build_h3_prompt as _pp_build
 
                 _pp_ctx = make_h3_context(
-                    _pp_profile, scenes, style=style, camera=selected(camera_var), text=selected(text_var), start_image=_start,
+                    _pp_profile, scenes, style=style, camera=selected(camera_var), cut=selected(cut_var),
+                    text=selected(text_var), start_image=_start,
                     use_visual=bool(selected(visual_var)), story_on=story_on,
                     fyi=fyi_now, use_actor=_use_actor,
                     region=bg_region if _bg_on else "", era=bg_era if _bg_on else "",
@@ -988,11 +992,15 @@ def open_video_prompt_dialog(
             except Exception as exc:  # noqa: BLE001
                 print(f"⚠️ 提示词记录没写成：{exc}")
 
+        # t458u: 第一条（绝对优先）按对话框「转场」选择写；MiniMax 没有翻书 / 叠化演进，不写那句例外
+        _shot_kw = dict(cut=selected(cut_var),
+                        evolve=selected(evolve_var) if (frames != "two" and not _cfg_mm.is_minimax(backend)) else "keep")
+        prompt = config_prompt.ensure_video_no_subtitle_first_line(prompt, **_shot_kw)
         _episode_state["started"] = True
         _need_presence = bool(not performance and _pres is not None and _pres["refs"])  # t392u: 参考图工作流有肖像 → 先看谁在场景图里
         _polish_on = bool(selected(polish_var))
         if not _polish_on and not _need_presence:
-            final = config_prompt.ensure_video_no_subtitle_first_line(prompt)
+            final = config_prompt.ensure_video_no_subtitle_first_line(prompt, **_shot_kw)
             _log_prompt(prompt, final, "没用 Strata")
             _deliver(final)
             return
@@ -1069,7 +1077,7 @@ def open_video_prompt_dialog(
             if timing and timing not in final:
                 final = box.get("pre") or prompt
                 why = "Strata 改动了画风演进时序，使用原提示词"
-            final = config_prompt.ensure_video_no_subtitle_first_line(_with_actor_actions(final))
+            final = config_prompt.ensure_video_no_subtitle_first_line(_with_actor_actions(final), **_shot_kw)
             print(f"视频提示：{why}")
             _log_prompt(box.get("pre") or prompt, final, why)
             _deliver(final)
@@ -1130,14 +1138,6 @@ def open_video_prompt_dialog(
             return False
         _look.update(edited)
         bg_include_var.set(bool(edited.get("background", True)))
-        st = config_prompt.normalize_story_style(edited.get("story_style"))
-        if st:
-            style_var.set(st)
-            if on_story_style is not None:
-                try:
-                    on_story_style(st)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"⚠️ 叙事风格没有同步：{exc}")
         if callable(apply_look):
             try:
                 apply_look(dict(_look))
@@ -1165,11 +1165,19 @@ def open_video_prompt_dialog(
     )
     _LAST_CHOICES = (
         ("none", "不选"),
+        ("current:clip_image", "本场起始"),
+        ("current:zero_image", "本场 Zero"),
         ("current:clip_image_last", "本场末"),
         ("current:zero_image_last", "本场 Zero 末"),
         ("next:clip_image", "下场起始"),
         ("next:zero_image", "下场 Zero"),
     )
+    _LAST_WHEN_CURRENT = {
+        "none", "current:clip_image_last", "current:zero_image_last", "next:clip_image", "next:zero_image",
+    }
+    _LAST_WHEN_PREV = {
+        "none", "current:clip_image", "current:zero_image", "current:clip_image_last", "current:zero_image_last",
+    }
 
     def _frame_path(token: str) -> str:
         import os
@@ -1201,6 +1209,17 @@ def open_video_prompt_dialog(
         _saved_last = "current:clip_image_last"
     else:
         _saved_last = "none"
+    # t464u: 承接场（另加一场，承接上一场 / 下一场）：首帧 = 本场起始（起点那场的结束图），
+    # 尾帧 = 本场末（终点那场的起始图），视频从首帧走到尾帧。
+    try:
+        from utility.scene_clone import is_bridge_scene as _is_bridge
+
+        _scs0 = [s for s in (get_scenes() or []) if isinstance(s, dict)]
+        if (len(_scs0) == 1 and _is_bridge(_scs0[0]) and _frame_path("current:clip_image")
+                and _frame_path("current:clip_image_last")):
+            _saved_first, _saved_last = "current:clip_image", "current:clip_image_last"
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ 承接场首尾帧没有预选：{exc}")
     _first_box, first_choice, first_to_save = pack_labeled_image_choice(
         actions, _frame_path, _FIRST_CHOICES, title="交给 LLM 的首帧", initial=_saved_first,
     )
@@ -1208,14 +1227,36 @@ def open_video_prompt_dialog(
         actions, _frame_path, _LAST_CHOICES, title="交给 LLM 的尾帧", initial=_saved_last,
     )
 
+    def _sync_last_for_first(*_a) -> None:
+        """首帧是本场开头时，尾帧用本场末和下一场。首帧是上场末时，尾帧只用本场四张。"""
+        allowed = _LAST_WHEN_PREV if str(first_choice()).startswith("prev:") else _LAST_WHEN_CURRENT
+        if last_choice() not in allowed:
+            _last_box._choice_var.set("none")
+        rows = getattr(_last_box, "_rows", {})
+        file_ok = getattr(_last_box, "_file_ok", {})
+        for key, _label in _LAST_CHOICES:
+            row = rows.get(key)
+            if row is None:
+                continue
+            show = key in allowed and bool(file_ok.get(key))
+            if show:
+                row.pack(anchor=tk.W, fill=tk.X)
+            else:
+                row.pack_forget()
+
+    _first_box._choice_var.trace_add("write", _sync_last_for_first)
+    _sync_last_for_first()
+
     def image_to_save() -> str:
         token = first_choice()
         return token.split(":", 1)[1] if token.startswith("current:") else token
 
     def chosen_image() -> str:
         return first_choice()
-    length_box = ttk.LabelFrame(actions, text="长度", padding=(8, 4))
-    length_box.pack(side=tk.LEFT, anchor=tk.S, padx=(8, 0))
+    gen_col = ttk.Frame(actions)
+    gen_col.pack(side=tk.LEFT, anchor=tk.N, padx=(8, 0))
+    length_box = ttk.LabelFrame(gen_col, text="长度", padding=(8, 4))
+    length_box.pack(side=tk.TOP, anchor=tk.W, fill=tk.X)
     length_radios = []
     # t200u/t178u: Grok / Gemini 6/10/15 秒；MiniMax 6/9/12 秒（换后端时就地改字和值，6↔6、10↔9；旧 7→6、15↔12）
     _LEN_STD = ("6s", "10s", "15s")
@@ -1241,11 +1282,18 @@ def open_video_prompt_dialog(
         _last_submit = dict(_cfg_prefs.load_yt_tools_prefs().get("video_submit_choice") or {})
     except Exception:  # noqa: BLE001
         _last_submit = {}
-    _backends = ("grok", "gemini") + tuple(k for k, _l in _cfg_prefs.minimax_backend_options())
+    _mm_single = next(iter(_cfg_prefs.MINIMAX_VARIANTS))
+    _backends = ("grok", "gemini", _mm_single, _cfg_prefs.MINIMAX_DUAL_KEY)
 
-    def _norm_backend(b):  # t188u: 旧的「minimax」→ MiniMax 5070
+    def _norm_backend(b):
+        """单机只用第一台。旧的第二台选项也归到单机。双机保持双机。"""
         b = str(b or "").strip().lower()
-        return _cfg_prefs.minimax_variant_key(b) or b
+        key = _cfg_prefs.minimax_variant_key(b) or b
+        if key == _cfg_prefs.MINIMAX_DUAL_KEY:
+            return key
+        if key in _cfg_prefs.MINIMAX_VARIANTS:
+            return _mm_single
+        return key
 
     _saved_backend = _norm_backend(_sv.get("backend"))
     if _saved_backend not in _backends:
@@ -1253,9 +1301,14 @@ def open_video_prompt_dialog(
     backend_var = tk.StringVar(master=dlg, value=_saved_backend if _saved_backend in _backends else "grok")
     _has_audio = bool(get_image("clip_audio")) if get_image is not None else False
     audio_mode_var = tk.StringVar(master=dlg, value=_sv.get("audio_mode") if _sv.get("audio_mode") in ("none", "talk", "sing") else "none")  # t202u: 默认不加；选了记在项目 video_prompt
-    backend_box = ttk.LabelFrame(actions, text="生成", padding=(8, 4))
-    backend_box.pack(side=tk.LEFT, anchor=tk.S, padx=(8, 0))
-    for value, label in (("grok", "Grok"), ("gemini", "Gemini")) + _cfg_prefs.minimax_backend_options():
+    backend_box = ttk.LabelFrame(gen_col, text="生成", padding=(8, 4))
+    backend_box.pack(side=tk.TOP, anchor=tk.W, fill=tk.X, pady=(6, 0))
+    for value, label in (
+        ("grok", "Grok"),
+        ("gemini", "Gemini"),
+        (_mm_single, "MiniMax 单机"),
+        (_cfg_prefs.MINIMAX_DUAL_KEY, "MiniMax 双机"),
+    ):
         ttk.Radiobutton(backend_box, text=label, value=value, variable=backend_var).pack(anchor=tk.W)
     # t216u/t395u: MiniMax 工作流：参考图·8步快速（FastH3，默认）/ 参考图·Pika 6步（备选），记在项目 video_prompt；
     # 原工作流和完整参考图工作流太慢已去掉，旧项目记的 i2v / r2v 换成 8 步快速
@@ -1314,19 +1367,21 @@ def open_video_prompt_dialog(
             for rb in length_radios[:3]:
                 rb.pack_forget()
             length_radios[3].configure(text="自动（范围）")
+            if not length_radios[3].winfo_manager():
+                length_radios[3].pack(anchor=tk.W, before=auto_info_lbl)
             if duration_var.get() != "auto":
                 duration_var.set("auto")
         else:
+            length_radios[3].pack_forget()
             for rb, v in zip(length_radios[:3], _LEN_STD):
                 rb.configure(value=v, text=v[:-1] + "秒")
                 if not rb.winfo_ismapped():
-                    rb.pack(anchor=tk.W, before=length_radios[3])
-            length_radios[3].configure(text="自动")
-            _cur = {"7s": "6s", "13s": "12s", "9s": "10s", "12s": "15s"}.get(duration_var.get(), duration_var.get())
-            if _cur not in _LEN_STD and _cur != "auto":
-                duration_var.set("auto")
-            elif _cur in _LEN_STD:
-                duration_var.set(_cur)
+                    rb.pack(anchor=tk.W, before=auto_info_lbl)
+            _cur = {"7s": "6s", "13s": "12s", "9s": "10s", "12s": "15s", "auto": "10s"}.get(
+                duration_var.get(), duration_var.get())
+            if _cur not in _LEN_STD:
+                _cur = "10s"
+            duration_var.set(_cur)
         for rb in h3_wf_radios:  # t216u: 只有 MiniMax 能选工作流
             rb.state(["!disabled"] if mm else ["disabled"])
         _story = bool(story_var.get())  # t416u: 讲话当故事内容时场景音频灰掉（选的值照样记着，提交时不加）
@@ -1336,12 +1391,10 @@ def open_video_prompt_dialog(
         for rb in length_radios:  # 带音频时长度跟音频走
             rb.state(["disabled"] if with_audio else ["!disabled"])
         if fixed:  # t418u
-            try:
-                frames = {v: _sdp_wf.minimax_h3_frames(_sdp_wf.minimax_submit_seconds(v)) for v, _l in MINIMAX_FIXED_LENGTHS}
-                auto_info_lbl.config(text="没有讲话：MiniMax 长度要选（不自动）\n"
-                                          + "，".join(f"{v[:-1]}秒={frames[v]}帧" for v, _l in MINIMAX_FIXED_LENGTHS))
-            except Exception:  # noqa: BLE001
-                auto_info_lbl.config(text="没有讲话：MiniMax 长度要选（不自动）")
+            auto_info_lbl.config(text="没有讲话，要选长度\n6秒 / 9秒 / 12秒")
+            return
+        if not mm:
+            auto_info_lbl.config(text="")
             return
         _refresh_auto_info(mm, with_audio)
 
@@ -1349,17 +1402,14 @@ def open_video_prompt_dialog(
         """「自动」现在会选什么（和提交、导入同一个函数）。"""
         try:
             if with_audio:
-                auto_info_lbl.config(text="自动: 跟场景音频，不说快\n范围 4.46–12.25秒（107–294帧）")
+                auto_info_lbl.config(text="跟场景音频\n4.46–13.67秒")
                 return
             scs = [s for s in (get_scenes() or []) if isinstance(s, dict)]
             sp = " ".join(str(s.get("speak_action") or "") for s in scs)
             tl = config_prompt.h3_speaker_timeline(scs[0]) if len(scs) == 1 else []
-            if mm:
-                L, s, _n, _w = config_prompt.auto_minimax_dynamic_choice(sp, tl[-1][1] if tl else None)
-                auto_info_lbl.config(text=config_prompt.auto_info_text(L, s) + "\n范围 5.17–12.25秒（124–294帧）")
-            else:
-                L, s, _n, _w = config_prompt.auto_length_speed_choice(sp, _LEN_STD, tl[-1][1] if tl else None)
-                auto_info_lbl.config(text=config_prompt.auto_info_text(L, s))
+            L, s, _n, _w = config_prompt.auto_minimax_dynamic_choice(sp, tl[-1][1] if tl else None)
+            pace = f"说快 {1 / float(s):.2f} 倍" if float(s) < 0.9995 else "原速"
+            auto_info_lbl.config(text=f"{config_prompt.auto_info_text(L, 1.0).replace('自动: ', '')}\n{pace}")
         except Exception as exc:  # noqa: BLE001
             auto_info_lbl.config(text="")
             print(f"⚠️ 自动长度预览失败：{exc}")
@@ -1429,9 +1479,9 @@ def open_video_prompt_dialog(
         account = ""
         _segs = [_seg_count(s) for s in todo]
         _seg_scenes = sum(1 for c in _segs if c > 1)
-        # 分节要一节接一节（后一节用前一节末帧）。双机时这一场的几节钉在同一台，下一场才换机器。
+        # 分节要一节接一节（后一节用前一节末帧）。双机：不同场轮流分到两台同时做；同一场的几节钉在这一场分到的那一台。
         _dual = (backend == _cfg_prefs.MINIMAX_DUAL_KEY and callable(episode.get("generate"))
-                 and not single and not _seg_scenes)
+                 and not single)
         if single:
             _ep_note = (f"这一场的讲话按 <Ns> / <s> 分成 {_segs[0]} 节，一节一节生成：每节做完插成前面一场，"
                         + ("末帧不增强，直接作为下一节的起始图。" if enhance_var.get() == "none" else
@@ -1440,7 +1490,7 @@ def open_video_prompt_dialog(
         else:
             _ep_note = (
                 f"将用以上选项生成第 {k_no}–{m_no} 场的视频，共 {n} 场。"
-                + (" MiniMax 双机：5070Ti 和 5060 固定轮流，一场一台，两台同时做各自分到的场。" if _dual
+                + (" MiniMax 双机：不同场轮流分到两台，两台同时做。一场一开始生成，下一场就交给另一台。" if _dual
                    else " 一场做完、下载好再提交下一场。")
                 + (f" 其中 {_seg_scenes} 场的讲话要分节（<Ns> / <s>），一节一节生成，这几节留在这一场分到的那一台，末帧"
                    + ("不增强直接" if enhance_var.get() == "none"
@@ -1459,22 +1509,14 @@ def open_video_prompt_dialog(
                 return
             account = picked[1]
         remember()
-        if not single and callable(episode.get("apply_story_style")):
-            try:
-                episode["apply_story_style"](todo, style_var.get())
-            except Exception as exc:
-                messagebox.showerror(_title, f"无法保存本集叙事风格：{exc}", parent=dlg)
-                return
         controls = (
             style_var, visual_var, speaking_var, story_var, actor_var, duration_var, mm_fixed_var,
             audio_mode_var, backend_var, bg_include_var, frame_var, evolve_var, override_var,
-            camera_var, text_var, bg_var, motion_var, h3_wf_var, polish_var, fyi_include_var, enhance_var,
+            camera_var, cut_var, text_var, bg_var, motion_var, h3_wf_var, polish_var, fyi_include_var, enhance_var,
         )
         batch_settings = {str(var): var.get() for var in controls}
         batch_settings.update(fyi=get_fyi_text(), image=chosen_image(), first_frame=first_choice(), last_frame=last_choice())
         _segs = [_seg_count(scene) for scene in todo]
-        _dual = (backend == _cfg_prefs.MINIMAX_DUAL_KEY and callable(episode.get("generate"))
-                 and not single and all(count == 1 for count in _segs))
         state = {"stop": False, "ok": 0, "files": [], "done": False, "parts": 0, "seg": {}}
         prog = tk.Toplevel(parent)
         prog.title(f"{_title} · {_segs[0]} 节" if single else f"全集提交 · {n} 场")
@@ -1550,7 +1592,9 @@ def open_video_prompt_dialog(
                 try:
                     from utility import minimax_dual as _mmd
 
-                    _hold_server["key"] = _mmd.pick_dual_server()
+                    if not state.get("server"):
+                        state["server"] = _mmd.pick_dual_server()
+                    _hold_server["key"] = state["server"]
                 except Exception as exc:  # noqa: BLE001
                     _hold_server["key"] = ""
                     finish(f"MiniMax 双机：{exc}", False)
@@ -1571,7 +1615,7 @@ def open_video_prompt_dialog(
             if (_seg_count(target) > 1 and callable(episode.get("split"))
                     and callable(episode.get("import"))):
                 try:
-                    tok = episode["split"](target)
+                    tok = _seg_hook(episode["split"], target)  # t457u
                 except Exception as exc:  # noqa: BLE001
                     finish(f"{label}：分节失败（{exc}），已停止。前面完成 {state['ok']} 场。", False)
                     return
@@ -1675,8 +1719,8 @@ def open_video_prompt_dialog(
                 _chained("", False, str(exc))
 
         def run_dual() -> None:
-            """MiniMax 双机全集：场面按 5070Ti / 5060 固定轮流分好。
-            主线程一场一场准备提示词；每台工人只做分给自己的场。导入回主线程一场一场做。"""
+            """MiniMax 双机全集：不同场按 5070Ti / 5060 固定轮流，两台同时做。
+            一场里拆开的几节算这一场，留在分到的那一台按顺序接末帧，这台不接别的场。"""
             _hold_server["key"] = ""
             import queue as _queue
             import threading as _th
@@ -1709,7 +1753,174 @@ def open_video_prompt_dialog(
                 if not state["done"]:
                     dlg.after(150, pump)
 
+            holder = {"runner": None, "up": None, "last": None}
+
+            def _release_next(job) -> None:
+                """这一场已经交给它的机器之后，主线程接着准备下一场（另一台可以马上开工）。"""
+                if job.get("next_started"):
+                    return
+                job["next_started"] = True
+                runner = holder.get("runner")
+                if runner is None:
+                    return
+                dlg.after(0, lambda j=job, r=runner: prep(j["i"] + 1, r, holder["up"], holder["last"]))
+
+            def _undo_job(job) -> None:
+                sg = job.get("sg") or {}
+                tok = sg.get("token")
+                if not tok:
+                    return
+                sg["token"] = None
+                undo = episode.get("unsplit")
+                if not callable(undo):
+                    return
+                try:
+                    undo(tok)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"⚠️ 分节退回失败：{exc}")
+
+            def _arm_split(job, slot, ev) -> None:
+                """主线程：这一场的下一节拆出来并做好提示词。提示词一开始做，就去准备下一场。"""
+                sg = job["sg"]
+                target = job["scene"]
+                work = target
+                sg["token"] = None
+                if sg["total"] > 1:
+                    job["label"] = f"第{k_no + job['i']}场 · 第{sg['part'] + 1}/{sg['total']}节"
+                _hold_server["key"] = job["server"]
+                armed = {"set": False}
+
+                def _wake(err: str = "") -> None:
+                    if armed["set"]:
+                        return
+                    if err:
+                        slot["err"] = err
+                    armed["set"] = True
+                    ev.set()
+
+                try:
+                    episode["select"](target)
+                    if sg["total"] > 1 and callable(episode.get("split")):
+                        tok = _seg_hook(episode["split"], target)  # t457u
+                        if tok:
+                            sg["token"] = tok
+                            work = tok["clone"]
+                            episode["select"](work)
+                except Exception as exc:  # noqa: BLE001
+                    _undo_job(job)
+                    _wake(f"{job['label']}：分节失败（{exc}）")
+                    _release_next(job)
+                    return
+                _episode_state["started"] = False
+
+                def _one(final_prompt, images, extra) -> None:
+                    slot.update(prompt=final_prompt, images=list(images or []),
+                                extra=dict(extra or {}), work=work)
+                    _wake()
+
+                _seg_start["path"] = sg.get("start") or ""
+                try:
+                    on_go(backend, "", deliver=_one, quiet=True)
+                except Exception as exc:  # noqa: BLE001
+                    _seg_start["path"] = ""
+                    _wake(f"{job['label']}：提示词出错（{exc}）")
+                    _release_next(job)
+                    return
+                _seg_start["path"] = ""
+                if not _episode_state["started"]:
+                    _wake(f"{job['label']}：提示词没有做出来")
+                _release_next(job)
+
+            def _after_split_part(job, path, work, slot, ev) -> None:
+                """主线程：这一节导入。还有下一节就接末帧，再做下一节的提示词。"""
+                sg = job["sg"]
+
+                def _fail(msg: str) -> None:
+                    _undo_job(job)
+                    slot["err"] = msg
+                    ev.set()
+
+                def _imported(ok: bool, why: str = "") -> None:
+                    if not ok:
+                        _fail(f"{job['label']}：导入失败（{why}）")
+                        return
+                    tok = sg.get("token")
+                    if not tok:
+                        state["ok"] += 1
+                        slot["done"] = True
+                        job["result_msg"] = "已导入" if sg["total"] <= 1 else f"已导入（{sg['total']} 节，都在这台）"
+                        ev.set()
+                        return
+                    sg["token"] = None
+                    state["parts"] += 1
+                    if state["stop"]:
+                        slot["done"] = True
+                        job["result_msg"] = f"已停止：做到第 {sg['part'] + 1} 节，剩下的还在原场景"
+                        ev.set()
+                        return
+                    _enh = _vs_enh.normalize_last_frame_enhance(selected(enhance_var))
+                    style_now = (_look.get("visual_style") or get_style() or "").strip()
+                    _enh_account = (account or _last_submit.get("account") or "") if _enh == "grok" else ""
+
+                    def _chained(frame, enhanced, note) -> None:
+                        if not enhanced and _enh != "none":
+                            print(f"⚠️ 分节：{job['label']} 末帧没有提高分辨率（{note}），用原末帧接下一节")
+                        sg["part"] += 1
+                        sg["start"] = frame or str((tok.get("scene") or {}).get("zero_image_last") or "")
+                        log(f"{job['label']}：这一节好了，接着在 {_mmd.server_label(job['server'])} 做下一节")
+                        _arm_split(job, slot, ev)
+
+                    chain = episode.get("chain")
+                    if not callable(chain):
+                        _chained("", False, "没有接末帧的功能")
+                        return
+                    try:
+                        chain(tok, style_now, lambda m: print(f"🎞️ 分节末帧提高分辨率：{m}"),
+                              lambda p, e, nt: dlg.after(0, lambda: _chained(p, e, nt)),
+                              enhance=_enh, account=_enh_account)
+                    except Exception as exc:  # noqa: BLE001
+                        _chained("", False, str(exc))
+
+                try:
+                    holder["runner"]._import({"label": job["label"], "scene": work}, path, _imported)
+                except Exception as exc:  # noqa: BLE001
+                    _fail(f"{job['label']}：自动导入出错（{exc}）")
+
+            def _gen_split(job, key, status):
+                """这一场的每一节都在 key 这台按顺序做完。工人占着这台，不接下一场。"""
+                ev = threading.Event()
+                slot = {}
+                post(lambda j=job, s=slot, e=ev: _arm_split(j, s, e))
+                if not ev.wait(1800):
+                    if not job.get("next_started"):
+                        post(lambda: _release_next(job))
+                    raise TimeoutError(f"{job['label']}：分节提示词超时")
+                while True:
+                    if slot.get("err"):
+                        raise RuntimeError(slot["err"])
+                    work = slot.get("work")
+                    try:
+                        path = episode["generate"](slot["prompt"], slot["images"], slot["extra"], key, status)
+                    except Exception:
+                        post(lambda j=job: _undo_job(j))
+                        raise
+                    if not (path and os.path.isfile(str(path))):
+                        post(lambda j=job: _undo_job(j))
+                        raise RuntimeError(f"{job['label']}：没有拿到视频文件")
+                    ev = threading.Event()
+                    slot = {}
+                    post(lambda p=path, w=work, s=slot, e=ev: _after_split_part(job, p, w, s, e))
+                    if not ev.wait(1800):
+                        raise TimeoutError(f"{job['label']}：分节导入超时")
+                    if slot.get("err"):
+                        raise RuntimeError(slot["err"])
+                    if slot.get("done"):
+                        job["imported"] = True
+                        return path
+
             def gen(job, key, status):
+                if job.get("split"):
+                    return _gen_split(job, key, status)
                 return episode["generate"](job["prompt"], job["images"], job["extra"], key, status)
 
             def imp(scene, path, cb):
@@ -1720,6 +1931,7 @@ def open_video_prompt_dialog(
                 if state["done"]:
                     return
                 state["done"] = True
+                _hold_server["key"] = ""
                 ok_n = sum(1 for r in results if r.get("ok"))
                 rows = [f"{r['label']} · {r.get('server') or '—'} · " + ("✅ " if r.get("ok") else "❌ ") + str(r.get("msg") or "")
                         for r in results]
@@ -1762,6 +1974,9 @@ def open_video_prompt_dialog(
                     last = ""
                 log("固定轮流，第一场分到 " + _mmd.server_label(_mmd.rotate_key(up, last, 0)))
                 runner = _mmd.DualRunner(up, gen, post, imp, log, done, should_stop=lambda: state["stop"])
+                holder["runner"] = runner
+                holder["up"] = up
+                holder["last"] = last
                 runner.start()
                 prep(0, runner, up, last)
 
@@ -1771,6 +1986,19 @@ def open_video_prompt_dialog(
                     return
                 label = f"第{k_no + i}场"
                 key = _mmd.rotate_key(up, last, i)
+                cnt = _seg_count(todo[i])
+                if cnt > 1 and callable(episode.get("split")) and callable(episode.get("import")):
+                    # 一场拆开的几节是一个任务：工人占着这台按顺序做完，下一场已经分给另一台。
+                    job = {
+                        "i": i, "label": label, "scene": todo[i], "server": key,
+                        "split": True, "no_retry": True,
+                        "sg": {"part": 0, "total": cnt, "token": None, "start": ""},
+                    }
+                    job["on_skip"] = lambda j=job: _release_next(j)
+                    _mmd.remember_last(key)
+                    log(f"{label}：讲话要分 {cnt} 节，都交给 {_mmd.server_label(key)}，一节接一节")
+                    runner.add(job)
+                    return
                 job = {"i": i, "label": label, "scene": todo[i], "server": key}
                 _mmd.remember_last(key)
                 log(f"{label}：准备提示词，分到 {_mmd.server_label(key)}…")
@@ -1819,8 +2047,8 @@ def open_video_prompt_dialog(
         ep_btn.pack(side=tk.TOP, fill=tk.X, pady=(6, 0))
     audio_note = ttk.Label(
         advanced,
-        text="场景音频只有 MiniMax 能用。作为说话或作为唱歌时，长度跟音频；超过 12.25 秒会分段再接上。不加音频时按说出来的话算长度，一场一段。"
-        "两台机器轮流做不同的场，同一场拆开的几段留在同一台。"
+        text="场景音频只有 MiniMax 能用。作为说话或作为唱歌时，长度跟音频；超过 13.67 秒会分段再接上。不加音频时按说出来的话算长度，一场一段。"
+        "双机：不同场轮流分到两台，两台同时做。同一场拆开的几节留在分到的那一台，按顺序接末帧。"
         "分节时上一节的末帧按「尾帧增强」接到下一节。"
         "Grok / Gemini 不送场景音频。"
         + ("" if _has_audio else "这一场没有音频。"),
@@ -1840,7 +2068,7 @@ def open_video_prompt_dialog(
     refresh_choices()
     # t163u: 每个单选 / 勾选一改就记到项目 video_prompt（下次、换场景打开都保持）
     for _v in (duration_var, mm_fixed_var, text_var, visual_var, speaking_var, story_var, actor_var, override_var, frame_var, bg_var,
-               evolve_var, camera_var, fyi_include_var, bg_include_var, backend_var, audio_mode_var, polish_var):
+               evolve_var, camera_var, cut_var, fyi_include_var, bg_include_var, backend_var, audio_mode_var, polish_var):
         _v.trace_add("write", lambda *_a: remember())
     # t203u: 交给 LLM 的图、注意 / FYI 文字也是一改就记（原来只在关窗 / 提交时记）
     for _box in (_first_box, _last_box):

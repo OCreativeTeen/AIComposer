@@ -318,22 +318,23 @@ class ActorPortraitReviewTest(unittest.TestCase):
     def test_prompt_and_no_strata_anywhere(self):
         prompt = build_portrait_extract_prompt(self.woman)
         for bit in ("Gender: woman", "Age: mature", "Nationality/ethnicity: chinese", "林氏", "青衫，低头，发髻",
-                    "clearly present", "Do not invent", "simple background in the same art style"):
+                    "clearly present", "Do not invent", "simple background in the same art style",
+                    "front-facing", "looking straight at the camera", "unobstructed", "identity comes from Image 1"):
             self.assertIn(bit, prompt)
         mod = Path(ROOT, "utility/actor_portrait_extract.py").read_text(encoding="utf-8")
         for gone in ("verify_portrait_with_strata", "VERIFY_SYSTEM", "MIN_VERIFY_CONFIDENCE", "parse_verify_json",
                      "verdict_accepts", "visual_remix", "STATUS_REJECTED", "def extract_actor_portraits"):
             self.assertNotIn(gone, mod)
+        # t461u: 手动提取移到人物窗「提取肖像」（只这一位）；图片修改里没有「提取人物肖像」了
         dlg = Path(ROOT, "gui/picture_prompt_dialog.py").read_text(encoding="utf-8")
-        run = dlg[dlg.index("def _run_portrait_extract"):dlg.index("def on_submit")]
+        self.assertNotIn("def _run_portrait_extract", dlg)
+        self.assertNotIn('("portrait", "提取人物肖像"', dlg)
+        act = Path(ROOT, "gui/workflow/wf_actors.py").read_text(encoding="utf-8")
+        run = act[act.index("def extract_portrait()"):act.index("def paste(")]
         self.assertNotIn("verify", run)
-        self.assertIn("selected_scene_image(scene)", run)
-        self.assertIn("source_image=image", run)
-        self.assertIn('existing="replace"', run)  # t343u: 手动 = 每位都重新提取
-        self.assertIn("stop_on_failure=False", run)
+        self.assertIn("extract_single_actor_portrait(", run)
         self.assertIn("threading.Thread(target=work", run)
-        self.assertIn('("portrait", "提取人物肖像"', dlg)
-        self.assertIn('fixed_backend="grok"', dlg)
+        self.assertIn('fixed_backend="grok"', run)
         self.assertEqual(DEFAULT_IMAGE_SLOT, "clip_image")
 
     def test_auto_flow_wiring(self):
@@ -346,7 +347,7 @@ class ActorPortraitReviewTest(unittest.TestCase):
         self.assertIn("all_actors_confirmed(", step)
         self.assertNotIn("extract_portraits_for_scene", src)
         self.assertIn("written_evt.wait(", src)
-        self.assertIn("review_portrait=self._portrait_review_from_worker", src)
+        self.assertNotIn("review_portrait=self._portrait_review_from_worker", src)  # t461u: 图片修改不再提取肖像
         self.assertIn('"actor_portrait_confirmed"', src)
         worker = src[src.index("def _portrait_review_from_worker"):]
         self.assertIn("self.root.after(0, run)", worker)

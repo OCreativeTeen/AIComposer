@@ -2958,7 +2958,7 @@ def speaker_mark_map(rows: list, deleted_index: int) -> dict:
 
 
 def remap_speaker_marks(text: str, mapping: dict) -> str:
-    """按 ``mapping`` 改 <N> / <Ns>，再把连着的同一个人、同一独白状态的标记合成一个。
+    """按 ``mapping`` 改 <N> / <Ns>。t452u: 连着的同一个人不再合成一段（每段是单独的一拍）。
 
     停顿 ``<0.5>`` 留在台词里。``<Ns>`` 仍是同一个人 N（字母 s 不是角色）。
     不在 ``mapping`` 里的 N 原样保留。写出时用规范的 ``<N>`` / ``<Ns>``。
@@ -2973,10 +2973,7 @@ def remap_speaker_marks(text: str, mapping: dict) -> str:
     merged = []
     for turn in turns:
         turn.speaker = mapping.get(turn.speaker, turn.speaker)
-        if merged and merged[-1].speaker == turn.speaker and merged[-1].monologue == turn.monologue:
-            merged[-1].text = (merged[-1].text + " " + turn.text).strip()
-        else:
-            merged.append(SpeechTurn(turn.speaker, turn.text, turn.monologue))
+        merged.append(SpeechTurn(turn.speaker, turn.text, turn.monologue, turn.cut_before))
     return format_speaking_turns(merged)
 
 

@@ -1,6 +1,6 @@
 """t370u: 生场视频时动态分节（不再在建项目 / 出图后按 <Ns> 拆场）。
 
-一场的 speaking 按 ``<Ns>``（自言自语那几句单独一节）和手工 ``<s>``（加在某个 ``<n>`` 前面）分成几节。
+一场的 speaking 按手工 ``<s>``（Ctrl+S，加在某个 ``<n>`` 前面）分成几节。``<Ns>`` 是自言自语，不拆节。
 生成时一节一节来：
 
 1. 第 1 节：把这一场克隆一份插在它前面，克隆只留第 1 节的讲话（场景音频 / 时间轴也只留这一段），
@@ -23,13 +23,32 @@ from utility.speaking_marks import (
 )
 
 SEGMENT_OF_KEY = "video_segment_of"  # 克隆出来的那一节记下原场景 id
+ACTION_CLIP_KEY = "video_action_clip"  # t463u: 这一节是从有讲话的场景里拆出来的单独动作（1.5–4.5 秒短片）
 # 拆节时原场景上要能退回的字段
-_SNAPSHOT_KEYS = ("speaking", "speaking_timing", "clip_audio", "clip")
+_SNAPSHOT_KEYS = ("speak_action", "speaking", "speaking_timing", "clip_audio", "clip", ACTION_CLIP_KEY)
+
+
+def is_split_action_clip(scene) -> bool:
+    """t463u: 拆出来的单独动作那一节（只有括号）才按 1.5–4.5 秒的动作短片生成。
+    整场都是动作、没有拆的场景不算：照常按这一场的长度生成（MiniMax 自动长度）。"""
+    if not isinstance(scene, dict):
+        return False
+    from utility.speak_beats import is_action_only_text
+
+    if not is_action_only_text(str(scene.get("speak_action") or "")):
+        return False
+    return bool(scene.get(ACTION_CLIP_KEY)) or scene.get(SEGMENT_OF_KEY) is not None
 _MISSING = object()
 
 
 def _weight(text: str) -> int:
-    return max(1, len("".join(str(text or "").split()))) + 1
+    """t457u: 只按说出来的字分时间（括号里的动作不念，不占音频）；只有动作的一段 = 0。"""
+    from utility.speak_beats import strip_actions_for_tts
+
+    spoken = strip_actions_for_tts(text)
+    if not spoken:
+        return 0
+    return max(1, len("".join(spoken.split()))) + 1
 
 
 def _norm(text: str) -> str:
@@ -110,11 +129,12 @@ def estimated_turn_spans(turns: list, seconds: float):
     return out
 
 
-def plan_first_segment(scene: dict):
-    """这一场能分节就返回计划：第 1 节、剩下的讲话、句数等。只有一节返回 None。"""
+def plan_first_segment(scene: dict, split_actions: bool = False):
+    """这一场能分节就返回计划：第 1 节、剩下的讲话、句数等。只有一节返回 None。
+    t457u: split_actions=True（MiniMax）时只有括号的段也单独一节。"""
     if not isinstance(scene, dict):
         return None
-    groups = speaking_segment_turns(scene.get("speak_action") or "")
+    groups = speaking_segment_turns(scene.get("speak_action") or "", split_actions)
     if len(groups) < 2:
         return None
     turns = [t for g in groups for t in g]
@@ -172,7 +192,7 @@ def new_scene_id(scenes) -> int:
 
 
 def split_first_segment(scenes: list, scene: dict, *, next_id=None, clone_images=None,
-                        cut_audio=None, audio_seconds=None, store_media=None):
+                        cut_audio=None, audio_seconds=None, store_media=None, split_actions: bool = False):
     """把第 1 节拆成一场新场景，插在 ``scene`` 前面。返回 token（给 undo / 接末帧用）；不能分返回 None。
 
     - ``clone_images(src, dst)``：给克隆独立拷贝图槽（默认 scene_image_slots.clone_image_slots）。
@@ -186,7 +206,7 @@ def split_first_segment(scenes: list, scene: dict, *, next_id=None, clone_images
         idx = next(i for i, s in enumerate(scenes) if s is scene)
     except StopIteration:
         return None
-    plan = plan_first_segment(scene)
+    plan = plan_first_segment(scene, split_actions)
     if not plan:
         return None
     if clone_images is None:
@@ -221,8 +241,25 @@ def split_first_segment(scenes: list, scene: dict, *, next_id=None, clone_images
 
     n = plan["n_first"]
     head_turns, rest_turns = plan["turns"][:n], plan["turns"][n:]
+    from utility.speaking_marks import turn_is_action_only
+
+    # t457u: 单独动作那一节不带场景音频（配音里本来就没有它）；说话那一节保留整段音频，不按估算硬切
+    head_action = bool(split_actions) and all(turn_is_action_only(t) for t in head_turns)
+    rest_action = bool(split_actions) and bool(rest_turns) and all(turn_is_action_only(t) for t in rest_turns)
     audio_cut = False
-    if has_audio and cut and total and 0 < cut < total and callable(cut_audio) and callable(store_media):
+    keep_audio = False
+    if has_audio and head_action:
+        keep_audio = True
+        print("ℹ️ 分节：这一节只有动作，不带场景音频；原场景的音频不动")
+    elif has_audio and rest_action and callable(store_media):
+        try:
+            store_media(clone, "clip_audio", ".wav", audio)  # 说话那一节拿整段音频；剩下只有动作，不要音频
+            audio_cut = True
+            cut = total or cut
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 分节：场景音频没给到说话那一节：{exc}")
+            clone.pop("clip_audio", None)
+    elif has_audio and cut and total and 0 < cut < total and callable(cut_audio) and callable(store_media):
         try:
             head = cut_audio(audio, 0.0, cut)
             tail = cut_audio(audio, cut, total - cut)
@@ -238,18 +275,28 @@ def split_first_segment(scenes: list, scene: dict, *, next_id=None, clone_images
         print("⚠️ 分节：场景音频没法按节切开，克隆这一节不带场景音频")
 
     clone["speak_action"] = plan["first"]
-    if spans:
+    if head_action:  # 标出拆出来的单独动作那一节（生成时按正常长度，最短约 5.17 秒）
+        clone[ACTION_CLIP_KEY] = True
+    else:
+        clone.pop(ACTION_CLIP_KEY, None)
+    if spans and not head_action:  # t457u: 只有动作的那一节没有讲话时间轴
         clone["speaking_timing"] = _timing_for(head_turns, spans[:n], 0.0, plan["first"],
                                                cut if audio_cut else None, per_turn)
     clone[SEGMENT_OF_KEY] = scene.get("id")
 
     scene["speak_action"] = plan["rest"]
-    if spans:
+    if rest_action:
+        scene[ACTION_CLIP_KEY] = True
+    else:
+        scene.pop(ACTION_CLIP_KEY, None)
+    if spans and keep_audio:  # t457u: 音频没切，时间也不挪
+        scene["speaking_timing"] = _timing_for(rest_turns, spans[n:], 0.0, plan["rest"], None, per_turn)
+    elif spans and not rest_action:
         scene["speaking_timing"] = _timing_for(rest_turns, spans[n:], cut or 0.0, plan["rest"],
                                                (total - cut) if audio_cut else None, per_turn)
     else:
         scene.pop("speaking_timing", None)
-    if has_audio and not audio_cut:
+    if has_audio and (rest_action or not (audio_cut or keep_audio)):
         scene.pop("clip_audio", None)  # 整场音频对不上剩下的讲话；拆节失败退回时从 snapshot 还原
     scene.pop("clip", None)  # 整场的旧预览片不对了；调用方重做静态预览
     scenes.insert(idx, clone)
@@ -327,6 +374,35 @@ def last_frame_enhance_label(value) -> str:
     return dict(LAST_FRAME_ENHANCE_OPTIONS)[normalize_last_frame_enhance(value)]
 
 
+def _last_frame_redraw_prompt(target, style, backend):
+    """t462u: 不再写项目画风（``style`` 只为兼容保留，不用）：保持尾帧现有的画风，构图、内容、颜色都不变；
+    目标 = 增强细节、修复失真（特别是脸；手 / 身体 / 四肢走样的也按现有画风修正常），身份、姿势、表情不变。"""
+    import config_prompt
+
+    reference = ("the attached frame" if backend == "grok"
+                 else config_prompt.comfy_image_ref(backend, 1))
+    width, height = target
+    prompt = (
+        f"CONTINUITY FRAME REDRAW. Use {reference} as the composition and identity reference. "
+        f"Generate one {width}x{height} image of the same instant and viewpoint. "
+        f"Keep the existing style of {reference} exactly as it is: whatever art style it already has, at the same "
+        "strength. No restyling; the same composition, content and colors. "
+        "Preserve camera framing, subject placement and scale, identity, hairstyle, expression, gaze, mouth "
+        "position, body pose, costume design, background, existing text, lighting direction and color palette. "
+        "Locally redraw blurred or compressed details, especially eyes, eyebrows, lips, facial features, visible "
+        "hands and garment folds. Blend the regenerated details into the surrounding image and shadows. "
+        + " ".join(config_prompt.UPSCALE_REPAIR_LINES) +
+        " Keep distant faces and background detail appropriate to the shot scale."
+    )
+    negative = (
+        "changed identity, changed expression, changed gaze, changed pose, changed costume, shifted framing, "
+        "color shift, relighting, restyled, different art style, artificial outlines, sharpening halos, waxy skin, "
+        "plastic skin, distorted eyes, distorted face, malformed hands, deformed limbs, exaggerated teeth, "
+        "invented accessories, altered text"
+    )
+    return prompt, negative
+
+
 def last_frame_upscaler(mode, *, status=None, account: str = ""):
     """选项 → ``upscale(path, target, style) -> PIL``（给 enhance_last_frame）；「不增强」返回 None。"""
     m = normalize_last_frame_enhance(mode)
@@ -347,20 +423,16 @@ def enhance_segment_last_frame(frame_path: str, *, mode=LAST_FRAME_ENHANCE_DEFAU
         if not frame_path or not os.path.isfile(frame_path):
             raise FileNotFoundError(f"末帧不在：{frame_path}")
         return frame_path, False, "选了不增强"
-    from utility.image_upscale import upscale_sharpen
-
     return enhance_last_frame(frame_path, style=style,
-                              upscale=last_frame_upscaler(m, status=status, account=account),
-                              sharpen=upscale_sharpen(m))  # t397u: QN 轻度 USM
+                              upscale=last_frame_upscaler(m, status=status, account=account))
 
 
 def qn_upscale(frame_path: str, target, style: str = "", *, server=None, timeout_s: float = 600.0, status=None):
-    """t376u: Qwen(QN) ComfyUI 图片编辑 · 提高分辨率（同 MOSS 的提示词口吻换成 Picture 1 + 项目画风）。"""
-    import config_prompt
+    """用 Qwen 以尾帧为采样起点重绘细节（t462u: 保持尾帧现有画风，修复失真）。"""
     from utility.image_upscale import comfy_upscale_canvas, upscale_init_denoise, upscale_supersample
     from utility.sd_image_processor import generate_image_qwen_edit
 
-    pos, neg = config_prompt.build_comfy_upscale_prompt(target, backend="qn", style=style)
+    pos, neg = _last_frame_redraw_prompt(target, style, "qn")
     canvas = comfy_upscale_canvas(target, upscale_supersample("qn"))  # t397u: 1.5 倍画布超采样，再缩回目标尺寸
     return generate_image_qwen_edit(pos, [frame_path], server=server, negative=neg, adapt=False,
                                     width=canvas[0], height=canvas[1], timeout_s=timeout_s,
@@ -368,22 +440,20 @@ def qn_upscale(frame_path: str, target, style: str = "", *, server=None, timeout
 
 
 def grok_upscale(frame_path: str, target, style: str = "", *, account: str = "", status=None):
-    """t376u: Grok Image · 提高分辨率（同「图片修改 · 提高分辨率」的 Grok 提示词）。t377u: 第一行 = FAITHFUL RESTORE。"""
-    import config_prompt
+    """用 Grok Image 参考尾帧重绘细节。"""
     from utility import chrome_account, grok_cdp
 
-    prompt = config_prompt.style_lock_first(config_prompt.build_upscale_prompt(target, style))
+    prompt, negative = _last_frame_redraw_prompt(target, style, "grok")
     with chrome_account.use(account or ""):
-        return grok_cdp.make_image(prompt, [frame_path], status)
+        return grok_cdp.make_image(f"{prompt}\nAvoid: {negative}.", [frame_path], status)
 
 
 def moss_upscale(frame_path: str, target, style: str = "", *, server=None, timeout_s: float = 600.0, status=None):
-    """MOSS ComfyUI · 提高分辨率（同「图片修改 · 提高分辨率」的提示词 + 项目画风）。"""
-    import config_prompt
+    """用 MOSS 以尾帧为采样起点重绘细节（t462u: 保持尾帧现有画风，修复失真）。"""
     from utility.image_upscale import comfy_upscale_canvas, upscale_init_denoise
     from utility.sd_image_processor import generate_image_moss_edit
 
-    pos, neg = config_prompt.build_comfy_upscale_prompt(target, backend="moss", style=style)
+    pos, neg = _last_frame_redraw_prompt(target, style, "moss")
     canvas = comfy_upscale_canvas(target)
     return generate_image_moss_edit(pos, [frame_path], server=server, negative=neg, adapt=False,
                                     width=canvas[0], height=canvas[1], timeout_s=timeout_s,

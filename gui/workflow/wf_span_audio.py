@@ -541,7 +541,7 @@ class SpanAudioMixin:
         return "", "这一段没有转出文字。"
 
     def _merged_timing_rows(self, scene: dict) -> list[tuple]:
-        """按已有时间记录取出每一段。连着的同一人先合成一段，起点取更早的，终点取更晚的。"""
+        """按已有时间记录取出每一段（t455u: 同一个人连着的段也不合并）。"""
         speaking = (scene.get("speak_action") or "").strip()
         stored = self._timing_sections(scene)
         rows = []
@@ -573,19 +573,8 @@ class SpanAudioMixin:
                 if end <= start:
                     continue
                 rows.append((start, end, speaker, (item.get("text") or "").strip()))
-        merged = []
-        for start, end, speaker, body in rows:
-            if merged and merged[-1][2] == speaker:
-                prev = merged[-1]
-                merged[-1] = (
-                    min(prev[0], start),
-                    max(prev[1], end),
-                    speaker,
-                    ((prev[3] or "") + (body or "")).strip(),
-                )
-            else:
-                merged.append((start, end, speaker, body))
-        return merged
+        # t455u: 同一个人连着的段不再合并（t452u 规则）：合并后写回讲话框会把单独动作段并进说话段
+        return list(rows)
 
     def _fit_timing_rows(self, rows, audio_start: float, audio_end: float):
         """把每段收进真实声音的起止里。后面的段不能早于前面的段。对不上就返回空。"""
@@ -683,7 +672,8 @@ class SpanAudioMixin:
             if not self._cut_span_wav(source, start, cut_end, wav):
                 return "fail"
             spoken, _err = self._transcribe_wav_to_text(wav, engine, cut_end - start)
-            parts_out.append((start, cut_end, speaker, spoken or body))
+            from utility.speak_beats import reattach_actions
+            parts_out.append((start, cut_end, speaker, reattach_actions(body, spoken)))  # t455u: 括号动作保留
         parts_out = [row for row in parts_out if row[3]]
         if not parts_out:
             return "no_text"
@@ -736,7 +726,8 @@ class SpanAudioMixin:
                 if index >= len(parts):
                     root.after(0, lambda: finish(False, "这一段对不上讲稿。"))
                     return
-                parts[index] = (parts[index][0], text)
+                from utility.speak_beats import reattach_actions
+                parts[index] = (parts[index][0], reattach_actions(parts[index][1], text))  # t455u: 括号动作保留
                 scene["speak_action"] = "".join(f"<{speaker}>{body}" for speaker, body in parts)
             else:
                 scene[key] = text

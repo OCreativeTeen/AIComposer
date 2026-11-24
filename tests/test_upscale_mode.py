@@ -121,12 +121,16 @@ class FitTest(unittest.TestCase):
 class UpscalePromptTest(unittest.TestCase):
     def test_grok_prompt_is_strict(self):
         p = cp.build_upscale_prompt((1920, 1080))
-        for must in ("FAITHFUL RESTORE", "FAITHFUL UPSCALE / RESTORE ONLY", "exactly 1920x1080", "16:9 landscape",
-                     "same aspect ratio", "look exactly the same", "same art style at the same strength",
-                     "contrast, brightness, saturation", "No color grading", "Keep the picture identical",
+        # t462u: keep the existing style (no project style); enhance detail + repair distorted faces / bodies
+        for must in ("FAITHFUL RESTORE", "ENHANCE AND RESTORE", "exactly 1920x1080", "16:9 landscape",
+                     "same aspect ratio", "keep the existing style of the attached image exactly as it is",
+                     "same art style at the same strength",
+                     "contrast, brightness, saturation", "No color grading", "Keep the picture the same",
                      "composition", "faces", "poses", "clothing", "objects", "text", "colors", "lighting",
-                     "camera framing", "Only restore image quality", "remove noise", "recover fine detail",
-                     "看上去一模一样", "不调色", "不改画风", "输出尺寸 1920x1080"):
+                     "camera framing", "repair distortion, especially in faces", "normal, natural human face",
+                     "hands, fingers, arms, legs, body and limbs", "identity, pose and expression",
+                     "remove noise", "recover fine detail",
+                     "原来是什么画风就是什么画风", "不调色", "不改画风", "特别是人脸", "输出尺寸 1920x1080"):
             self.assertIn(must, p, must)
         self.assertNotIn("OUTPUT FORMAT", p)  # no project aspect line
         self.assertIn("9:16 portrait", cp.build_upscale_prompt((1080, 1920)))
@@ -138,6 +142,8 @@ class UpscalePromptTest(unittest.TestCase):
         pos, neg = cp.build_comfy_upscale_prompt((1920, 1080), backend="moss")
         self.assertTrue(_body(pos).startswith("Restore image 1 as a clean, sharp, high-resolution 1920x1080"))
         self.assertIn("same art style at the same strength", pos)
+        self.assertIn("repair distortion, especially in faces", pos)  # t462u
+        self.assertIn("malformed hands", neg)
         self.assertNotIn("16:9", pos)
         self.assertNotIn("OUTPUT FORMAT", pos)
         qpos, qneg = cp.build_comfy_upscale_prompt((1920, 1080), backend="qn")
@@ -183,7 +189,7 @@ class DialogWiringTest(unittest.TestCase):
         modes = next(ast.literal_eval(n.value) for n in tree.body
                      if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "PICTURE_EDIT_MODES")
         keys = [m[0] for m in modes]
-        self.assertEqual(keys, ["modify", "cover", "portrait", "upscale"])
+        self.assertEqual(keys, ["modify", "cover", "upscale"])  # t461u: 提取人物肖像移到人物窗
         title, desc = modes[-1][1], modes[-1][2]
         self.assertEqual(title, "提高分辨率")
         self.assertIn("1920", desc)
@@ -191,9 +197,9 @@ class DialogWiringTest(unittest.TestCase):
 
     def test_upscale_branch_uses_both_prompt_sets_and_batch(self):
         body = self.src.split("def _go_upscale", 1)[1].split("\n    def ", 1)[0]
-        self.assertIn("config_prompt.build_upscale_prompt(target, style_up)", body)  # t373u: 项目画风
-        self.assertIn("config_prompt.build_comfy_upscale_prompt(target, backend=comfy", body)
-        self.assertIn("style=style_up", body)
+        self.assertIn("config_prompt.build_upscale_prompt(target)", body)  # t462u: 不写项目画风
+        self.assertIn("config_prompt.build_comfy_upscale_prompt(target, backend=comfy, fyi=fyi_up)", body)
+        self.assertNotIn("style_up", body)
         self.assertIn("comfy_upscale_canvas(target)", body)
         self.assertIn('"upscale_size": target', body)
         self.assertIn("run_batch(jobs, backend, skipped, account)", body)

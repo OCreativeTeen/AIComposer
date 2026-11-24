@@ -22,13 +22,20 @@ class SpeechRateTest(unittest.TestCase):
 
     def test_minimax_frames(self):
         L, s, secs, _ = cp.auto_length_for_backend("天" * 50, True)
-        self.assertEqual((L, s, secs), ("11.54166667s", 1.0, 10.9))  # 277 帧
+        self.assertEqual((L, s, secs), ("12.25s", 1.0, 11.9))  # 讲话 10.9 + 头尾各 0.5
         L, s, secs, _ = cp.auto_length_for_backend(" ".join(["word"] * 30), True)
-        self.assertEqual((L, s, secs), ("12.25s", 1.0, 12.0))  # 294 帧，不再需要说快
+        self.assertEqual((L, s, secs), ("13.66666667s", 1.0, 13.0))  # 328 帧，头尾各 0.5
+
+    def test_parens_and_action_beats_and_edge_pad(self):
+        speech = "<1> (微笑着抬手)你好\n<2> (转身看向门外)"
+        self.assertEqual(cp.minimax_speech_seconds(speech), cp.minimax_speech_seconds("你好"))
+        self.assertEqual(cp.scene_clip_seconds(speech), round(cp.minimax_speech_seconds("你好") + 1.0 + 1.0, 1))
+        self.assertEqual(cp.scene_clip_seconds("<1> (只是点头)"), 2.0)
+        self.assertEqual(cp.scene_clip_seconds(""), 0.0)
 
     def test_grok_gemini_choice(self):
         L, s, _, _ = cp.auto_length_for_backend("天" * 50, False)
-        self.assertEqual((L, s), ("10s", 0.917))
+        self.assertEqual((L, s), ("15s", 1.0))
         L, s, _, _ = cp.auto_length_for_backend(" ".join(["word"] * 30), False)
         self.assertEqual((L, s), ("15s", 1.0))
 

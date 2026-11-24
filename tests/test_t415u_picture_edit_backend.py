@@ -16,7 +16,8 @@ DLG = Path(ROOT, "gui/picture_prompt_dialog.py").read_text(encoding="utf-8").rep
 def _module_ns():
     """只取模块级的后端常量和 picture_edit_backend / _clean_choice，不导入 tkinter / config。"""
     tree = ast.parse(DLG)
-    want = {"_DEFAULT_CHOICE", "PICTURE_CONTENT_CHOICES", "PICTURE_EDIT_BACKENDS", "DEFAULT_PICTURE_EDIT_BACKEND", "COMFY_PICTURE_BACKENDS",
+    want = {"_DEFAULT_CHOICE", "PICTURE_CONTENT_CHOICES", "PICTURE_LIGHT_CHOICES", "PICTURE_CAMERA_CHOICES",
+            "PICTURE_EDIT_BACKENDS", "DEFAULT_PICTURE_EDIT_BACKEND", "COMFY_PICTURE_BACKENDS",
             "picture_edit_backend", "_clean_choice"}
     parts = []
     for node in tree.body:
@@ -107,12 +108,12 @@ class PictureContentPromptTest(unittest.TestCase):
 
 
 class DialogWiringTest(unittest.TestCase):
-    def test_backend_var_saved_and_row_hidden_for_portrait(self):
+    def test_backend_var_saved_and_row_always_shown(self):
         self.assertIn('backend_var = tk.StringVar(value=picture_edit_backend(last.get("backend")))', DLG)
         cur = DLG.split("def current_choice()", 1)[1].split("\n    def ", 1)[0]
         self.assertIn('"backend": picture_edit_backend(backend_var.get())', cur)
         row = DLG.split('text="生图后端"', 1)[0][-300:]
-        self.assertIn('if mode != "portrait":', row)
+        self.assertNotIn('if mode != "portrait":', row)  # t461u: 没有提取人物肖像了，后端一直显示
         self.assertIn("for _v, _t in PICTURE_EDIT_BACKENDS:", DLG)
 
     def _on_submit(self, backend, mode="modify", picked=("grok", "Profile 1")):
@@ -147,11 +148,12 @@ class DialogWiringTest(unittest.TestCase):
         ns["on_submit"]("scene")
         self.assertEqual(calls, [("ask", "grok")])
 
-    def test_portrait_stays_grok(self):
+    def test_portrait_mode_removed(self):
+        # t461u: 「提取人物肖像」移到人物窗；on_submit 不再有 portrait 分支
         ns, calls = self._on_submit("qn", mode="portrait", picked=("grok", "P"))
         ns["on_submit"]("episode")
-        self.assertEqual(calls, [("ask", "grok"), ("portrait", "P")])
-        self.assertEqual(ns["_submit_scope"]["v"], "scene")
+        self.assertEqual(calls, [("go", "qn", "")])
+        self.assertNotIn("_run_portrait_extract", DLG)
 
 
 class ComfyPathTest(unittest.TestCase):
