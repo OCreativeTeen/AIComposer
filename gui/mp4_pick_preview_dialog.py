@@ -260,6 +260,8 @@ def ask_mp4_pick_with_trim_preview(
     target_clip_length: Optional[float] = None,
     preselect_file: Optional[str] = None,
     speed_for_file: Optional[Callable[[str], Optional[float]]] = None,
+    show_fades: bool = True,
+    volume_range: Optional[Tuple[float, float, float]] = None,
 ) -> Union[dict, Tuple[str, str, str], Tuple[str, str, str, str], None]:
     """
   左侧文件列表 + 右侧裁剪/变速预览。
@@ -304,6 +306,14 @@ def ask_mp4_pick_with_trim_preview(
     if parent:
         dlg.transient(parent)
     dlg.grab_set()
+
+    def snap_volume(raw: float) -> float:
+        if not volume_range:
+            return _snap_mp4_preview_volume(raw)
+        lo, hi, step = volume_range
+        step = float(step) or 0.1
+        snapped = round(round(float(raw) / step) * step, 4)
+        return max(float(lo), min(float(hi), snapped))
 
     result: list = [None]
     folder_box = [folder_path]
@@ -528,12 +538,14 @@ def ask_mp4_pick_with_trim_preview(
 
     vol_row = ttk.Frame(trim_box)
     vol_row.pack(fill=tk.X, pady=(0, 6))
-    volume_var = tk.DoubleVar(value=_snap_mp4_preview_volume(1.0))
+    _vol_lo, _vol_hi, _vol_step = volume_range if volume_range else (0.5, 2.0, 0.5)
+    volume_var = tk.DoubleVar(value=snap_volume(1.0))
     ttk.Label(vol_row, text="音量增益").pack(side=tk.LEFT, padx=(0, 8))
     vol_lbl = ttk.Label(vol_row, text=f"{volume_var.get():.1f}×", width=8)
     vol_lbl.pack(side=tk.LEFT)
     vol_slider = tk.Scale(
-        vol_row, from_=0.5, to=2.0, resolution=0.5, orient=tk.HORIZONTAL,
+        vol_row, from_=float(_vol_lo), to=float(_vol_hi), resolution=float(_vol_step),
+        orient=tk.HORIZONTAL,
         variable=volume_var, command=lambda _: _on_volume_change(), showvalue=0, length=220,
     )
     vol_slider.pack(side=tk.LEFT, padx=(8, 0))
@@ -555,17 +567,18 @@ def ask_mp4_pick_with_trim_preview(
         ).pack(side=tk.LEFT, padx=(8, 4))
         ttk.Label(row, text="秒，最长 3 秒").pack(side=tk.LEFT)
 
-    _pack_video_fade(trim_box, "淡入", video_fade_in_on, video_fade_in_sec)
-    _pack_video_fade(trim_box, "淡出", video_fade_out_on, video_fade_out_sec)
-    audio_fade_row = ttk.Frame(trim_box)
-    audio_fade_row.pack(fill=tk.X, pady=(0, 4))
-    audio_fade_chk = ttk.Checkbutton(
-        audio_fade_row,
-        text="同时淡变声音（原声/混音；配声不可用）",
-        variable=audio_fade_var,
-    )
-    audio_fade_chk.pack(side=tk.LEFT)
-    audio_fade_chk_holder[0] = audio_fade_chk
+    if show_fades:
+        _pack_video_fade(trim_box, "淡入", video_fade_in_on, video_fade_in_sec)
+        _pack_video_fade(trim_box, "淡出", video_fade_out_on, video_fade_out_sec)
+        audio_fade_row = ttk.Frame(trim_box)
+        audio_fade_row.pack(fill=tk.X, pady=(0, 4))
+        audio_fade_chk = ttk.Checkbutton(
+            audio_fade_row,
+            text="同时淡变声音（原声/混音；配声不可用）",
+            variable=audio_fade_var,
+        )
+        audio_fade_chk.pack(side=tk.LEFT)
+        audio_fade_chk_holder[0] = audio_fade_chk
 
     # 锁定本场长度：target 是这一场现有 clip 的时长（主窗口“共 …”）。
     # 锁定后，输出时长 (end-start)/speed 最多等于 target：
@@ -1060,7 +1073,7 @@ def ask_mp4_pick_with_trim_preview(
             photo[0] = ImageTk.PhotoImage(pil)
             preview_canvas.delete("all")
             preview_canvas.create_image(cw // 2, ch // 2, anchor=tk.CENTER, image=photo[0])
-        vol = _snap_mp4_preview_volume(volume_var.get())
+        vol = snap_volume(volume_var.get())
         playing[0] = True
 
         def _begin_playback_clock():
@@ -1094,7 +1107,7 @@ def ask_mp4_pick_with_trim_preview(
             target_t = c.start
             if video_cap[0]:
                 video_cap[0].set(cv2.CAP_PROP_POS_FRAMES, int(round(c.start * c.fps)))
-            vol = _snap_mp4_preview_volume(volume_var.get())
+            vol = snap_volume(volume_var.get())
             _start_preview_audio(c.start, c.end, 1.0, vol)
 
         current_t[0] = min(target_t, stop_t) if play_range_only[0] else target_t
@@ -1136,7 +1149,7 @@ def ask_mp4_pick_with_trim_preview(
         after_id[0] = dlg.after(15, _play_tick)
 
     def _on_volume_change() -> None:
-        v = _snap_mp4_preview_volume(volume_var.get())
+        v = snap_volume(volume_var.get())
         volume_var.set(v)
         vol_lbl.config(text=f"{v:.1f}×")
         if playing[0]:
@@ -1545,7 +1558,7 @@ def ask_mp4_pick_with_trim_preview(
 
     def _on_confirm(action: str | None = None) -> None:
         _save_trim()
-        vol = _snap_mp4_preview_volume(volume_var.get())
+        vol = snap_volume(volume_var.get())
         c = clip[0]
         ac = audio_state.get("clip") if audio_state.get("armed") else None
         if c is None and ac is None:

@@ -119,7 +119,7 @@ class ImagesMixin:
         return out
 
     def _clipboard_mp4_source(self) -> tuple[str, list]:
-        """导入片段的「剪贴板」来源：同一目录里复制过来的 mp4。"""
+        """导入视频的「剪贴板」来源：同一目录里复制过来的 mp4。"""
         videos = [path for path in self._file_paths_from_clipboard() if path.lower().endswith(".mp4")]
         if not videos:
             return "", []
@@ -235,7 +235,7 @@ class ImagesMixin:
         return "break"
 
     def _on_video_canvas_paste(self, _event=None):
-        """大画面 Ctrl+V：图片替换 clip 图片，场景 JSON 合并内容，mp4 打开导入片段。"""
+        """大画面 Ctrl+V：图片替换 clip 图片，场景 JSON 合并内容，mp4 打开导入视频。"""
         try:
             images = self._image_paths_from_clipboard()
             if images:

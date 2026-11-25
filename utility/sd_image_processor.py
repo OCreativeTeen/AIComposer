@@ -1761,7 +1761,7 @@ def generate_image_moss_edit(prompt: str, images, *, server=None, seed=None,
 # ---------------------------------------------------------------------------
 # t234u: Qwen(QN) 图片编辑（ComfyUI · workflow/qwen_edit_3ref_api.json）
 # ---------------------------------------------------------------------------
-# 与 MOSS 同机（默认 COMFYUI_QN_URL = COMFYUI_MOSS_URL = 192.168.1.x:8188）。
+# 默认 config.COMFYUI_QN_URL（192.168.1.30:8188），和 MOSS 不是同一台。
 # API 工作流：LoadImage base(8) → FluxKontextImageScale(117)
 #   → TextEncodeQwenImageEditPlus 正面(39)/负面(36)：image1=缩放底图，image2/3=可选参考
 #   → VAEEncode(88) → KSampler(37) → VAEDecode → SaveImage(9)
@@ -1917,7 +1917,7 @@ def generate_image_qwen_edit(prompt: str, images, *, server=None, seed=None,
                              init_denoise=None, quality_restyle: bool = False):
     """ComfyUI 跑 Qwen(QN) 图片编辑。images[0]=底图，images[1:]=参考（最多 2，可无）。
 
-    返回 PIL.Image。server 默认 config.COMFYUI_QN_URL（与 MOSS 同机）。
+    返回 PIL.Image。server 默认 config.COMFYUI_QN_URL（192.168.1.30:8188）。
     extract-step 提示走 adapt_prompt_for_qwen_edit（同 MOSS 防嵌套）。
     t356u: ``adapt=False`` = 已是 ComfyUI 专用提示；``width``/``height`` 或提示里的 16:9 / 9:16 → 固定输出画布。
     """

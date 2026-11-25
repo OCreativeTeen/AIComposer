@@ -389,9 +389,15 @@ class LayoutMixin:
         separator.pack(side=tk.LEFT, fill=tk.Y, padx=5)
         ttk.Button(
             video_control_frame,
-            text="导入片段",
+            text="导入视频",
             width=8,
             command=self.choose_import_video,
+        ).pack(side=tk.LEFT, padx=1)
+        ttk.Button(
+            video_control_frame,
+            text="导入音频",
+            width=8,
+            command=self.choose_import_audio,
         ).pack(side=tk.LEFT, padx=1)
         ttk.Button(
             video_control_frame,

@@ -66,8 +66,21 @@ def _download_folder_list_matching_suffixes(folder_path: str, suffixes: tuple) -
 
 
 def _user_downloads_folder() -> str:
-    """当前用户 Windows Downloads（浏览器/工具默认下载位置）。"""
-    return os.path.join(os.path.expanduser("~"), "Downloads")
+    """当前 Windows 用户的「下载」文件夹。系统里把下载夹挪走了，也用挪走后的位置。"""
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+            ) as key:
+                raw, _ = winreg.QueryValueEx(key, "{374DE290-123F-4565-9164-39C4925E467B}")
+            path = os.path.expandvars(str(raw or "")).strip().strip('"')
+            if path:
+                return os.path.normpath(path)
+        except OSError:
+            pass
+    return os.path.normpath(os.path.join(os.path.expanduser("~"), "Downloads"))
 
 
 def _external_media_pick_folders() -> list[str]:

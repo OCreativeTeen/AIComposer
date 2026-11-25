@@ -10,7 +10,6 @@ import shutil
 from gui.choice_dialog import askchoice, askchoice_media_preview
 from gui.workflow.wf_common import (
     _download_folder_list_matching_suffixes,
-    _external_media_pick_folders,
     _user_downloads_folder,
 )
 
@@ -197,23 +196,9 @@ class MediaImportMixin:
         return sorted(names)
 
     def _download_audio_source(self) -> tuple[str, list]:
-        """音频「下载」：先看用户 Downloads，再看工作目录和 L:，最后看项目 download。
-
-        不跟视频走。视频所在的那个目录里未必有音频。
-        """
-        downloads = _user_downloads_folder()
-        ordered = [downloads]
-        for folder in _external_media_pick_folders():
-            if os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(downloads)):
-                continue
-            ordered.append(folder)
-        for folder in ordered:
-            names = self._audio_names_in(folder)
-            if names:
-                return folder, names
-        download_path = config.get_project_path(self.workflow.pid) + "/download"
-        os.makedirs(download_path, exist_ok=True)
-        return download_path, self._audio_names_in(download_path)
+        """音频「下载」：当前 Windows 用户的「下载」文件夹。没有音频也停在这里，不改去项目目录。"""
+        folder = _user_downloads_folder()
+        return folder, self._audio_names_in(folder)
 
     def _channel_audio_source(self) -> tuple[str, list]:
         folder, _videos = self._channel_mp4_source()
@@ -611,14 +596,9 @@ class MediaImportMixin:
                 other["zero_audio"] = scene["zero_audio"]
 
     def _download_mp4_source(self) -> tuple[str, list]:
-        suffixes = (".mp4",)
-        for folder in _external_media_pick_folders():
-            matching = _download_folder_list_matching_suffixes(folder, suffixes)
-            if matching:
-                return folder, matching
-        download_path = config.get_project_path(self.workflow.pid) + "/download"
-        os.makedirs(download_path, exist_ok=True)
-        return download_path, _download_folder_list_matching_suffixes(download_path, suffixes)
+        """视频「下载」：当前 Windows 用户的「下载」文件夹。没有视频也停在这里，不改去项目目录。"""
+        folder = _user_downloads_folder()
+        return folder, _download_folder_list_matching_suffixes(folder, (".mp4",))
 
     def _channel_mp4_source(self) -> tuple[str, list]:
         channel = (project_manager.PROJECT_CONFIG or {}).get("channel")
@@ -745,9 +725,10 @@ class MediaImportMixin:
         self.refresh_gui_scenes()
 
     def choose_import_video(self, initial_source: str | None = None, preselect_file: str | None = None) -> None:
-        """导入视频。默认先看项目 media/input_video，也可以改到下载、频道或剪贴板。
+        """导入视频。来源顺序是下载、频道、剪贴板，项目在最后。
 
-        ``initial_source`` 预选来源（"project" / "download" / "channel" / "clipboard"）；
+        声音只有原声（默认）和配声。音量 0.1–2 倍。没有混音、淡入淡出，也没有底下的音频条。
+        ``initial_source`` 预选来源（"download" / "channel" / "clipboard" / "project"）；
         ``preselect_file`` 按文件名预选片段列表里的那一个（如 CLI自动 刚下载的 mp4）。
         """
         project_folder, project_files = self._project_video_source()
@@ -757,23 +738,13 @@ class MediaImportMixin:
         video_actions = [
             ("replace", "替换"),
         ]
-        # 声音：原声 = 用导入视频自带的声音；配声 = 用本场现有音频，视频伸缩去配它；
-        # 混音 = 本场音频 100% 加上导入视频的声音 66%，视频原速，长裁短定格。
-        # 项目、下载、频道三个来源都一样。
+        # 原声 = 用导入视频自带的声音；配声 = 用本场现有音频，视频伸缩去配它。
         sound_radios = (
             "声音",
-            [("keep", "原声"), ("replace_speed", "配声"), ("overlay", "混音")],
-            "replace_speed",
+            [("keep", "原声"), ("replace_speed", "配声")],
+            "keep",
         )
         sources = [
-            {
-                "key": "project",
-                "label": "项目",
-                "folder": project_folder,
-                "choices": project_files,
-                "radios": sound_radios,
-                "confirm_actions": video_actions,
-            },
             {
                 "key": "download",
                 "label": "下载",
@@ -798,7 +769,17 @@ class MediaImportMixin:
                 "radios": sound_radios,
                 "confirm_actions": video_actions,
             },
+            {
+                "key": "project",
+                "label": "项目",
+                "folder": project_folder,
+                "choices": project_files,
+                "radios": sound_radios,
+                "confirm_actions": video_actions,
+            },
         ]
+        if not initial_source:
+            initial_source = next((item["key"] for item in sources if item["choices"]), "download")
         pick = askchoice_media_preview(
             "导入视频",
             project_files,
@@ -807,18 +788,96 @@ class MediaImportMixin:
             use_mp4_video_preview=True,
             build_volume_adjusted_pair=self._build_volume_adjusted_mp4_wav_pair,
             sources=sources,
-            audio_sources=self._audio_source_specs(),
             dest_options=list(self._CLIP_DEST_OPTIONS),
             initial_source=initial_source,
             target_clip_length=self._current_clip_length(),
             preselect_file=preselect_file,
             speed_for_file=self._recorded_speed_for_file,  # t151u
+            show_fades=False,
+            volume_range=(0.1, 2.0, 0.1),
         )
         if not pick:
             return
         if isinstance(pick, dict):
             self._apply_editor_pick(pick, stage_download=True)
             return
+
+    def _clipboard_audio_source(self) -> tuple[str, list]:
+        """导入音频的「剪贴板」：同一目录里复制过来的音频。"""
+        exts = (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus")
+        files = [
+            path for path in self._file_paths_from_clipboard()
+            if path.lower().endswith(exts)
+        ]
+        if not files:
+            return "", []
+        folder = os.path.dirname(files[0])
+        names = [os.path.basename(path) for path in files if os.path.dirname(path) == folder]
+        return folder, names
+
+    def _audio_piece_path(self, src: str, number: int) -> str:
+        """这次保存的第 number 节写成 原名_number.wav。已有同名文件就覆盖。"""
+        dest_dir = self._project_input_dir("input_audio")
+        stem = os.path.splitext(os.path.basename(src))[0] or "audio"
+        return os.path.join(dest_dir, f"{stem}_{int(number)}.wav")
+
+    def choose_import_audio(self) -> None:
+        """导入音频。单独窗口，不放进当前这场。来源是下载、频道、剪贴板，项目在最后。"""
+        from gui.audio_import_dialog import ask_audio_import, export_audio_piece
+
+        project_folder, project_files = self._project_audio_source()
+        download_folder, download_files = self._download_audio_source()
+        channel_folder, channel_files = self._channel_audio_source()
+        clipboard_folder, clipboard_files = self._clipboard_audio_source()
+        sources = [
+            {"key": "download", "label": "下载", "folder": download_folder, "choices": download_files},
+            {"key": "channel", "label": "频道", "folder": channel_folder, "choices": channel_files},
+            {"key": "clipboard", "label": "剪贴板", "folder": clipboard_folder, "choices": clipboard_files},
+            {"key": "project", "label": "项目", "folder": project_folder, "choices": project_files},
+        ]
+        lang = ""
+        pid = "audio_import"
+        scene_min = 9.0
+        workflow = getattr(self, "workflow", None)
+        if workflow is not None:
+            lang = str(getattr(workflow, "language", "") or "")
+            pid = str(getattr(workflow, "pid", "") or pid)
+        try:
+            scene_min = float((project_manager.PROJECT_CONFIG or {}).get("scene_min_length", 9) or 9)
+        except (TypeError, ValueError):
+            scene_min = 9.0
+        picked = ask_audio_import(
+            self.root, sources, language=lang, scene_min=scene_min, pid=pid,
+            record_dir=config.WORKING_DIR,
+        )
+        if not picked:
+            return
+        saved = []
+        for number, piece in enumerate(picked, start=1):
+            src = piece.get("path") or ""
+            if not src or not os.path.isfile(src):
+                continue
+            dest = self._audio_piece_path(src, number)
+            ok = export_audio_piece(
+                src,
+                float(piece.get("start") or 0.0),
+                float(piece.get("end") or 0.0),
+                float(piece.get("volume") or 1.0),
+                float(piece.get("fade_in") or 0.0),
+                float(piece.get("fade_out") or 0.0),
+                dest,
+            )
+            if ok:
+                saved.append(os.path.basename(dest))
+            elif os.path.isfile(dest):
+                try:
+                    os.remove(dest)
+                except OSError:
+                    pass
+        if not saved:
+            messagebox.showerror("导入音频", "没有存进去。", parent=self.root)
+            return
+        show_auto_close_popup(self.root, "导入音频", "已存进项目音频：" + "、".join(saved))
 
     def _recorded_speed_for_file(self, path: str):
         """t151u: 当前场生成时记下的语速档（说快了），导入这个文件时预选同一档速度放慢还原。"""

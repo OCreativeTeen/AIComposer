@@ -261,6 +261,41 @@ class AudioTranscriberX:
             self._release_gpu_memory()
         return [], ""
 
+    def aligned_words(self, audio_path: str, language: str) -> Dict[str, Any]:
+        """转写并对齐，返回词时间。不按场的最短长度合并，留给导入音频按停顿再切。"""
+        lang = self._normalize_language(language)
+        self.last_error = ""
+        try:
+            print(f"[INFO] 按词对齐 (language={lang}) — {audio_path}")
+            audio = whisperx.load_audio(audio_path)
+            result = self.model.transcribe(
+                audio,
+                batch_size=self.batch_size,
+                language=lang,
+            )
+            detected_lang = result.get("language") or lang
+            segments = result.get("segments") or []
+            print(f"[INFO] 初步转写完成：{len(segments)} 段；language={detected_lang}")
+            aligned = self._align(audio, segments, detected_lang)
+            words: List[Dict[str, Any]] = []
+            for word in aligned.get("word_segments") or []:
+                if isinstance(word, dict):
+                    words.append(word)
+            if not words:
+                for seg in aligned.get("segments") or segments:
+                    for word in seg.get("words") or []:
+                        if isinstance(word, dict):
+                            words.append(word)
+            rough = self._to_srt_segments(aligned.get("segments") or segments)
+            print(f"[OK] 对齐词数 {len(words)}，粗分 {len(rough)} 段")
+            return {"words": words, "segments": rough}
+        except Exception as e:  # noqa: BLE001
+            print(f"[ERROR] 按词对齐失败: {type(e).__name__}: {e}")
+            self.last_error = f"{type(e).__name__}: {e}"
+            return {"words": [], "segments": []}
+        finally:
+            self._release_gpu_memory()
+
     # ------------------------------------------------------------------
     # LLM 标点
     # ------------------------------------------------------------------

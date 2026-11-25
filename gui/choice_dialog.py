@@ -588,6 +588,8 @@ def _askchoice_media_preview_mp4_video(
     target_clip_length: Optional[float] = None,
     preselect_file: Optional[str] = None,
     speed_for_file=None,
+    show_fades: bool = True,
+    volume_range: Optional[Tuple[float, float, float]] = None,
 ) -> Union[dict, Tuple[str, str, str], Tuple[str, str, str, str], None]:
     """MP4 专用：列表 + 裁剪起止/变速/音量预览；确定时调用 build_volume_adjusted_pair。"""
     from gui.mp4_pick_preview_dialog import ask_mp4_pick_with_trim_preview
@@ -610,6 +612,8 @@ def _askchoice_media_preview_mp4_video(
         target_clip_length=target_clip_length,
         preselect_file=preselect_file,
         speed_for_file=speed_for_file,
+        show_fades=show_fades,
+        volume_range=volume_range,
     )
 
 
@@ -633,6 +637,8 @@ def askchoice_media_preview(
     target_clip_length=None,
     preselect_file=None,
     speed_for_file=None,
+    show_fades=True,
+    volume_range=None,
 ) -> Union[str, dict, Tuple[str, str, str], Tuple[str, str, str, str], None]:
     """
     带预览的媒体选择对话框（支持 mp4 与图片）。
@@ -664,6 +670,8 @@ def askchoice_media_preview(
             target_clip_length=target_clip_length,
             preselect_file=preselect_file,
             speed_for_file=speed_for_file,
+            show_fades=show_fades,
+            volume_range=volume_range,
         )
 
     if parent is None:

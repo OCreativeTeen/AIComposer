@@ -945,10 +945,10 @@ STRATA_BASE_URL = _env("STRATA_BASE_URL", "http://192.168.1.140:8080/v1")
 VOICEBOX_BASE_URL = _env("VOICEBOX_BASE_URL", "http://127.0.0.1:17493")  # t195u: Voicebox 装在本机
 # 以下是 sd_image_processor 里已停用（DEPRECATED）的服务；10.0.0.x 是占位、不可达，照原样保留
 COMFYUI_URL = _env("COMFYUI_URL", "http://192.168.1.36:8188")  # dead placeholder
-# t229u / t230u: MOSS / QN 图片编辑 ComfyUI 在 192.168.1.227:8188（t364u），不是本机 127.0.0.1
+# t229u / t230u: MOSS 图片编辑 ComfyUI 在 192.168.1.227:8188（t364u），不是本机 127.0.0.1
 COMFYUI_MOSS_URL = _env("COMFYUI_MOSS_URL", "http://192.168.1.227:8188")
-# t234u: Qwen(QN) 图片编辑与 MOSS 同机 ComfyUI；可用 COMFYUI_QN_URL 覆盖，默认同 MOSS
-COMFYUI_QN_URL = _env("COMFYUI_QN_URL", COMFYUI_MOSS_URL)
+# Qwen(QN) 图片编辑在 192.168.1.30:8188，和 MOSS 不是同一台
+COMFYUI_QN_URL = _env("COMFYUI_QN_URL", "http://192.168.1.30:8188")
 SD_WEBUI_URL = _env("SD_WEBUI_URL", "http://10.0.0.x:7860")  # dead placeholder
 # t148u / t239u: MiniMax H3 图生视频的 ComfyUI（192.168.1.36 5070Ti 桌面，启动要加 --listen 0.0.0.0）
 COMFYUI_VIDEO_URL = _env("COMFYUI_VIDEO_URL", "http://192.168.1.36:8188")

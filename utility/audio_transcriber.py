@@ -107,3 +107,32 @@ class AudioTranscriber:
             self.last_error = f"{type(e).__name__}: {e}"
 
         return []
+
+    def aligned_words(self, audio_path, language) -> Dict[str, Any]:
+        """词级时间，不走场变换那一步按最短场长合并。"""
+        self.last_error = ""
+        lang = language
+        if lang in ("zh-CN", "tw", "zh-TW", "zh-tw"):
+            lang = "zh"
+        try:
+            packed = self._ensure_whisperx().aligned_words(audio_path, lang or "zh")
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            return {"words": [], "segments": []}
+        if not packed.get("words") and not packed.get("segments"):
+            self.last_error = str(getattr(self._whisperx_engine, "last_error", "") or "")
+        return packed
+
+    def punctuate_segments(self, segments: List[Dict[str, Any]], language: str) -> List[Dict[str, Any]]:
+        """用场变换同一条标点提示词，只改文字，不改时间。"""
+        if not segments:
+            return segments
+        lang = language
+        if lang in ("zh-CN", "tw", "zh-TW", "zh-tw"):
+            lang = "zh"
+        try:
+            wx = self._ensure_whisperx()
+            return wx._llm_punctuate_srt_segments(segments, wx._normalize_language(lang or "zh"))
+        except Exception as exc:
+            print(f"[WARN] 标点失败，保留原文：{type(exc).__name__}: {exc}")
+            return segments
