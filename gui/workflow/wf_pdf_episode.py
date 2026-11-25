@@ -502,6 +502,56 @@ class PdfEpisodeMixin:
             msg += f" 剪贴板里还有 {extra} 场没有落下去，这一集后面没有空位了。"
         messagebox.showinfo("贴回", msg, parent=self.root)
 
+    def smooth_episode_speech(self):
+        """用 Gemini 看这一集前后场的讲话是否矛盾，只改 speak_action。"""
+        import utility.llm_api as llm_api
+        from utility.episode_continuity import (
+            apply_speak_action_fixes,
+            episode_continuity_prompts,
+            parse_continuity_reply,
+        )
+
+        scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
+        if not isinstance(scene, dict):
+            messagebox.showwarning("理顺讲话", "请先选中一个场景。", parent=self.root)
+            return
+        self.update_current_scene()
+        group_name = self.workflow.scene_group(scene)
+        indices = self.workflow.group_scene_indices(group_name)
+        episode = [
+            self.workflow.scenes[i]
+            for i in indices
+            if 0 <= i < len(self.workflow.scenes) and isinstance(self.workflow.scenes[i], dict)
+        ]
+        if len(episode) < 2:
+            messagebox.showinfo("理顺讲话", "这一集不到两场，没有前后可以对照。", parent=self.root)
+            return
+        system, user = episode_continuity_prompts(episode)
+        api = llm_api.LLMApi(llm_api.MANUAL)
+        text = api.generate_text(system, user, extra={"text_backend": "gemini"})
+        if not isinstance(text, str) or not text.strip():
+            messagebox.showinfo("理顺讲话", "没有返回结果，这一集没动。", parent=self.root)
+            return
+        parsed = parse_continuity_reply(text)
+        if not parsed:
+            messagebox.showwarning(
+                "理顺讲话",
+                "返回的不是场景 JSON，没有写入。可以再开一次，或把 JSON 贴回本集。",
+                parent=self.root,
+            )
+            return
+        changed = apply_speak_action_fixes(episode, parsed)
+        if not changed:
+            messagebox.showinfo("理顺讲话", "没有要改的前后矛盾。人物和画面没动。", parent=self.root)
+            return
+        self.workflow.save_scenes_to_json()
+        self.refresh_gui_scenes()
+        messagebox.showinfo(
+            "理顺讲话",
+            f"改了 {len(changed)} 场的讲话。人物和画面没动。",
+            parent=self.root,
+        )
+
     def copy_current_episode_pdf(self):
         """拷贝这一集的 PDF。有页面图时才在这里合成；文件夹时间和 PDF 一致就直接拷。"""
         from gui.downloader import _copy_file_to_clipboard_hdrop

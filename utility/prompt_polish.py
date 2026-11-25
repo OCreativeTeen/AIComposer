@@ -76,7 +76,8 @@ _BEATS_BULLET = (
     "two consecutive lines or sections of the same speaker into one, never fold an action-only beat into a spoken "
     "line, and never make a silent action happen while someone speaks. An action-only beat is silent (mouth closed, "
     "no lip movement) and takes its own time; a spoken beat is spoken, with its own action if it has one. If the "
-    "prompt has the sentences starting \"Separate beats:\" or \"Beat plan:\", copy them verbatim, once each.\n"
+    "prompt has the sentences starting \"Separate beats:\" or \"Beat plan:\", copy them verbatim, once each. "
+    "Each pure action section in the Beat plan names the action, how many seconds it lasts, and its sound; keep all three.\n"
 )
 _SYS_GENERAL = _SYS_GENERAL.replace("\nOutput only the final prompt", "\n" + _BEATS_BULLET + "Output only the final prompt", 1)
 _SYS_H3 = _SYS_H3.replace("\nOutput only the final prompt", "\n" + _BEATS_BULLET + "Output only the final prompt", 1)
@@ -611,6 +612,94 @@ def describe_speakers(speakers: list, scene_image: str = "", visual: str = "", t
            f"{time.monotonic() - started:.1f} 秒）")
     print(f"[Strata 人物描述] {why}")
     return notes, why, seen
+
+
+_SYS_ACTION_SOUND = """You fill one missing sound for each pure-action section of one video scene.
+Each section is silent: mouth closed, no spoken words. It has an action and no square-bracket sound yet.
+For each numbered action return one short sound effect, a short human sound (嗯, 轻叹, 轻咳, 一声笑), or a very short phrase of music.
+The sound must fit that action and this place. A sigh gets a sigh. A small pause or a nod gets a soft cloth sound or 嗯. Looking out, waiting or sitting quietly may get one short phrase of the place's own music.
+Return only JSON, keys "1","2",... in the given order. Each value is one square bracket of 2 to 8 Chinese characters, for example {"1":"[衣料声]","2":"[轻叹]"}.
+No names, no spoken sentences, no explanation, no English."""
+
+
+def _one_action_cue(text: str) -> str:
+    """留下一个方括号音效。不像一段音效就返回空。"""
+    raw = str(text or "").strip().strip("\"'「」")
+    found = re.findall(r"\[[^\[\]]+\]", raw)
+    if len(found) == 1:
+        cue = found[0]
+    elif raw and "[" not in raw and "]" not in raw:
+        cue = "[" + raw.strip("，,。 ") + "]"
+    else:
+        return ""
+    inner = cue[1:-1].strip()
+    if not inner or len(inner) > 16 or not re.search(r"[\u4e00-\u9fff]", inner):
+        return ""
+    if any(ch in inner for ch in "<>[]（）()"):
+        return ""
+    return "[" + inner + "]"
+
+
+def _cues_from_reply(raw: str, count: int) -> list:
+    import json
+
+    cues = []
+    matched = re.search(r"\{.*\}", str(raw or ""), re.S)
+    if matched:
+        try:
+            data = json.loads(matched.group(0))
+        except Exception:  # noqa: BLE001
+            data = None
+        if isinstance(data, dict):
+            for i in range(1, count + 1):
+                cues.append(_one_action_cue(data.get(str(i)) or data.get(i) or ""))
+    if len(cues) != count or not all(cues):
+        cues = [_one_action_cue(bit) for bit in re.findall(r"\[[^\[\]]+\]", str(raw or ""))]
+        cues = cues[:count]
+    if len(cues) != count or not all(cues):
+        return []
+    return cues
+
+
+def fill_scene_action_sounds(scene: dict, timeout_s: float = 25.0) -> dict:
+    """纯动作又没有方括号的段，让 Strata 补一段短音效或一小段音乐。
+
+    返回一份生成用的副本。补不上、或这一场没有这样的段，就返回原来的 scene。不改存档。
+    """
+    if not isinstance(scene, dict):
+        return scene
+    from config_prompt import apply_action_sounds, bare_action_gaps
+
+    text = str(scene.get("speak_action") or "")
+    gaps = bare_action_gaps(text)
+    if not gaps:
+        return scene
+    visual = re.sub(r"\s+", " ", str(scene.get("visual") or "")).strip()[:300]
+    lines = ["Place: " + (visual or "(none)"), "Actions:"]
+    for i, (_pos, action) in enumerate(gaps, 1):
+        lines.append(f"{i}. {action}")
+    started = time.monotonic()
+    try:
+        from utility import llm_api
+
+        api = llm_api.LLMApi(llm_api.STRATA)
+        api.manual_fallback = False
+        req = api._strata_request(llm_api.STRATA, [{"role": "system", "content": _SYS_ACTION_SOUND},
+                                                    {"role": "user", "content": "\n".join(lines)}])
+        req["max_tokens"] = 256
+        resp = _strata_client(timeout_s).chat.completions.create(**req)
+        raw = _clean(resp.choices[0].message.content if resp and resp.choices else "")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Strata 纯动作音效] 没补上（{type(exc).__name__}: {str(exc)[:120]}），仍用原来的动作")
+        return scene
+    cues = _cues_from_reply(raw, len(gaps))
+    new = apply_action_sounds(text, cues)
+    if new == text:
+        print(f"[Strata 纯动作音效] 回的条数对不上，仍用原来的动作（{time.monotonic() - started:.1f} 秒）")
+        return scene
+    shown = "；".join(f"{action} → {cue}" for (_pos, action), cue in zip(gaps, cues))
+    print(f"[Strata 纯动作音效] {shown}。只用于这一次生成，这一场存档不变。（{time.monotonic() - started:.1f} 秒）")
+    return dict(scene, speak_action=new)
 
 
 def polish_h3_with_people(rebuild, speakers: list, scene_image: str, visual: str, backend: str,

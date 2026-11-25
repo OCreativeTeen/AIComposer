@@ -131,5 +131,23 @@ class StrataKeepsOneShotTest(unittest.TestCase):
         self.assertEqual(cp.added_cut_words("no rule here", "cut to"), "")
 
 
+class TwoFrameGradualTest(unittest.TestCase):
+    def setUp(self):
+        _install_stubs()
+
+    def test_two_frames_move_across_the_clip(self):
+        p = _h3(frames="two", seconds=12.96)
+        rule = _rule(p)
+        self.assertIn("moves gradually and evenly toward <Picture 2>", rule)
+        self.assertIn("Do not hold <Picture 1> until the last moment and then jump", rule)
+        self.assertNotIn("from the first frame to the last: the same place", rule)
+        self.assertIn("objects travel from how they are in <Picture 1> to how they are in <Picture 2>", p)
+        self.assertIn("Every moment between those two marks moves gradually and evenly from Picture 1 toward Picture 2", p)
+        self.assertIn("Do not hold <Picture 1> and jump to Picture 2 in the last moment", p)
+        one = _h3()
+        self.assertNotIn("<Picture 2>", one)
+        self.assertIn("from the first frame to the last: the same place", _rule(one))
+
+
 if __name__ == "__main__":
     unittest.main()

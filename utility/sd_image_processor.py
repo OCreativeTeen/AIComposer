@@ -865,7 +865,9 @@ def _parse_size(text: str, fallback: tuple) -> tuple:
 
 MINIMAX_LENGTHS = (6, 9, 12)  # 旧 UI 三档名义秒；分辨率门槛仍按 158 / 226 / 294 帧
 MINIMAX_MIN_NOMINAL = 5  # 工作流 PrimitiveFloat 默认 5.0 秒（不是产品里发明的更短下限）
-MINIMAX_MAX_NOMINAL = 13  # 对齐后 328 帧 = 13.666… 秒。比这更长就说快，导入再放慢。分辨率仍用 12 秒档。
+# 最长一档必须落在 17n+5。328（13.67 秒）末尾几帧会散成彩块。
+# 316 不在格上，工作流会向上对齐回 328，所以收到下一格 311（12.96 秒）。
+MINIMAX_MAX_FRAMES = 311
 
 
 def minimax_exact_seconds(seconds) -> float:
@@ -874,9 +876,8 @@ def minimax_exact_seconds(seconds) -> float:
 
 
 MINIMAX_MIN_FRAMES = minimax_h3_frames(MINIMAX_MIN_NOMINAL)  # 124 帧 = 5.167 秒
-MINIMAX_MAX_FRAMES = minimax_h3_frames(MINIMAX_MAX_NOMINAL)  # 328 帧 = 13.666… 秒
 MINIMAX_MIN_SECONDS = minimax_exact_seconds(MINIMAX_MIN_NOMINAL)
-MINIMAX_MAX_SECONDS = minimax_exact_seconds(MINIMAX_MAX_NOMINAL)  # 328 帧 = 13.666… 秒
+MINIMAX_MAX_SECONDS = MINIMAX_MAX_FRAMES / MINIMAX_H3_FPS  # 311 帧 = 12.958… 秒
 MINIMAX_AUDIO_MIN_SECONDS = 4.0  # 带场景音频时的现有下限（不是无声自动的 5 秒）
 MINIMAX_AUDIO_MIN_FRAMES = minimax_h3_frames(MINIMAX_AUDIO_MIN_SECONDS)  # 107 帧 = 4.458 秒
 
@@ -885,7 +886,7 @@ def minimax_frames_for_speech(speech_seconds: float, fps: int = MINIMAX_H3_FPS,
                              min_frames: int | None = None, max_frames: int | None = None) -> int:
     """台词/目标秒数 → 提交帧数：ceil(s×fps)+1 安全帧，再向上对齐 17n+5。
 
-    默认夹在无声自动的 124–328（5.17–13.67 秒）。带场景音频时传入 min_frames=107（4 秒档）。
+    默认夹在无声自动的 124–311（5.17–12.96 秒）。带场景音频时传入 min_frames=107（4 秒档）。
     """
     import math
 
@@ -908,7 +909,7 @@ def minimax_submit_seconds(duration) -> float:
     Does **not** snap to 6/9/12. Legacy bucket strings ('6s'/'9s'/'12s', plus
     old 7/10/15 mappings) become that bucket's exact frame length. Numeric
     values (including already-aligned 7.2916…) are aligned via 17n+5 and
-    clamped to 124–328 frames so a later builder cannot round them back.
+    clamped to 124–311 frames so a later builder cannot round them back.
     """
     raw = str(duration or "").strip()
     key = raw.lower()
@@ -963,7 +964,7 @@ def minimax_snap_seconds(seconds) -> int:
 
 
 def minimax_audio_video_seconds(audio_seconds) -> float:
-    """有音频时的视频长度：跟音频走（至少 4 秒），ceil×24 +1 再对齐 17n+5，最长 13.67 秒（328 帧）。"""
+    """有音频时的视频长度：跟音频走（至少 4 秒），ceil×24 +1 再对齐 17n+5，最长 12.96 秒（311 帧）。"""
     a = float(audio_seconds or 0)
     if a <= 0 or a > MINIMAX_MAX_SECONDS:
         return MINIMAX_MAX_SECONDS
@@ -980,7 +981,7 @@ MINIMAX_HIRES_MAX_SECONDS = minimax_exact_seconds(9)  # t178u: 9 秒档 226 帧 
 
 def minimax_size_for(orientation: str, seconds: float, has_audio: bool, audio_seconds=None) -> tuple:
     """返回 (宽, 高, 说明)。t178u: 按实际视频长度挑分辨率：≤ 6.583 秒（6 秒档）1312x736（竖屏 736x1312），≤ 9.417 秒（9 秒档）1280x704（竖屏 704x1280），
-    更长用 12 秒档 1120x640（竖屏 640x1120），包括拉到 13.67 秒的上限。有音频时长度 = 音频（最长 13.67）。"""
+    更长用 12 秒档 1120x640（竖屏 640x1120），包括拉到 12.96 秒的上限。有音频时长度 = 音频（最长 12.96）。"""
     if has_audio:
         a = float(audio_seconds or 0)
         what = f"音频 {a:.1f} 秒" if a > 0 else "音频时长读不到"
@@ -1081,7 +1082,7 @@ def generate_video_comfy(image_path: str, prompt: str, seconds: float, width: in
     audio_local = None
     if audio_path and os.path.isfile(audio_path):
         dur = h3_audio_seconds(audio_path)
-        seconds = minimax_audio_video_seconds(dur)  # 跟音频（至少 4 秒），最长 13.67 秒（328 帧，分辨率仍是 12 秒档）
+        seconds = minimax_audio_video_seconds(dur)  # 跟音频（至少 4 秒），最长 12.96 秒（311 帧，分辨率仍是 12 秒档）
         if dur > MINIMAX_MAX_SECONDS:
             say(f"场景音频 {dur:.1f} 秒，超过 {MINIMAX_MAX_SECONDS:.2f} 秒，只用前 {MINIMAX_MAX_SECONDS:.2f} 秒")
         audio_local = os.path.join(tempfile.gettempdir(), f"h3_{stamp}_audio.wav")
@@ -1174,12 +1175,7 @@ def generate_video_comfy(image_path: str, prompt: str, seconds: float, width: in
         output_path = os.path.join(os.path.dirname(os.path.abspath(image_path)), v["filename"])
     os.makedirs(os.path.dirname(os.path.abspath(output_path)) or ".", exist_ok=True)
     say(f"下载 {v['filename']} → {output_path}")
-    with requests.get(f"{base}/view", params={"filename": v["filename"], "subfolder": v.get("subfolder", ""),
-                                              "type": v.get("type", "output")}, stream=True, timeout=600) as r:
-        r.raise_for_status()
-        with open(output_path, "wb") as f:
-            for chunk in r.iter_content(1 << 20):
-                f.write(chunk)
+    _download_comfy_view(base, v, say=say, dest=output_path)
     try:  # t156u: 旁边记一份 prompt_id / 提示词 / 送进去的图（顺序 = Picture 1, 2, …）
         with open(output_path + ".h3.json", "w", encoding="utf-8") as f:
             json.dump({"prompt_id": prompt_id, "seed": seed, "seconds": seconds,
@@ -1552,6 +1548,75 @@ def _init_latent_from_base(wf: Dict[str, Any], ks: str, *, load_id: str, vae_ref
             drop += ups
 
 
+_COMFY_SERVER_LOCKS = {}
+_COMFY_SERVER_LOCKS_GUARD = threading.Lock()
+_VIEW_TRIES = 4
+_VIEW_TIMEOUT = (30, 300)  # 连接 30 秒，读文件 300 秒。4MB 的图够用；断了再取，不靠一次死等。
+
+
+def _comfy_server_lock(base: str) -> threading.RLock:
+    """同一台 ComfyUI：上一张结果还在往回传时，不再提交下一张。"""
+    key = str(base or "").rstrip("/")
+    with _COMFY_SERVER_LOCKS_GUARD:
+        lock = _COMFY_SERVER_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _COMFY_SERVER_LOCKS[key] = lock
+        return lock
+
+
+def _download_comfy_view(base: str, item: dict, *, say=None, dest: str = "") -> bytes:
+    """结果已经在 ComfyUI 上写好了。往回传时 Windows 可能把连接掐掉，隔几秒再取，不重新跑。
+
+    dest 给了就写到那个文件（先写 .part，齐了再换上）。没给就返回字节。"""
+    import time
+
+    params = {
+        "filename": item.get("filename") or "",
+        "subfolder": item.get("subfolder") or "",
+        "type": item.get("type") or "output",
+    }
+    name = params["filename"] or "结果"
+    last = None
+    for attempt in range(1, _VIEW_TRIES + 1):
+        part = (dest + ".part") if dest else ""
+        try:
+            if attempt > 1 and callable(say):
+                say(f"下载中断，第 {attempt} 次再取 {name}")
+            with requests.get(
+                f"{str(base).rstrip('/')}/view", params=params, stream=True, timeout=_VIEW_TIMEOUT,
+            ) as resp:
+                resp.raise_for_status()
+                if dest:
+                    os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
+                    with open(part, "wb") as out:
+                        for chunk in resp.iter_content(1 << 20):
+                            if chunk:
+                                out.write(chunk)
+                    if os.path.getsize(part) <= 0:
+                        raise RuntimeError("下载到的文件是空的")
+                    os.replace(part, dest)
+                    return b""
+                chunks = [chunk for chunk in resp.iter_content(1 << 20) if chunk]
+            data = b"".join(chunks)
+            if not data:
+                raise RuntimeError("下载到的文件是空的")
+            return data
+        except (requests.RequestException, OSError, RuntimeError) as exc:
+            last = exc
+            if part and os.path.isfile(part):
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+            print(f"[ComfyUI] 下载 {name} 第 {attempt}/{_VIEW_TRIES} 次没成功：{exc}")
+            if attempt < _VIEW_TRIES:
+                time.sleep(5 * attempt)
+    raise RuntimeError(
+        f"图已经在 ComfyUI 上生成好了，传回这台机器时连接断了（{last}）。已重试 {_VIEW_TRIES} 次，没有重新跑。"
+    )
+
+
 def generate_image_moss_edit(prompt: str, images, *, server=None, seed=None,
                              workflow_path=None, timeout_s: float = 1800.0,
                              status=None, negative=None, adapt: bool = True, width=None, height=None,
@@ -1643,55 +1708,54 @@ def generate_image_moss_edit(prompt: str, images, *, server=None, seed=None,
     say(f"正面提示词 {len(prompt)} 字；image slots={slot_keys}")
     print("[ComfyUI MOSS] positive prompt:\n" + prompt[:1200])
 
-    client_id = str(uuid.uuid4())
-    r = requests.post(f"{base}/prompt", json={"prompt": wf, "client_id": client_id}, timeout=60)
-    if r.status_code != 200:
-        raise RuntimeError(f"ComfyUI /prompt HTTP {r.status_code}: {r.text[:800]}")
-    prompt_id = r.json()["prompt_id"]
-    say(f"已提交 prompt_id={prompt_id}（seed={seed}，底图 + {len(ref_names)} 参考）")
+    lock = _comfy_server_lock(base)
+    lock.acquire()
+    try:
+        client_id = str(uuid.uuid4())
+        r = requests.post(f"{base}/prompt", json={"prompt": wf, "client_id": client_id}, timeout=60)
+        if r.status_code != 200:
+            raise RuntimeError(f"ComfyUI /prompt HTTP {r.status_code}: {r.text[:800]}")
+        prompt_id = r.json()["prompt_id"]
+        say(f"已提交 prompt_id={prompt_id}（seed={seed}，底图 + {len(ref_names)} 参考）")
 
-    started = time.monotonic()
-    last_say = 0.0
-    entry = None
-    while time.monotonic() - started < timeout_s:
-        try:
-            h = requests.get(f"{base}/history/{prompt_id}", timeout=30).json()
-        except requests.RequestException as e:
-            h = {}
-            print(f"[ComfyUI MOSS] /history 读取失败：{e}")
-        entry = h.get(prompt_id)
-        if entry and (entry.get("status") or {}).get("completed") is not None:
-            st = entry.get("status") or {}
-            if st.get("status_str") == "error":
-                err = next((m[1] for m in st.get("messages", []) if m and m[0] == "execution_error"), {})
-                raise RuntimeError(
-                    f"ComfyUI 运行出错（{err.get('node_type')}）：{str(err.get('exception_message'))[:500]}"
-                )
-            if entry.get("outputs"):
-                break
-        elapsed = time.monotonic() - started
-        if elapsed - last_say >= 15:
-            say(f"生成中 … {int(elapsed)} 秒")
-            last_say = elapsed
-        time.sleep(2.0)
-    else:
-        raise RuntimeError(f"等了 {int(timeout_s)} 秒，ComfyUI 还没生成完（prompt_id={prompt_id}）")
+        started = time.monotonic()
+        last_say = 0.0
+        entry = None
+        while time.monotonic() - started < timeout_s:
+            try:
+                h = requests.get(f"{base}/history/{prompt_id}", timeout=30).json()
+            except requests.RequestException as e:
+                h = {}
+                print(f"[ComfyUI MOSS] /history 读取失败：{e}")
+            entry = h.get(prompt_id)
+            if entry and (entry.get("status") or {}).get("completed") is not None:
+                st = entry.get("status") or {}
+                if st.get("status_str") == "error":
+                    err = next((m[1] for m in st.get("messages", []) if m and m[0] == "execution_error"), {})
+                    raise RuntimeError(
+                        f"ComfyUI 运行出错（{err.get('node_type')}）：{str(err.get('exception_message'))[:500]}"
+                    )
+                if entry.get("outputs"):
+                    break
+            elapsed = time.monotonic() - started
+            if elapsed - last_say >= 15:
+                say(f"生成中 … {int(elapsed)} 秒")
+                last_say = elapsed
+            time.sleep(2.0)
+        else:
+            raise RuntimeError(f"等了 {int(timeout_s)} 秒，ComfyUI 还没生成完（prompt_id={prompt_id}）")
 
-    imgs = []
-    for out in (entry.get("outputs") or {}).values():
-        imgs += [x for x in (out.get("images") or []) if x.get("filename")]
-    if not imgs:
-        raise RuntimeError(f"ComfyUI 完成了但没有图片输出：{json.dumps(entry.get('outputs'), ensure_ascii=False)[:300]}")
-    v = imgs[0]
-    say(f"下载 {v['filename']}")
-    with requests.get(
-        f"{base}/view",
-        params={"filename": v["filename"], "subfolder": v.get("subfolder", ""), "type": v.get("type", "output")},
-        timeout=600,
-    ) as resp:
-        resp.raise_for_status()
-        data = resp.content
-    return Image.open(io.BytesIO(data)).convert("RGB")
+        imgs = []
+        for out in (entry.get("outputs") or {}).values():
+            imgs += [x for x in (out.get("images") or []) if x.get("filename")]
+        if not imgs:
+            raise RuntimeError(f"ComfyUI 完成了但没有图片输出：{json.dumps(entry.get('outputs'), ensure_ascii=False)[:300]}")
+        v = imgs[0]
+        say(f"下载 {v['filename']}")
+        data = _download_comfy_view(base, v, say=say)
+        return Image.open(io.BytesIO(data)).convert("RGB")
+    finally:
+        lock.release()
 
 
 # ---------------------------------------------------------------------------
@@ -2011,6 +2075,11 @@ def _run_comfy_image_prompt(base, wf, timeout_s, say):
     import time
     import uuid
 
+    with _comfy_server_lock(base):
+        return _run_comfy_image_prompt_locked(base, wf, timeout_s, say, uuid, time)
+
+
+def _run_comfy_image_prompt_locked(base, wf, timeout_s, say, uuid, time):
     client_id = str(uuid.uuid4())
     r = requests.post(f"{base}/prompt", json={"prompt": wf, "client_id": client_id}, timeout=60)
     if r.status_code != 200:
@@ -2052,11 +2121,5 @@ def _run_comfy_image_prompt(base, wf, timeout_s, say):
         raise RuntimeError(f"ComfyUI 完成了但没有图片输出：{json.dumps(entry.get('outputs'), ensure_ascii=False)[:300]}")
     v = imgs[0]
     say(f"下载 {v['filename']}")
-    with requests.get(
-        f"{base}/view",
-        params={"filename": v["filename"], "subfolder": v.get("subfolder", ""), "type": v.get("type", "output")},
-        timeout=600,
-    ) as resp:
-        resp.raise_for_status()
-        data = resp.content
+    data = _download_comfy_view(base, v, say=say)
     return Image.open(BytesIO(data)).convert("RGB")

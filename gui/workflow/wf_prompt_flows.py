@@ -343,12 +343,11 @@ class PromptFlowsMixin:
             print(f"⚠️ 分节退回后保存 / 刷新失败：{exc}")
 
     def _chain_video_segment(self, token, style, status, done, enhance="qn", account="") -> None:  # t395u
-        """克隆那一节的视频末帧 → 尾帧增强（t376u：none / moss / qn / grok，保持原画风 + 项目画风）
-        → 原场景 zero_image_last。后台线程跑；不增强或增强失败就用原末帧（缩到项目尺寸）。
+        """克隆那一节的视频末帧原样接到原场景 zero_image_last，不在这里增强。
+        生成下一节深视频、真正把这张图发给 workflow 之前，再看它有没有增强过。
         完成后在主线程 ``done(起始图, 是否增强, 说明)``。"""
         import threading
 
-        from utility import video_segments as vs
         from utility.file_util import get_file_path
         from utility.scene_image_slots import write_chained_next_zero_image_last
 
@@ -362,10 +361,7 @@ class PromptFlowsMixin:
                 frame = fp.extract_frame(src, False) if src and os.path.isfile(src) else None
                 if not frame or not os.path.isfile(frame):
                     raise RuntimeError("这一节视频的末帧没取出来")
-                path, enhanced, note = vs.enhance_segment_last_frame(
-                    frame, mode=enhance, style=style, status=status, account=account)
-                if not enhanced:
-                    path = fp.resize_image_smart(frame) or frame
+                path, enhanced, note = fp.resize_image_smart(frame) or frame, False, ""
             except Exception as exc:  # noqa: BLE001
                 path, note = "", str(exc)
             self.root.after(0, lambda: finish(path, enhanced, note))
@@ -373,13 +369,12 @@ class PromptFlowsMixin:
         def finish(path, enhanced, note) -> None:
             from utility.last_frame_chain import clear_segment_chain_pending
 
-            clear_segment_chain_pending(clone)  # t386u: 分节接完了；以后再导入这一场照常增强
+            clear_segment_chain_pending(clone)  # 分节接完了。这张末帧还没增强，下一节生成前再看。
             written = ""
             if path and os.path.isfile(path):
                 try:
                     written = write_chained_next_zero_image_last(scene, path)
-                    print(f"🔗 分节：{('「' + vs.last_frame_enhance_label(enhance) + '」增强后的') if enhanced else '原'}"
-                          "末帧写进原场景 zero_image_last，作为下一节的起始图")
+                    print("🔗 分节：原末帧写进原场景 zero_image_last，作为下一节的起始图")
                 except Exception as exc:  # noqa: BLE001
                     note = f"{note}；写 zero_image_last 失败：{exc}".strip("；")
             if not written:  # 导入时已经把原末帧接到下一场（= 原场景）的 zero_image_last
@@ -1254,6 +1249,19 @@ class PromptFlowsMixin:
                     return path
             return ""
 
+        def get_frame_scene(which: str):
+            """首帧 / 尾帧选的是哪一场。current 是当前场，prev / next 是旁边那场。"""
+            if not self.workflow:
+                return None
+            if which == "current":
+                return current_scene()
+            idx = self.current_scene_index + (-1 if which == "prev" else 1)
+            scenes = self.workflow.scenes or []
+            if not (0 <= idx < len(scenes)):
+                return None
+            other = scenes[idx]
+            return other if isinstance(other, dict) else None
+
         def get_neighbor_image(which: str, key: str) -> str:
             if not self.workflow:
                 return ""
@@ -1458,6 +1466,7 @@ class PromptFlowsMixin:
             ),
             get_image=get_image,
             get_neighbor_image=get_neighbor_image,
+            get_frame_scene=get_frame_scene,
             copy_image=lambda path: bool(self.copy_image_to_clipboard(path, silent=True)),
             open_manual=lambda prompt, images, extra=None: self.llm_api.show_manual_window(
                 prompt, "", images=images, on_image_response=_on_video_image_response,

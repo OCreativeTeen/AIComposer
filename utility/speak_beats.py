@@ -1,7 +1,7 @@
 """t452u: 讲话动作（speak_action）里每个 <N> 段都是单独的一拍（beat），按写的顺序一拍一拍来，不合并。
 
   * 只有圆括号、没有说出来的话的一段 = 单独动作：这个人只做动作，不说话，嘴不动，单独占时间
-    （t454u: 固定 1 秒，不管括号里几个字）。
+    （一句短语 0.75 秒，两句 1.5 秒，三句或更多 2 秒）。
   * 有说出来的话的一段 = 说话（括号里的动作是边说边做的）。
   * 同一个人连着两段（``<1>(动作)<1>说话``）也是两拍，不能合成一段。
 
@@ -18,9 +18,11 @@ from dataclasses import dataclass, field
 
 from utility.speaking_marks import PAUSE_MARK_RE, parse_speaking_turns
 
-ACTION_BEAT_MIN_SECONDS = 1.0  # 一段纯动作最短 1 秒
-ACTION_BEAT_MAX_SECONDS = 2.0  # 最长 2 秒
+ACTION_BEAT_MIN_SECONDS = 0.75  # 一句短语
+ACTION_BEAT_MID_SECONDS = 1.5  # 两句短语
+ACTION_BEAT_MAX_SECONDS = 2.0  # 三句短语或更多
 ACTION_BEAT_SECONDS = ACTION_BEAT_MIN_SECONDS  # 旧名字：最短那一档
+_PHRASE_SPLIT_RE = re.compile(r"[，,、；;。！？!?]+")
 
 _PAREN_RE = re.compile(r"[（(]([^（()）]*)[）)]")
 _SFX_RE = re.compile(r"\[[^\[\]]*\]")
@@ -124,12 +126,52 @@ def action_clip_seconds(text: str) -> float:
     return round(max(ACTION_CLIP_MIN_SECONDS, min(ACTION_CLIP_MAX_SECONDS, secs)), 3)
 
 
+def _phrase_count(action: str) -> int:
+    """一句短语算一段。逗号、顿号、分号、句号分开。方括号里的音效不算。"""
+    body = _SFX_RE.sub(" ", str(action or ""))
+    body = _PAREN_RE.sub(lambda m: " " + (m.group(1) or "") + " ", body)
+    n = 0
+    for part in _PHRASE_SPLIT_RE.split(body):
+        if _CJK_RE.search(part) or _WORD_RE.search(part):
+            n += 1
+    return n
+
+
 def action_beat_seconds(action: str) -> float:
-    """一段纯动作按动作有多复杂占 1 到 2 秒。6 个字及以内 1 秒，每多 5 个字加 0.5 秒，16 个字起 2 秒。
-    括号里的字不算讲话长度。配合的音效、音乐、咳嗽、笑声不另加秒数。"""
-    n = _units(action)
-    secs = ACTION_BEAT_MIN_SECONDS + 0.1 * max(0, n - 6)
-    return round(min(ACTION_BEAT_MAX_SECONDS, max(ACTION_BEAT_MIN_SECONDS, secs)), 1)
+    """一段纯动作按里面有几句短语：一句 0.75 秒，两句 1.5 秒，三句或更多 2 秒。
+    方括号里的音效、感叹、咳嗽、笑声、叹气、音乐不另加秒数。"""
+    n = _phrase_count(action)
+    if n <= 0:
+        return 0.0
+    if n == 1:
+        return ACTION_BEAT_MIN_SECONDS
+    if n == 2:
+        return ACTION_BEAT_MID_SECONDS
+    return ACTION_BEAT_MAX_SECONDS
+
+
+_BRACKET_ACTION_RE = re.compile(r"[（(]([^（()）]*)[）)]\s*(?:\[[^\[\]]*\]\s*)+")
+
+
+def bracket_paired_action_seconds(text: str) -> float:
+    """同一段里有说出来的字，又有圆括号动作紧挨着方括号，而且这串后面没有再说出来的字：
+    按这个动作的短语：一句 0.75 秒，两句 1.5 秒，三句或更多 2 秒。方括号里的音效、感叹、音乐不另加。
+    动作后面紧跟着说出来的字，仍是边说边做，不加。整段没有说出来的字时返回 0，单独动作那一拍另算。"""
+    raw = str(text or "")
+    speech, _actions = split_speech_actions(raw)
+    if not speech:
+        return 0.0
+    total = 0.0
+    for match in _BRACKET_ACTION_RE.finditer(raw):
+        after = _SFX_RE.sub(" ", raw[match.end():])
+        nxt = _PAREN_RE.search(after)
+        head = after[:nxt.start()] if nxt else after
+        if _has_spoken(head):
+            continue
+        act = (match.group(1) or "").strip(" ，,、")
+        if act:
+            total += action_beat_seconds(act)
+    return round(total, 2)
 
 
 def sfx_cue_seconds(text: str) -> float:
@@ -184,7 +226,7 @@ def nonverbal_hint(action: str) -> str:
 
 def silent_beat_seconds(text: str) -> float:
     """所有单独动作拍要多给的秒数之和。"""
-    return round(sum(b.seconds for b in speak_beats(text)), 1)
+    return round(sum(b.seconds for b in speak_beats(text)), 2)
 
 
 def has_separate_beats(text: str) -> bool:
@@ -247,3 +289,114 @@ def separate_leading_actions(text: str, original: str = "") -> str:
 
     ``original`` 留着是为了加工写回的调用不变。只有动作、或动作加方括号、后面没有说出来的字，本来就是一段。"""
     return str(text or "")
+
+
+def _edge_phrases(text: str) -> list:
+    body = _SFX_RE.sub(" ", str(text or ""))
+    body = _PAREN_RE.sub(lambda m: " " + (m.group(1) or "") + " ", body)
+    out = []
+    for part in _PHRASE_SPLIT_RE.split(body):
+        part = part.strip()
+        if _CJK_RE.search(part) or _WORD_RE.search(part):
+            out.append(part)
+    return out
+
+
+def _edge_spoken_bounds(body: str):
+    """说出来的字在这一段里的起止。没有说出来的字就返回 None。停顿标记不算说话。"""
+    masked = PAUSE_MARK_RE.sub(lambda m: " " * len(m.group(0)), str(body or ""))
+    masked = _SFX_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    masked = _PAREN_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    starts, ends = [], []
+    for match in list(_CJK_RE.finditer(masked)) + list(_WORD_RE.finditer(masked)):
+        starts.append(match.start())
+        ends.append(match.end())
+    if not starts:
+        return None
+    return min(starts), max(ends)
+
+
+def _edge_sound(action: str, brackets: list) -> str:
+    if brackets:
+        return brackets[0]
+    text = str(action or "")
+    if any(word in text for word in ("叹", "嘆", "唉")):
+        return "[轻叹]"
+    if "笑" in text:
+        return "[一声笑]"
+    if "咳" in text:
+        return "[轻咳]"
+    return "[衣料声]"
+
+
+def _with_edge_sound(body: str) -> str:
+    """纯动作这一段已经有方括号就不动。没有就补在最后一个圆括号后面。"""
+    raw = str(body or "")
+    if _SFX_RE.search(raw):
+        return raw
+    phrases = _edge_phrases(raw)
+    sound = _edge_sound("".join(phrases), [])
+    end = max(raw.rfind(")"), raw.rfind("）"))
+    if end < 0:
+        return f"({phrases[0] if phrases else '微微一顿'}){sound}"
+    return raw[:end + 1] + sound + raw[end + 1:]
+
+
+def ensure_scene_edge_actions(text: str) -> str:
+    """第一段改成一句短语的纯动作加方括号。最后一段改成纯动作加方括号，结尾的动作不缩短。
+
+    第一段原来是动作加说话：只把第一句短语拆到前面，其余短语仍跟着后面的话。
+    最后一段原来是说话：句尾已有的动作拆成自己的一段；没有就补一句很短的。"""
+    from utility.speaking_marks import SpeechTurn, format_speaking_turns
+
+    turns = parse_speaking_turns(text)
+    if not turns:
+        return str(text or "")
+    items = [(t.speaker, bool(t.monologue), bool(t.cut_before), t.text) for t in turns]
+    items = _edge_open(items)
+    items = _edge_close(items)
+    rebuilt = [SpeechTurn(speaker, body, mono, cut) for speaker, mono, cut, body in items if str(body or "").strip()]
+    return format_speaking_turns(rebuilt) or str(text or "")
+
+
+def _edge_open(items: list) -> list:
+    speaker, mono, cut, body = items[0]
+    bounds = _edge_spoken_bounds(body)
+    if bounds is None:
+        phrases = _edge_phrases(body)
+        if phrases:
+            sound = _edge_sound(phrases[0], _SFX_RE.findall(body))
+            items[0] = (speaker, False, cut, f"({phrases[0]}){sound}")
+        return items
+    start, _end = bounds
+    lead, rest = body[:start], body[start:]
+    phrases = _edge_phrases(lead)
+    phrase = phrases[0] if phrases else "微微一顿"
+    extra = f"({'，'.join(phrases[1:])})" if len(phrases) > 1 else ""
+    sound = _edge_sound(phrase, _SFX_RE.findall(lead))
+    opened = [(speaker, False, cut, f"({phrase}){sound}")]
+    kept = (extra + rest).strip()
+    if kept:
+        opened.append((speaker, mono, False, kept))
+    return opened + items[1:]
+
+
+def _edge_close(items: list) -> list:
+    speaker, mono, cut, body = items[-1]
+    bounds = _edge_spoken_bounds(body)
+    if bounds is None:
+        if _edge_phrases(body):
+            items[-1] = (speaker, mono, cut, _with_edge_sound(body))
+        return items
+    _start, end = bounds
+    tail = body[end:]
+    phrases = _edge_phrases(tail)
+    brackets = _SFX_RE.findall(tail)
+    if phrases or brackets:
+        action = "，".join(phrases) if phrases else "微微一顿"
+        sound = _edge_sound(action, brackets)
+        items[-1] = (speaker, mono, cut, body[:end].rstrip())
+        items.append((speaker, False, False, f"({action}){sound}"))
+        return items
+    items.append((speaker, False, False, "(微微一顿)[衣料声]"))
+    return items

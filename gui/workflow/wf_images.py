@@ -390,6 +390,7 @@ class ImagesMixin:
             if not frame:
                 messagebox.showinfo("放入", "这一帧没有缩放好。", parent=self.root)
                 return
+            # 从视频抽出的帧先原样放上，不记成高分辨率。生成深视频用到它时再增强。
             refresh_scene_media(scene, image_type, ".webp", frame)
             self._pool_clip_slot_image(scene, image_type, scene.get(image_type) or frame)
             self.workflow.save_scenes_to_json()
@@ -432,7 +433,12 @@ class ImagesMixin:
         if not source or not os.path.isfile(source):
             messagebox.showinfo("放入", empty, parent=self.root)
             return
+        from utility.image_hd import image_is_hd, mark_image_hd
+
+        source_was_hd = image_is_hd(other, source_key)
         refresh_scene_media(scene, image_type, ".webp", source, True)
+        if source_was_hd:
+            mark_image_hd(scene, image_type)
         self._pool_clip_slot_image(scene, image_type, scene.get(image_type) or source)
         self.workflow.save_scenes_to_json()
         self.display_image_on_canvas_for_track(image_type)
@@ -465,6 +471,10 @@ class ImagesMixin:
         if not file_path or not os.path.isfile(file_path):
             messagebox.showerror("放入", "新图没有处理好。", parent=self.root)
             return
+        from utility.image_hd import image_is_hd, mark_image_hd
+
+        start_was_hd = image_is_hd(scene, start_key)
+        last_was_hd = image_is_hd(scene, last_key)
         if is_last:
             old_path = scene.get(last_key) or ""
             if old_path and os.path.isfile(old_path):
@@ -478,6 +488,15 @@ class ImagesMixin:
                 refresh_scene_media(scene, last_key, ".webp", old_path, True)
             refresh_scene_media(scene, start_key, ".webp", file_path, True)
             self._pool_clip_slot_image(scene, start_key, file_path)
+        # 挪过去的旧图如果本来就修好了，新格子接着算修好。粘贴或拖进来的新图也算已经是高分辨率。
+        if is_last:
+            if last_was_hd:
+                mark_image_hd(scene, start_key)
+            mark_image_hd(scene, last_key)
+        else:
+            if start_was_hd:
+                mark_image_hd(scene, last_key)
+            mark_image_hd(scene, start_key)
         self.workflow.save_scenes_to_json()
         self.display_image_on_canvas_for_track(start_key)
         self.display_image_on_canvas_for_track(last_key)
@@ -1038,8 +1057,11 @@ class ImagesMixin:
         if skipped:
             print(f"🧊 跳过 {skipped} 场已冻结的 zero_image_last")
 
+        from utility.image_hd import mark_image_hd
+
         for scene in writable:
             refresh_scene_media(scene, image_type, ".webp", file_path, True)
+            mark_image_hd(scene, image_type)  # 拖入或粘贴的图算已经是高分辨率
             self._pool_clip_slot_image(scene, image_type, file_path)
 
         self.workflow.save_scenes_to_json()
@@ -1229,8 +1251,10 @@ class ImagesMixin:
                 raise RuntimeError("返回的图没有写成文件")
             messagebox.showerror("图片修改", "返回的图没有写成文件。", parent=self.root)
             return
+        from utility.image_hd import image_is_hd, mark_image_hd
         from utility.scene_image_slots import write_edited_scene_images_with_backup
 
+        old_clip_hd = image_is_hd(scene, "clip_image")
         try:
             written, backed_up = write_edited_scene_images_with_backup(scene, file_path)
         except Exception as exc:
@@ -1243,6 +1267,12 @@ class ImagesMixin:
                 raise RuntimeError("返回的图没有写入场景图")
             messagebox.showerror("图片修改", "返回的图没有写入场景图。", parent=self.root)
             return
+        if exact_size:  # 提高分辨率写回来的图，就是已经修复过的
+            for slot in ("clip_image", "zero_image"):
+                if slot in written:
+                    mark_image_hd(scene, slot, written[slot])
+        if backed_up and old_clip_hd and written.get("clip_image_last"):
+            mark_image_hd(scene, "clip_image_last", written["clip_image_last"])
         for slot in ("clip_image", "clip_image_last"):
             if slot in written and not (slot == "clip_image_last" and backed_up):  # 备份的旧图不再进图片库
                 self._pool_clip_slot_image(scene, slot, written[slot])

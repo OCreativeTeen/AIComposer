@@ -575,6 +575,12 @@ class LayoutMixin:
             text="调整集",
             width=8,
             command=self.open_adjust_episode_dialog,
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(
+            episode_btn_row,
+            text="理顺讲话",
+            width=8,
+            command=self.smooth_episode_speech,
         ).pack(side=tk.LEFT)
 
         scene_gap = ttk.Frame(right_panel, height=24)

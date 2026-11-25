@@ -8,7 +8,11 @@ import project_manager
 from utility.file_util import get_file_path, show_auto_close_popup
 import shutil
 from gui.choice_dialog import askchoice, askchoice_media_preview
-from gui.workflow.wf_common import _download_folder_list_matching_suffixes, _external_media_pick_folders
+from gui.workflow.wf_common import (
+    _download_folder_list_matching_suffixes,
+    _external_media_pick_folders,
+    _user_downloads_folder,
+)
 
 
 class MediaImportMixin:
@@ -183,17 +187,33 @@ class MediaImportMixin:
     def _audio_names_in(self, folder: str) -> list:
         if not folder or not os.path.isdir(folder):
             return []
+        suffixes = (".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus")
         names = [
             name
             for name in os.listdir(folder)
-            if name.lower().endswith((".mp3", ".wav"))
+            if name.lower().endswith(suffixes)
             and os.path.isfile(os.path.join(folder, name))
         ]
         return sorted(names)
 
     def _download_audio_source(self) -> tuple[str, list]:
-        folder, _videos = self._download_mp4_source()
-        return folder, self._audio_names_in(folder)
+        """音频「下载」：先看用户 Downloads，再看工作目录和 L:，最后看项目 download。
+
+        不跟视频走。视频所在的那个目录里未必有音频。
+        """
+        downloads = _user_downloads_folder()
+        ordered = [downloads]
+        for folder in _external_media_pick_folders():
+            if os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(downloads)):
+                continue
+            ordered.append(folder)
+        for folder in ordered:
+            names = self._audio_names_in(folder)
+            if names:
+                return folder, names
+        download_path = config.get_project_path(self.workflow.pid) + "/download"
+        os.makedirs(download_path, exist_ok=True)
+        return download_path, self._audio_names_in(download_path)
 
     def _channel_audio_source(self) -> tuple[str, list]:
         folder, _videos = self._channel_mp4_source()
@@ -216,20 +236,36 @@ class MediaImportMixin:
         start = float(audio.get("start") or 0.0)
         end = float(audio.get("end") or 0.0)
         speed = float(audio.get("speed") or 1.0)
-        volume = float(audio.get("volume") or 1.0)
+        fade_in = max(0.0, float(audio.get("fade_in") or 0.0))
+        fade_out = max(0.0, float(audio.get("fade_out") or 0.0))
+        if audio.get("use") == "replace":
+            volume = max(0.1, min(1.0, float(
+                audio.get("mix_ratio") if audio.get("mix_ratio") is not None else audio.get("volume") or 1.0
+            )))
+        else:
+            volume = float(audio.get("volume") or 1.0)
         duration = float(audio.get("duration") or 0.0)
         untouched = (
             abs(volume - 1.0) < 0.001
             and abs(speed - 1.0) < 0.05
             and start <= 0.05
             and (duration <= 0 or end >= duration - 0.05)
+            and fade_in < 0.01
+            and fade_out < 0.01
         )
         wav = src if untouched and src and os.path.isfile(src) else _build_preview_segment_wav(
             src, start, end, speed, volume,
         )
         if not wav:
             return video_path, ""
-        mixed = self.workflow.ffmpeg_processor.add_audio_to_video(video_path, wav, True, "speed")
+        fp = self.workflow.ffmpeg_processor
+        if fade_in > 0.01 or fade_out > 0.01:
+            audio_dur = float(fp.get_duration(wav) or 0.0)
+            if audio_dur > 0.05:
+                faded = fp.extract_audio_segment(wav, 0, audio_dur, fade_in, fade_out)
+                if faded:
+                    wav = faded
+        mixed = fp.add_audio_to_video(video_path, wav, True, "speed")
         if mixed and os.path.isfile(mixed):
             return mixed, wav
         return video_path, wav
@@ -799,7 +835,6 @@ class MediaImportMixin:
             return
         folder = os.path.dirname(clip)
         name = os.path.basename(clip)
-        project_audio_folder, project_audio_files = self._project_audio_source()
         pick = askchoice_media_preview(
             "编辑这一场片段",
             [name],
@@ -807,12 +842,7 @@ class MediaImportMixin:
             self.root,
             use_mp4_video_preview=True,
             build_volume_adjusted_pair=self._build_volume_adjusted_mp4_wav_pair,
-            audio_sources=[{
-                "key": "project",
-                "label": "项目",
-                "folder": project_audio_folder,
-                "choices": project_audio_files,
-            }],
+            audio_sources=self._audio_source_specs(),
             audio_edit=True,
             later_scene_lengths=self._later_scene_lengths(),
         )

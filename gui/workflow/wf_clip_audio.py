@@ -9,6 +9,17 @@ from utility.file_util import get_file_path, show_auto_close_popup
 from gui.choice_dialog import askchoice
 
 
+def scenes_from_anchor(ordered, anchor) -> list:
+    """从当前这场起到这份列表的末尾。前面的场不包含。"""
+    rows = [s for s in (ordered or []) if isinstance(s, dict)]
+    if not isinstance(anchor, dict):
+        return []
+    start = next((i for i, s in enumerate(rows) if s is anchor), None)
+    if start is None:
+        return [anchor]
+    return rows[start:]
+
+
 class ClipAudioMixin:
     def apply_tts_audio_to_scene_track(
         self,
@@ -380,7 +391,7 @@ class ClipAudioMixin:
         return engine
 
     def choose_clip_transcribe_scope(self):
-        """把主轨声音转成讲稿。范围是本场、本集，或全部场。"""
+        """把主轨声音转成讲稿。本场只做当前这场。本集和全部都从当前这场起，做到本集结束或全部结束，前面的场不做。"""
         picked = askchoice(
             "音频转录：请选择范围\n（取消 = 放弃）",
             [
@@ -408,9 +419,9 @@ class ClipAudioMixin:
         if scope == "scene":
             targets = [scene_anchor]
         elif scope == "episode":
-            targets = list(self.workflow.scenes_in_story(scene_anchor) or [scene_anchor])
+            targets = scenes_from_anchor(self.workflow.scenes_in_story(scene_anchor), scene_anchor)
         else:
-            targets = [s for s in (self.workflow.scenes or []) if isinstance(s, dict)]
+            targets = scenes_from_anchor(self.workflow.scenes, scene_anchor)
         if not targets:
             messagebox.showwarning("音频转录", "没有要转录的场。", parent=self.root)
             return

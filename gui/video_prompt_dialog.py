@@ -259,6 +259,7 @@ def open_video_prompt_dialog(
     get_place=None,
     get_image=None,
     get_neighbor_image=None,
+    get_frame_scene=None,
     copy_image=None,
     open_manual=None,
     simple_actions=None,
@@ -481,7 +482,7 @@ def open_video_prompt_dialog(
         dlg.destroy()
 
     _episode_state = {"started": False}  # t172u: 全集提交：这一场的提示词做出来了（已交给打磨 / 发送）
-    _seg_start = {"path": ""}  # t370u: 分节：这一节的起始图（上一节末帧，已提高分辨率）
+    _seg_start = {"path": ""}  # 分节：这一节的起始图（上一节的原末帧；深视频用到且还没增强过才修）
     _hold_server = {"key": ""}  # 双机：这一场（含拆开的几段 / 几节）固定用这一台
 
     batch_settings = None
@@ -563,9 +564,18 @@ def open_video_prompt_dialog(
             story_on = story_on or not performance_host
             use_sp = not story_on
             fyi_only = False
+        # 生视频、进 Strata 之前用程序对位：讲话或动作里第一个人永远是 <1>，人物名单跟着对调。
+        # 只改这一次生成用的副本，不写回这场。Strata 之后只把提示词写顺。
+        record_scenes = scenes
+        if not performance:
+            scenes = [config_prompt.reorder_video_speakers(scene) for scene in scenes]
+            if any(
+                new is not old and str(new.get("speak_action") or "") != str(old.get("speak_action") or "")
+                for old, new in zip(record_scenes, scenes)
+            ):
+                print("人物对位：讲话或动作里第一个人改成 <1>，人物名单已跟着对调。这一场存档不变。")
         speaker_bindings = []
         if use_sp and not performance and config_prompt.normalize_story_style(scene_mode) in ("story_speak", "podcast"):
-            scenes = [config_prompt.reorder_video_speakers(scene) for scene in scenes]
             speaker_bindings = list(dict.fromkeys(
                 binding for scene in scenes if (binding := config_prompt.video_speaker_image_binding(scene))
             ))
@@ -613,7 +623,7 @@ def open_video_prompt_dialog(
                 _speech_speed = 1.0
             _cap = str(scenes[0].get("caption") or scenes[0].get("title") or "").strip()
             print(f"⏱ 自动长度：{_cap[:20] or '这一场'} {_why}")
-        # 每一场都走上面的自动长度：最短约 5.17 秒（124 帧），最长约 13.67 秒（328 帧）。
+        # 每一场都走上面的自动长度：最短约 5.17 秒（124 帧），最长约 12.96 秒（311 帧）。
         # 不再把单独动作压成 4.5 秒短片。
         style = (_look.get("visual_style") or get_style() or "").strip()  # t235u
         if not style:
@@ -713,11 +723,59 @@ def open_video_prompt_dialog(
             _first_token = batch_settings.get("first_frame") if batch_settings is not None else first_choice()
             start = _frame_path(_first_token or "current:clip_image")
             end = _last_path
-            if _seg_start.get("path"):  # t370u: 分节：上一节末帧（已提高分辨率）就是这一节的起始图
+
+            def _remember(new, path):
+                if new and new != path and callable(on_scene_record):
+                    try:
+                        on_scene_record()
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"⚠️ 分辨率修复写回后没有存盘：{exc}")
+                return new or path
+
+            def _hd_frame(token, path):
+                """深视频用到的这一格还没增强过，就先修，写回，再发给 workflow。"""
+                if not path or not token or ":" not in str(token) or not callable(get_frame_scene):
+                    return path
+                which, slot = str(token).split(":", 1)
+                try:
+                    scene = get_frame_scene(which)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"⚠️ 没找到这一格的场（{exc}），先用现在的图")
+                    return path
+                if not isinstance(scene, dict):
+                    return path
+                from utility import image_hd
+
+                return _remember(image_hd.ensure_slot_hd(scene, slot), path)
+
+            def _hd_used_file(path):
+                """分节接过来的末帧不在选项格子上：对上哪一格就修哪一格，对不上就只修这一次用的文件。"""
+                import os as _os_hd
+
+                from utility import image_hd
+
+                want = image_hd._abs(path)
+                for sc in scenes:
+                    for slot in image_hd.HD_SLOTS:
+                        if image_hd._abs(sc.get(slot)) != want:
+                            continue
+                        return _remember(image_hd.ensure_slot_hd(sc, slot), path)
+                out, enhanced, note = image_hd.prepare_video_frame(path)
+                if not enhanced and note:
+                    print(f"⚠️ 这一张还没做分辨率修复（{note}），先用现在的图")
+                return out if enhanced and out and _os_hd.path.isfile(str(out)) else path
+
+            _repair = _cfg_mm.is_minimax(backend)
+            if _repair and not _seg_start.get("path"):
+                start = _hd_frame(_first_token or "current:clip_image", start)
+            if _repair and end:
+                end = _hd_frame(_last_token, end)
+                _last_path = end
+            if _seg_start.get("path"):  # 分节：上一节的原末帧。深视频用到它、又还没增强过，这时才修。
                 import os as _os_seg
 
                 if _os_seg.path.isfile(_seg_start["path"]):
-                    start = _seg_start["path"]
+                    start = _hd_used_file(_seg_start["path"]) if _repair else _seg_start["path"]
             if start:
                 images.append(start)
                 if frames == "two" and end:
@@ -933,7 +991,7 @@ def open_video_prompt_dialog(
         try:
             import time as _time
 
-            scenes[0]["video_speech_speed"] = {
+            record_scenes[0]["video_speech_speed"] = {
                 "speed": _eff_speed, "length": _dur, "normal_seconds": _speech_normal,
                 "backend": backend, "at": round(_time.time(), 1),
                 # t419u/t420u: 提交时就记下没有讲话；导入时用本场音频（不看对话框现在的勾选）
@@ -986,7 +1044,7 @@ def open_video_prompt_dialog(
         def _log_prompt(pre: str, post: str, why: str = "") -> None:
             try:  # t156u: 记下 Strata 前 / 后的提示词（单场）
                 if len(scenes) == 1:
-                    config_prompt.record_video_prompt_log(scenes[0], pre, post, backend, why)
+                    config_prompt.record_video_prompt_log(record_scenes[0], pre, post, backend, why)
                     if callable(on_scene_record):
                         on_scene_record()
             except Exception as exc:  # noqa: BLE001
@@ -999,7 +1057,15 @@ def open_video_prompt_dialog(
         _episode_state["started"] = True
         _need_presence = bool(not performance and _pres is not None and _pres["refs"])  # t392u: 参考图工作流有肖像 → 先看谁在场景图里
         _polish_on = bool(selected(polish_var))
-        if not _polish_on and not _need_presence:
+        _need_sounds = False
+        if _h3_build is not None and not performance and use_sp and _cfg_mm.is_minimax(backend):
+            try:
+                _need_sounds = any(
+                    config_prompt.bare_action_gaps(str(s.get("speak_action") or "")) for s in scenes
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"⚠️ 纯动作缺音效没查到：{exc}")
+        if not _polish_on and not _need_presence and not _need_sounds:
             final = config_prompt.ensure_video_no_subtitle_first_line(prompt, **_shot_kw)
             _log_prompt(prompt, final, "没用 Strata")
             _deliver(final)
@@ -1010,6 +1076,7 @@ def open_video_prompt_dialog(
         from utility.prompt_polish import polish_h3_with_people, polish_video_prompt
 
         hint.config(text=("Strata 精简提示词…（几秒钟，失败会自动用原提示词）" if _polish_on
+                          else "Strata 给没有方括号的纯动作补一段音效…" if _need_sounds
                           else "Strata 看场景图里有哪些说话人…"), foreground="#1f5fbf")
         try:
             go.state(["disabled"])
@@ -1038,13 +1105,29 @@ def open_video_prompt_dialog(
         _orig_images, _orig_nrefs = list(images), extra.get("portrait_refs")
 
         def _work() -> None:
+            rebuilt = None
+            if _need_sounds and _h3_build is not None:
+                try:
+                    from utility.prompt_polish import fill_scene_action_sounds
+
+                    changed = False
+                    for i, sc in enumerate(list(scenes)):
+                        filled = fill_scene_action_sounds(sc)
+                        if filled is not sc:
+                            scenes[i] = filled
+                            changed = True
+                    if changed:
+                        rebuilt = config_prompt.ensure_video_no_subtitle_first_line(_h3_build(None), **_shot_kw)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"⚠️ 纯动作补音效没做成（{exc}），仍用原来的动作")
+                    rebuilt = None
             try:
-                base = _presence() if _need_presence else prompt
+                base = _presence() if _need_presence else (rebuilt or prompt)
             except Exception as exc:  # noqa: BLE001
                 print(f"⚠️ [人物在场] 提示词没重做（{exc}），用原提示词和原来的图")
                 images[:] = _orig_images
                 extra["portrait_refs"] = _orig_nrefs
-                base = prompt
+                base = rebuilt or prompt
             box["pre"] = base
             if not _polish_on:
                 box["v"] = (base, "没用 Strata 精简")
@@ -1402,7 +1485,7 @@ def open_video_prompt_dialog(
         """「自动」现在会选什么（和提交、导入同一个函数）。"""
         try:
             if with_audio:
-                auto_info_lbl.config(text="跟场景音频\n4.46–13.67秒")
+                auto_info_lbl.config(text="跟场景音频\n4.46–12.96秒")
                 return
             scs = [s for s in (get_scenes() or []) if isinstance(s, dict)]
             sp = " ".join(str(s.get("speak_action") or "") for s in scs)
@@ -1484,18 +1567,14 @@ def open_video_prompt_dialog(
                  and not single)
         if single:
             _ep_note = (f"这一场的讲话按 <Ns> / <s> 分成 {_segs[0]} 节，一节一节生成：每节做完插成前面一场，"
-                        + ("末帧不增强，直接作为下一节的起始图。" if enhance_var.get() == "none" else
-                           f"末帧用「{_vs_enh.last_frame_enhance_label(enhance_var.get())}」提高分辨率后作为下一节的起始图"
-                           "（增强失败就用原末帧）。"))
+                        "末帧原样作为下一节的起始图。生成下一节深视频之前，这张图还没增强过才提高分辨率。")
         else:
             _ep_note = (
                 f"将用以上选项生成第 {k_no}–{m_no} 场的视频，共 {n} 场。"
                 + (" MiniMax 双机：不同场轮流分到两台，两台同时做。一场一开始生成，下一场就交给另一台。" if _dual
                    else " 一场做完、下载好再提交下一场。")
-                + (f" 其中 {_seg_scenes} 场的讲话要分节（<Ns> / <s>），一节一节生成，这几节留在这一场分到的那一台，末帧"
-                   + ("不增强直接" if enhance_var.get() == "none"
-                      else f"用「{_vs_enh.last_frame_enhance_label(enhance_var.get())}」提高分辨率后")
-                   + "接下一节。"
+                + (f" 其中 {_seg_scenes} 场的讲话要分节（<Ns> / <s>），一节一节生成，这几节留在这一场分到的那一台。"
+                   "末帧原样接下一节；生成下一节深视频之前，这张图还没增强过才提高分辨率。"
                    if _seg_scenes else "")
             )
         if not _confirm_before_submit(episode_note=_ep_note):
@@ -1605,7 +1684,7 @@ def open_video_prompt_dialog(
 
         def step(i: int) -> None:
             """t370u: 一节一节来：还能分就先把第 1 节克隆成前面一场（只留这一节的讲话），在克隆上生成；
-            最后一节直接生成原场景。后面的节用上一节末帧（提高分辨率后）做起始图。"""
+            最后一节直接生成原场景。后面的节用上一节的原末帧做起始图，生成前还没增强过才提高分辨率。"""
             sg = state["seg"]
             target = todo[i]
             work = target
@@ -1677,7 +1756,7 @@ def open_video_prompt_dialog(
                 _fail(f"{label}：自动导入出错（{exc}），已停止。前面完成 {state['ok']} 场。")
 
         def after_part(i: int, label: str) -> None:
-            """t370u: 一节导入好了。是克隆的那一节：末帧提高分辨率 → 原场景 zero_image_last → 接着做下一节。"""
+            """一节导入好了。克隆的那一节：原末帧接到原场景 zero_image_last，接着做下一节。"""
             sg = state["seg"]
             tok = sg.get("token")
             if not tok:
@@ -1687,9 +1766,7 @@ def open_video_prompt_dialog(
             sg["token"] = None  # 这一节做成了，克隆留下
             state["parts"] += 1
             _enh = _vs_enh.normalize_last_frame_enhance(selected(enhance_var))
-            pvar.set(f"第 {i + 1}/{n} 场（{label}）：这一节做好了；"
-                     + ("末帧不增强，" if _enh == "none" else f"末帧用「{_vs_enh.last_frame_enhance_label(_enh)}」提高分辨率，")
-                     + "接下一节…")
+            pvar.set(f"第 {i + 1}/{n} 场（{label}）：这一节做好了；末帧先接上，生成下一节前再看要不要提高分辨率…")
             style_now = (_look.get("visual_style") or get_style() or "").strip()
             # Grok Image 增强用这次提交选的 Chrome 账户；MiniMax 提交没选过就用上次记下的
             _enh_account = (account or _last_submit.get("account") or "") if _enh == "grok" else ""
@@ -1698,8 +1775,8 @@ def open_video_prompt_dialog(
                 print(f"🎞️ 分节末帧提高分辨率：{msg}")
 
             def _chained(path, enhanced, note) -> None:
-                if not enhanced and _enh != "none":
-                    print(f"⚠️ 分节：{label} 末帧没有提高分辨率（{note}），用原末帧接下一节")
+                if note and not path:
+                    print(f"⚠️ 分节：{label} 末帧没接上（{note}）")
                 sg["part"] += 1
                 sg["start"] = path or str((tok.get("scene") or {}).get("zero_image_last") or "")
                 if state["stop"]:
@@ -1863,8 +1940,8 @@ def open_video_prompt_dialog(
                     _enh_account = (account or _last_submit.get("account") or "") if _enh == "grok" else ""
 
                     def _chained(frame, enhanced, note) -> None:
-                        if not enhanced and _enh != "none":
-                            print(f"⚠️ 分节：{job['label']} 末帧没有提高分辨率（{note}），用原末帧接下一节")
+                        if note and not frame:
+                            print(f"⚠️ 分节：{job['label']} 末帧没接上（{note}）")
                         sg["part"] += 1
                         sg["start"] = frame or str((tok.get("scene") or {}).get("zero_image_last") or "")
                         log(f"{job['label']}：这一节好了，接着在 {_mmd.server_label(job['server'])} 做下一节")
@@ -2047,7 +2124,7 @@ def open_video_prompt_dialog(
         ep_btn.pack(side=tk.TOP, fill=tk.X, pady=(6, 0))
     audio_note = ttk.Label(
         advanced,
-        text="场景音频只有 MiniMax 能用。作为说话或作为唱歌时，长度跟音频；超过 13.67 秒会分段再接上。不加音频时按说出来的话算长度，一场一段。"
+        text="场景音频只有 MiniMax 能用。作为说话或作为唱歌时，长度跟音频；超过 12.96 秒会分段再接上。不加音频时按说出来的话算长度，一场一段。"
         "双机：不同场轮流分到两台，两台同时做。同一场拆开的几节留在分到的那一台，按顺序接末帧。"
         "分节时上一节的末帧按「尾帧增强」接到下一节。"
         "Grok / Gemini 不送场景音频。"

@@ -113,6 +113,9 @@ def apply_enhanced_result(next_scene: dict, raw_dest: str, path: str, enhanced: 
         except Exception as exc:  # noqa: BLE001
             print(f"⚠️ 增强后的末帧没写进下一场 zero_image_last（保留原末帧）：{exc}")
             return ""
+    from utility.image_hd import mark_image_hd
+
+    mark_image_hd(next_scene, "zero_image_last", written)
     print(f"✨ 末帧用「{label}」增强后写进下一场（id={next_scene.get('id')}）zero_image_last")
     if callable(on_written):
         try:

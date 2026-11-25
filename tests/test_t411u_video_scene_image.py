@@ -67,13 +67,12 @@ class VideoCutKeepsRefImageTest(unittest.TestCase):
                          {"os": os, "refresh_scene_media": refresh, "get_file_path": lambda s, k: s.get(k) or ""})
             fn(wf)
             self.assertEqual(scenes[0]["clip_image"], "REF1")
+            self.assertEqual(scenes[1]["clip_image"], "DEFAULT")  # 首帧不替换 clip
             self.assertEqual(scenes[2]["clip_image"], "REF3")
-            self.assertIn("first.webp", os.path.basename(scenes[1]["clip_image"]))   # 没参考图的照旧用首帧
             for sid in (1, 2, 3):
                 self.assertIn((sid, "clip"), writes)
                 self.assertIn((sid, "clip_image_last"), writes)
-            self.assertNotIn((1, "clip_image"), writes)
-            self.assertNotIn((3, "clip_image"), writes)
+                self.assertNotIn((sid, "clip_image"), writes)
 
 
 class SourceKindTest(unittest.TestCase):

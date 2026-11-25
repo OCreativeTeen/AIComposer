@@ -53,19 +53,19 @@ class SilentBeatsHelperTest(unittest.TestCase):
         said = ["A says: <d>[Chinese] x</d>", "B says: <d>[Chinese] y</d>"]
         out, info = cp.h3_silent_beats(_scene(), rows, said, scale=0.7, seconds=13.6666667)
         self.assertEqual(len(out), 2)
-        self.assertTrue(out[0].startswith("First, a silent opening moment: from 0.0 s to 1.7 s (a full 1.7 s), "))
-        self.assertIn("the first spoken word is heard only at 1.7 s; then, a says: <d>[Chinese] x</d>", out[0])
+        self.assertTrue(out[0].startswith("First, a silent opening moment: from 0.0 s to 1.5 s (a full 1.5 s), "))
+        self.assertIn("the first spoken word is heard only at 1.5 s; then, a says: <d>[Chinese] x</d>", out[0])
         self.assertIn("a quiet sigh", out[0])
-        self.assertIn("The last spoken word ends by 12.5 s", out[1])
-        self.assertIn("from 12.5 s to 13.7 s (a full 1.2 s), 封氏 (S2) 坐在一旁，神色黯然 "
-                      "[sound effect or a short phrase of music] with lips closed", out[1])
+        self.assertIn("The last spoken word ends by 12.17 s", out[1])
+        self.assertIn("from 12.17 s to 13.67 s (a full 1.5 s), 封氏 (S2) does 坐在一旁，神色黯然 for a full 1.5 s, "
+                      "the sound is [sound effect or a short phrase of music], with lips closed", out[1])
         self.assertTrue(out[1].endswith("until the clip ends."))
-        self.assertEqual((info["opening"], info["closing"], info["total"], info["speech_seconds"]), (1.7, 1.2, 2.9, 10.8))
-        self.assertIn("0.0–1.7 s is a silent action by 甄士隐 (S1) before the first word", info["summary"])
-        self.assertIn("12.5–13.7 s is a silent action by 封氏 (S2) after the last word", info["summary"])
-        self.assertIn("remaining 10.8 s", info["summary"])
+        self.assertEqual((info["opening"], info["closing"], info["total"], info["speech_seconds"]), (1.5, 1.5, 3.0, 10.7))
+        self.assertIn("0.0–1.5 s is a silent action by 甄士隐 (S1) before the first word", info["summary"])
+        self.assertIn("12.17–13.67 s is a silent action by 封氏 (S2) after the last word", info["summary"])
+        self.assertIn("remaining 10.7 s", info["summary"])
         self.assertNotIn(". ", info["summary"][:-1])  # 一句话，Strata 锁定时整句换回
-        self.assertNotIn("0.7 s", " ".join(out) + info["summary"])
+        self.assertNotIn(" 0.7 s", " ".join(out) + info["summary"])
 
     def test_no_silent_beats_or_mismatch_is_noop(self):
         rows = cp._scene_speakers(_scene())
@@ -83,15 +83,14 @@ class SilentBeatsHelperTest(unittest.TestCase):
 
     def test_beat_plan_silent_full_second(self):
         line = cp.speak_beat_plan_line(_scene(), 0.711)
-        self.assertIn("silent action only, mouth closed, a full 1.7 s", line)
-        self.assertIn("silent action only, mouth closed, a full 1.2 s", line)
-        self.assertIn("a full 1.7 s", cp.speak_beat_plan_line(_scene()))
-        self.assertIn("a full 1.2 s", cp.speak_beat_plan_line(_scene()))
+        self.assertIn("pure action section, silent action only, mouth closed: the action is 坐在蓬車內，望著窗外遠山輕嘆, "
+                      "it lasts a full 1.5 s", line)
+        self.assertIn("it lasts a full 1.5 s", cp.speak_beat_plan_line(_scene()))
         sp = cp.minimax_speech_seconds("方才那幾畝薄田也已變賣了，往後的日子只能靠岳丈家接濟")
         self.assertIn(f"speaks, about {round(sp * 0.711, 1):g} s", line)  # 讲话仍按语速档压缩
 
     def test_auto_speed_compresses_only_speech(self):
-        D = 328 / 24
+        D = 311 / 24
         total = cp.scene_clip_seconds(SA)
         _len, speed, secs, _n = cp.auto_minimax_dynamic_choice(SA, None)
         self.assertEqual(secs, total)
@@ -108,16 +107,16 @@ class SilentBeatsPromptTest(unittest.TestCase):
         p = _h3(speed=0.711, seconds=328 / 24)
         d = _desc(p)
         self.assertNotIn(OPEN_CLAUSE, p)
-        self.assertIn("the clip opens with a full 1.7 s silent action beat with every mouth closed; lip sync starts on "
-                      "the very first syllable of the first spoken line at 1.7 s", p)
+        self.assertIn("the clip opens with a full 1.5 s silent action beat with every mouth closed; lip sync starts on "
+                      "the very first syllable of the first spoken line at 1.5 s", p)
         self.assertIn("except the silent action beats, which play on their own", p)
-        self.assertIn("fit into the 10.8 seconds left after the silent action beats", p)
-        self.assertIn("Silent beats: every action-only beat keeps its own time, 1 to 2 seconds", p)
-        self.assertIn("silent action only, mouth closed, a full 1.7 s", p)
-        i_open = d.find("First, a silent opening moment: from 0.0 s to 1.7 s (a full 1.7 s), 甄士隐 (S1) 坐在蓬車內")
+        self.assertIn("fit into the 10.7 seconds left after the silent action beats", p)
+        self.assertIn("Silent beats: every action-only beat keeps its own time, 0.75 to 2 seconds", p)
+        self.assertIn("the action is 坐在蓬車內，望著窗外遠山輕嘆, it lasts a full 1.5 s", p)
+        i_open = d.find("First, a silent opening moment: from 0.0 s to 1.5 s (a full 1.5 s), 甄士隐 (S1) does 坐在蓬車內")
         i_d1 = d.find("<d>[Chinese] 方才")
         i_d2 = d.find("<d>[Chinese] 也只能")
-        i_end = d.find("from 12.5 s to 13.7 s (a full 1.2 s), 封氏 (S2) 坐在一旁")
+        i_end = d.find("from 12.17 s to 13.67 s (a full 1.5 s), 封氏 (S2) does 坐在一旁")
         self.assertTrue(0 <= i_open < i_d1 < i_d2 < i_end, (i_open, i_d1, i_d2, i_end))
         self.assertEqual(re.findall(r"<d>.*?</d>", d),
                          ["<d>[Chinese] 方才那幾畝薄田也已變賣了，往後的日子只能靠岳丈家接濟</d>",
@@ -128,7 +127,7 @@ class SilentBeatsPromptTest(unittest.TestCase):
         self.assertIn("That bracket is not spoken", sound)
         self.assertNotIn("<d>", sound)
         self.assertNotIn("At 00:", d)  # 不用镜头切换的时间戳写法
-        self.assertNotIn("0.7 s", p)
+        self.assertNotIn(" 0.7 s", p)
 
     def test_no_silent_beats_prompt_unchanged(self):
         p = _h3(_scene(sa=SPEAKING))
@@ -146,8 +145,8 @@ class SilentBeatsPromptTest(unittest.TestCase):
         body = p.split("integrated_multimodal_description:", 1)[1]
         polished = "[Shot 1] A man and a woman sit in a carriage. He says: <d>[Chinese] 方才</d> Then she replies."
         out = pp.restore_h3_locked_lines(body, pp.restore_h3_dialogue(body, polished))
-        self.assertIn("First, a silent opening moment: from 0.0 s to 1.7 s", out)
-        self.assertIn("Silent beats: every action-only beat keeps its own time, 1 to 2 seconds", out)
+        self.assertIn("First, a silent opening moment: from 0.0 s to 1.5 s", out)
+        self.assertIn("Silent beats: every action-only beat keeps its own time, 0.75 to 2 seconds", out)
         self.assertIn("<d>[Chinese] 也只能這樣了……唉..</d>", out)
 
 
@@ -158,10 +157,12 @@ SCENE15 = ("<1>(坐在蓬車內，望著窗外遠山輕嘆)<1>方才还立在那
 
 class T454uTimingTest(unittest.TestCase):
     def test_action_only_is_exactly_one_second(self):
-        self.assertEqual(sb.action_beat_seconds("点头"), 1.0)
-        self.assertEqual(sb.action_beat_seconds("坐在蓬車內，望著窗外遠山輕嘆"), 1.7)
+        self.assertEqual(sb.action_beat_seconds("点头"), 0.75)
+        self.assertEqual(sb.action_beat_seconds("坐在蓬車內，望著窗外遠山輕嘆"), 1.5)
         self.assertEqual(sb.action_beat_seconds("坐在蓬車內，望著窗外遠山輕嘆，久久不語，眼眶泛紅，又低頭看著手中的田契"), 2.0)
-        self.assertEqual(cp.scene_action_beat_seconds(SCENE15), 2.9)
+        self.assertEqual(sb.action_beat_seconds("摊开双手，神情激动"), 1.5)
+        self.assertEqual(sb.action_beat_seconds("摊开双手，神情激动，眉头紧锁"), 2.0)
+        self.assertEqual(cp.scene_action_beat_seconds(SCENE15), 3.0)
 
     def test_parentheses_never_count_as_speech(self):
         plain = "<1>方才说了几句话<2>也只能这样了"
@@ -169,14 +170,14 @@ class T454uTimingTest(unittest.TestCase):
         self.assertEqual(cp.minimax_speech_seconds(with_acts), cp.minimax_speech_seconds(plain))
         self.assertEqual(cp.speaking_seconds_estimate(with_acts)[0], cp.speaking_seconds_estimate(plain)[0])
         self.assertEqual(cp.scene_clip_seconds(with_acts), cp.scene_clip_seconds(plain))  # 边说边做不加时间
-        self.assertEqual(cp.scene_clip_seconds(plain + "<2>(神色黯然)"), round(cp.scene_clip_seconds(plain) + 1.0, 1))
+        self.assertEqual(cp.scene_clip_seconds(plain + "<2>(神色黯然)"), round(cp.scene_clip_seconds(plain) + 0.75, 2))
 
     def test_scene15_length(self):
         speech = cp.minimax_speech_seconds(SCENE15)
-        self.assertEqual(speech, 16.3)  # 原来 15.4；「吧.. 唉..」四个点各算一个字
-        self.assertEqual(cp.scene_clip_seconds(SCENE15), 20.2)  # 16.3 讲话 + 1.7 + 1.2 纯动作 + 0.5 + 0.5
+        self.assertEqual(speech, 15.4)  # 字数估算加快 6% 之后；「吧.. 唉..」四个点各算一个字
+        self.assertEqual(cp.scene_clip_seconds(SCENE15), 18.4)  # 15.4 讲话 + 1.5 + 1.5 纯动作
         _len, speed, secs, _note = cp.auto_minimax_dynamic_choice(SCENE15, 17.32)
-        self.assertEqual((secs, speed), (20.2, 0.7))
+        self.assertEqual((secs, speed), (18.4, 0.7))
 
     def test_square_brackets_add_time_and_are_not_a_split(self):
         from utility.speak_beats import scene_sfx_seconds, sfx_cue_seconds
@@ -187,10 +188,21 @@ class T454uTimingTest(unittest.TestCase):
         self.assertEqual(sfx_cue_seconds("一段中国传统丝竹，笛声缓缓从远处传来"), 3.0)
         self.assertAlmostEqual(scene_sfx_seconds("<1>你好 [虫鸣]"), 1.5)
         speech = cp.minimax_speech_seconds("<1>你好")
-        self.assertEqual(cp.scene_clip_seconds("<1>你好 [虫鸣]"), round(speech + 1.0, 1))  # 方括号不另加秒
-        self.assertEqual(cp.scene_clip_seconds("<1>(点头)[嗯]"), round(1.0 + 1.0, 1))  # 只有动作和方括号，按动作
+        self.assertEqual(cp.scene_clip_seconds("<1>你好 [虫鸣]"), speech)  # 方括号不另加秒
+        self.assertEqual(cp.scene_clip_seconds("<1>(点头)[嗯]"), 0.75)  # 只有一句动作和方括号，按动作
         said = cp.minimax_speech_seconds("这事不能再拖了")
-        self.assertEqual(cp.scene_clip_seconds("<1>(点头)[嗯]这事不能再拖了"), round(said + 1.0, 1))  # 有说出来的字，按字数
+        self.assertEqual(cp.scene_clip_seconds("<1>(点头)[嗯]这事不能再拖了"), said)  # 动作后面还有话说，按字数
+        trail = "<2>(伏案，垂目看着杯中酒)唉……进京赶考的事。(轻叹一声)[酒杯放下的闷响]"
+        self.assertEqual(
+            cp.scene_clip_seconds(trail),
+            round(cp.minimax_speech_seconds(trail) + 0.75, 2),
+        )  # 话说完后的动作配上方括号：按动作，音效不另加
+        long_act = "坐在蓬車內，望著窗外遠山輕嘆"
+        self.assertEqual(sb.action_beat_seconds(f"({long_act})[一段中国传统丝竹，笛声缓缓从远处传来]"), 1.5)
+        self.assertEqual(
+            cp.scene_clip_seconds(f"<1>你好({long_act})[一段中国传统丝竹，笛声缓缓从远处传来]"),
+            round(speech + 1.5, 2),
+        )
         only = parse_speaking_turns("<1>[庭院虫鸣]")[0]
         self.assertFalse(turn_is_action_only(only))
         self.assertEqual(speaking_segment_count("<1>你好 [庭院虫鸣]<2>(拱手)", True), 2)
@@ -198,7 +210,7 @@ class T454uTimingTest(unittest.TestCase):
 
     def test_still_preview_ignores_parentheses(self):
         from utility.still_preview import estimate_speaking_preview_seconds as est
-        self.assertEqual(est("<1>(坐在蓬車內，望著窗外遠山輕嘆)<1>方才说了许多话<2>(坐)"), est("<1>方才说了许多话") + 2.7)
+        self.assertEqual(est("<1>(坐在蓬車內，望著窗外遠山輕嘆)<1>方才说了许多话<2>(坐)"), est("<1>方才说了许多话") + 2.25)
         self.assertEqual(est("<1>(微笑，望著窗外遠山)方才说了许多话"), est("<1>方才说了许多话"))
 
     def test_tts_never_reads_parentheses(self):
@@ -270,8 +282,8 @@ class T455uParenthesesKeptTest(unittest.TestCase):
         self.assertEqual(wav, "joined")
         self.assertEqual([t for k, t in sent if k == "tts"], ["方才说了", "也只能这样了"])  # TTS 不念括号
         self.assertEqual([t["text"] for t in timing], [s["text"] for s in stored])  # 记录原样（含括号、含单独动作段）
-        self.assertEqual(timing[0]["end"], 1.7)  # 这段纯动作 1.7 秒，不念
-        self.assertIn(("silence", 1.7), sent)
+        self.assertEqual(timing[0]["end"], 1.5)  # 这段两句短语，1.5 秒，不念
+        self.assertIn(("silence", 1.5), sent)
 
     def test_span_rows_not_merged(self):
         from types import SimpleNamespace

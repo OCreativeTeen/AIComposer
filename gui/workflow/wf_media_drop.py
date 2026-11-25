@@ -188,6 +188,9 @@ class MediaDropMixin:
             fp = self.workflow.ffmpeg_processor
             file_path = fp.resize_image_smart(image_path)
             refresh_scene_media(scene, "clip_image", ".webp", file_path, True)
+            from utility.image_hd import mark_image_hd
+
+            mark_image_hd(scene, "clip_image")  # 拖进来的图算已经是高分辨率
             self.workflow.add_scene_image_to_library(scene, file_path)  # t412u: media/<集>/<场>_<序号>
             self.workflow.save_scenes_to_json()
             self.refresh_gui_scenes()
@@ -209,6 +212,9 @@ class MediaDropMixin:
 
             file_path0 = fp.resize_image_smart(image_paths[0])
             refresh_scene_media(scene0, "clip_image", ".webp", file_path0, True)
+            from utility.image_hd import mark_image_hd
+
+            mark_image_hd(scene0, "clip_image")
             self.workflow.add_scene_image_to_library(scene0, file_path0)
 
             for i in range(1, len(image_paths)):
@@ -216,7 +222,9 @@ class MediaDropMixin:
                 dup["id"] = self.workflow.max_id(dup) + 1
                 self.workflow.scenes.insert(k + i, dup)
                 file_i = fp.resize_image_smart(image_paths[i])
+                dup["image_hd"] = dict(dup.get("image_hd") or {})
                 refresh_scene_media(dup, "clip_image", ".webp", file_i, True)
+                mark_image_hd(dup, "clip_image")
                 self.workflow.add_scene_image_to_library(dup, file_i)
 
             self.workflow.save_scenes_to_json()
@@ -244,7 +252,11 @@ class MediaDropMixin:
                 dup = template.copy()
                 dup["id"] = self.workflow.max_id(dup) + 1
                 file_i = fp.resize_image_smart(img_path)
+                dup["image_hd"] = dict(dup.get("image_hd") or {})
                 refresh_scene_media(dup, "clip_image", ".webp", file_i, True)
+                from utility.image_hd import mark_image_hd
+
+                mark_image_hd(dup, "clip_image")
                 self.workflow.scenes.insert(k + i, dup)
                 self.workflow.add_scene_image_to_library(dup, file_i)
 

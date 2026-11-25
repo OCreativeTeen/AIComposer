@@ -56,7 +56,9 @@ def _snap_mp4_preview_volume(raw: float) -> float:
 
 
 def _is_audio_path(path: str) -> bool:
-    return os.path.splitext(path or "")[1].lower() in (".mp3", ".wav", ".m4a", ".aac")
+    return os.path.splitext(path or "")[1].lower() in (
+        ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus",
+    )
 
 
 def _probe_audio_duration(path: str) -> float:
@@ -395,11 +397,15 @@ def ask_mp4_pick_with_trim_preview(
     if audio_sources:
         usable_audio = [item for item in audio_sources if item.get("folder")]
         if usable_audio:
-            audio_source_var.set(usable_audio[0]["key"])
-            audio_folder_box[0] = usable_audio[0]["folder"]
-            audio_choices.extend(usable_audio[0].get("choices") or [])
+            # 项目目录常常是空的。先打开第一个真有文件的来源，下载文件夹里的音频才能直接选。
+            chosen_audio = next((item for item in usable_audio if item.get("choices")), usable_audio[0])
+            audio_source_var.set(chosen_audio["key"])
+            audio_folder_box[0] = chosen_audio["folder"]
+            audio_choices.extend(chosen_audio.get("choices") or [])
         audio_box = ttk.LabelFrame(left, text="音频", padding=4)
         audio_box.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
+        audio_where = ttk.Label(audio_box, text="", foreground="#555", wraplength=320, justify=tk.LEFT)
+        audio_where.pack(fill=tk.X, anchor=tk.W, pady=(0, 4))
         if len(usable_audio) > 1:
             audio_src_row = ttk.Frame(audio_box)
             audio_src_row.pack(fill=tk.X, anchor=tk.W, pady=(0, 4))
@@ -414,6 +420,9 @@ def ask_mp4_pick_with_trim_preview(
         audio_listbox.pack(fill=tk.BOTH, expand=True)
         for name in audio_choices:
             audio_listbox.insert(tk.END, name)
+        audio_where.config(
+            text=f"{audio_folder_box[0]}（{len(audio_choices)} 个）" if audio_folder_box[0] else "没有音频目录"
+        )
         if audio_edit:
             use_row = ttk.Frame(audio_box)
             use_row.pack(fill=tk.X, pady=(6, 0))
@@ -1289,15 +1298,24 @@ def ask_mp4_pick_with_trim_preview(
             return
         has = audio_state.get("clip") is not None
         mixing = has and audio_use_var.get() == "mix"
+        replacing = audio_use_var.get() == "replace"
+        ratio_name.config(text="音量" if replacing else "混音比例")
+        if replacing:
+            ratio_scale.configure(from_=0.1, to=1.0)
+            if float(mix_ratio_var.get()) < 0.1:
+                mix_ratio_var.set(0.1)
+        else:
+            ratio_scale.configure(from_=0.0, to=1.0)
+        _on_mix_ratio()
         for index, widget in enumerate(audio_edit_widgets):
             if index < 2:
                 _set_enabled(widget, has)
             elif index == 6:
-                _set_enabled(widget, mixing and bool(fade_in_on.get()))
+                _set_enabled(widget, has and bool(fade_in_on.get()))
             elif index == 9:
-                _set_enabled(widget, mixing and bool(fade_out_on.get()))
+                _set_enabled(widget, has and bool(fade_out_on.get()))
             else:
-                _set_enabled(widget, mixing)
+                _set_enabled(widget, has)
         for widget in span_widgets:
             if widget is span_widgets[1]:
                 widget.config(state="readonly" if mixing else "disabled")
@@ -1414,6 +1432,9 @@ def ask_mp4_pick_with_trim_preview(
         audio_listbox.delete(0, tk.END)
         for name in audio_choices:
             audio_listbox.insert(tk.END, name)
+        audio_where.config(
+            text=f"{audio_folder_box[0]}（{len(audio_choices)} 个）" if audio_folder_box[0] else "没有音频目录"
+        )
         audio_state["clip"] = None
         audio_state["fn"] = ""
         audio_state["armed"] = False
@@ -1600,11 +1621,20 @@ def ask_mp4_pick_with_trim_preview(
                 f"{fade_in_line}，{fade_out_line}。{cut_line}"
             )
         elif audio_edit and c is not None and ac is not None:
+            audio_len = max(0.0, (ac.end - ac.start) / max(float(ac.speed or 1.0), 0.1))
+            level = max(0.1, min(1.0, float(mix_ratio_var.get())))
+            fade_in = _fade_seconds(fade_in_on, fade_in_sec)
+            fade_out = _fade_seconds(fade_out_on, fade_out_sec)
+            fade_in_line = f"开头渐强 {fade_in:.1f} 秒" if fade_in > 0 else "开头不渐强"
+            fade_out_line = f"结尾渐弱 {fade_out:.1f} 秒" if fade_out > 0 else "结尾不渐弱"
             plan = (
                 f"你在编辑这段视频，并选了音频。\n"
-                f"视频：{sel_fn[0]}，{c.start:.1f}–{c.end:.1f} 秒，速度 {c.speed:g}。\n"
-                f"音频：{audio_state.get('fn') or ''}，{ac.start:.1f}–{ac.end:.1f} 秒，速度 {ac.speed:g}。{vol_line}\n"
-                f"做法：用这段音频换掉视频里的声音。两边长度不一致时，把视频缩放到和音频一样长。"
+                f"画面还是这一段：{sel_fn[0]}，{c.start:.1f}–{c.end:.1f} 秒，不换别的视频。\n"
+                f"音频：{audio_state.get('fn') or ''}，{ac.start:.1f}–{ac.end:.1f} 秒，速度 {ac.speed:g}，"
+                f"处理后大约 {audio_len:.1f} 秒。音量 {level * 100:.0f}%。\n"
+                f"{fade_in_line}，{fade_out_line}。\n"
+                f"做法：先按音量和渐强渐弱处理好这段音频，再换掉原来的声音。"
+                f"视频加快或放慢，让画面长度和这段音频一样。"
             )
         elif c is not None and ac is not None:
             plan = (
@@ -1689,10 +1719,14 @@ def ask_mp4_pick_with_trim_preview(
             _close()
             return
         try:
-            if audio_edit and ac is not None:
-                video_vol = 1.0 if audio_use_var.get() == "replace" else vol
+            if audio_edit and ac is not None and audio_use_var.get() == "replace":
+                # 替换：画面区间保持原速裁出来，长度交给后面按这段音频去加快或放慢。
                 mp4_adj, wav_adj = build_adjusted_pair(
-                    c.path, video_vol, start=c.start, end=c.end, speed=round(c.speed, 3),
+                    c.path, 1.0, start=c.start, end=c.end, speed=1.0,
+                )
+            elif audio_edit and ac is not None:
+                mp4_adj, wav_adj = build_adjusted_pair(
+                    c.path, vol, start=c.start, end=c.end, speed=round(c.speed, 3),
                 )
             elif ac is not None:
                 mp4_adj, wav_adj = build_adjusted_pair(
@@ -1731,7 +1765,11 @@ def ask_mp4_pick_with_trim_preview(
                 }
                 if audio_edit:
                     audio_payload["use"] = audio_use_var.get()
-                    audio_payload["mix_ratio"] = float(mix_ratio_var.get())
+                    level = float(mix_ratio_var.get())
+                    if audio_use_var.get() == "replace":
+                        level = max(0.1, min(1.0, level))
+                        audio_payload["volume"] = level
+                    audio_payload["mix_ratio"] = level
                     audio_payload["fade_in"] = _fade_seconds(fade_in_on, fade_in_sec)
                     audio_payload["fade_out"] = _fade_seconds(fade_out_on, fade_out_sec)
                     try:

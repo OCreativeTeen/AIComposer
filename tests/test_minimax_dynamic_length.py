@@ -55,8 +55,9 @@ class MiniMaxFrameMathTest(unittest.TestCase):
         self.assertEqual(h3(12), 294)
         self.assertAlmostEqual(exact(12), 294 / 24)
         self.assertEqual(SDP["MINIMAX_MIN_FRAMES"], 124)
-        self.assertEqual(SDP["MINIMAX_MAX_FRAMES"], 328)
-        self.assertAlmostEqual(SDP["MINIMAX_MAX_SECONDS"], 328 / 24)
+        self.assertEqual(SDP["MINIMAX_MAX_FRAMES"], 311)
+        self.assertAlmostEqual(SDP["MINIMAX_MAX_SECONDS"], 311 / 24)
+        self.assertEqual((311 - 5) % 17, 0)
 
     def test_legal_frames_are_17n_plus_5_not_8n_plus_1(self):
         for frames in (124, 141, 158, 175, 192, 209, 226, 243, 260, 277, 294):
@@ -78,9 +79,9 @@ class MiniMaxFrameMathTest(unittest.TestCase):
         self.assertEqual(speech(0), 124)
         self.assertEqual(speech(1.0), 124)
         self.assertEqual(speech(4.9), 124)
-        self.assertEqual(speech(20.0), 328)
+        self.assertEqual(speech(20.0), 311)
         self.assertEqual(speech(12.25), 311)
-        self.assertEqual(speech(13.0), 328)
+        self.assertEqual(speech(13.0), 311)
 
     def test_submit_seconds_does_not_snap_middle_to_bucket(self):
         sec = SDP["minimax_seconds_from_frames"]
@@ -102,8 +103,8 @@ class MiniMaxFrameMathTest(unittest.TestCase):
     def test_audio_follows_same_alignment_keeps_4s_floor(self):
         audio = SDP["minimax_audio_video_seconds"]
         h3 = SDP["minimax_h3_frames"]
-        self.assertAlmostEqual(audio(0), 328 / 24)
-        self.assertAlmostEqual(audio(20), 328 / 24)
+        self.assertAlmostEqual(audio(0), 311 / 24)
+        self.assertAlmostEqual(audio(20), 311 / 24)
         self.assertEqual(h3(audio(4.0)), 107)
         self.assertGreaterEqual(audio(5.5) * 24, 107)
         self.assertEqual(h3(audio(5.5)), 141)

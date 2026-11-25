@@ -91,15 +91,50 @@ class VideoSpeakerOrderingTest(unittest.TestCase):
         import project_manager as pm
 
         rows = [{"body": actor, "role": "person"} for actor in ("甲（右侧）", "乙（左侧）", "丙（后方）", "丁")]
-        original = {"actor": "stored cast", "speaking": "<2> first <0.5> <3> second <2s> thought <1> third"}
+        original = {"actor": "stored cast", "speak_action": "<2> first <0.5> <3> second <2s> thought <1> third"}
         with patch.object(cp, "_scene_speakers", return_value=rows), patch.object(
             pm, "format_actor_entries", side_effect=lambda cast: " | ".join(r["body"] for r in cast), create=True
         ):
             result = cp.reorder_video_speakers(original)
-            self.assertIs(cp.reorder_video_speakers(dict(original, speaking="<9> unknown"))["actor"], original["actor"])
+            bad = dict(original, speak_action="<9> unknown")
+            self.assertIs(cp.reorder_video_speakers(bad), bad)
         self.assertEqual(result["actor"], "乙（左侧） | 丙（后方） | 甲（右侧） | 丁")
-        self.assertEqual(result["speaking"], "<1> first <0.5> <2> second <1s> thought <3> third")
-        self.assertTrue(original["speaking"].startswith("<2>"))
+        self.assertEqual(result["speak_action"], "<1> first <0.5> <2> second <1s> thought <3> third")
+        self.assertTrue(original["speak_action"].startswith("<2>"))
+        self.assertEqual(original["actor"], "stored cast")
+
+    def test_opening_action_by_second_person_becomes_first(self):
+        from unittest.mock import patch
+
+        import config_prompt as cp
+        import project_manager as pm
+
+        rows = [
+            {"body": "man/mature/chinese/甄士隱", "role": "person"},
+            {"body": "man/mature/chinese/賈雨村", "role": "person"},
+        ]
+        text = "<2>(伏案，垂目看着杯中酒，神色黯然)唉……<1>(放下筷子)雨村兄何出此言"
+        original = {"actor": "stored", "speak_action": text}
+        with patch.object(cp, "_scene_speakers", return_value=rows), patch.object(
+            pm, "format_actor_entries", side_effect=lambda cast: " | ".join(r["body"] for r in cast), create=True
+        ):
+            result = cp.reorder_video_speakers(original)
+        self.assertEqual(result["actor"], "man/mature/chinese/賈雨村 | man/mature/chinese/甄士隱")
+        self.assertTrue(result["speak_action"].startswith("<1>(伏案"))
+        self.assertIn("<2>(放下筷子)", result["speak_action"])
+        self.assertEqual(original["speak_action"], text)
+
+    def test_video_dialog_reorders_before_strata(self):
+        src = Path(ROOT, "gui/video_prompt_dialog.py").read_text(encoding="utf-8")
+        go = src.split("    def on_go(", 1)[1].split("\n    def ", 1)[0]
+        self.assertLess(go.index("reorder_video_speakers"), go.index("refine_h3"))
+        self.assertIn("if not performance:", go)
+        self.assertIn("scenes = [config_prompt.reorder_video_speakers(scene) for scene in scenes]", go)
+        self.assertNotIn(
+            'if use_sp and not performance and config_prompt.normalize_story_style(scene_mode) in ("story_speak", "podcast"):\n'
+            "            scenes = [config_prompt.reorder_video_speakers(scene) for scene in scenes]",
+            go,
+        )
 
 
 class StoryPerformanceVideoTest(unittest.TestCase):

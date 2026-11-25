@@ -225,8 +225,7 @@ class DialogWiringTest(unittest.TestCase):
     def test_flow_chain_takes_enhance(self):
         flows = _src("gui/workflow/wf_prompt_flows.py")
         self.assertIn('def _chain_video_segment(self, token, style, status, done, enhance="qn", account="")', flows)
-        self.assertIn("vs.enhance_segment_last_frame(", flows)
-        self.assertIn("mode=enhance", flows)
+        self.assertNotIn("vs.enhance_segment_last_frame(", flows)
 
     def test_background_block_compact_lines(self):
         fyi = _src("gui/prompt_fyi.py")

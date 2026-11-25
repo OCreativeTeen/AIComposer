@@ -1257,14 +1257,12 @@ class MagicWorkflow(EpisodeOpsMixin):
     def _apply_item_media_as_scene_clips(self) -> None:
         """场景上有 start 时，按原媒体的起止把每一场切成自己的 clip。
 
-        视频：切出的一段就是 clip，抽出的声音是 clip_audio，这一段的首帧和尾帧是
-        clip_image、clip_image_last（t411u: 这一场有 ref_images 时 clip_image 用那张图，不拿首帧盖掉）。
+        视频：切出的一段就是 clip，抽出的声音是 clip_audio。首帧不写入 clip_image
+        （故事窗、变换、拷贝来的图本来就是高分辨率）。尾帧写入 clip_image_last，导入时不增强。
         音频：按同样的起止切出 clip_audio，再用这一场
         已有的 clip_image 和这段声音合成 clip。最后一场从它的 start 接到媒体结尾。
         start/end 是项目里保存的那份原始媒体上的位置。
         """
-        from utility.material_image_matcher import first_ref_image
-
         media = self._original_media_path()
         scenes = [s for s in (self.scenes or []) if isinstance(s, dict)]
         if not media or not scenes:
@@ -1317,13 +1315,9 @@ class MagicWorkflow(EpisodeOpsMixin):
             if end - start <= 0.01:
                 continue
             key = (round(start, 2), round(end, 2))
-            # t411u: 有参考图（选的图）的场景，场景图就是它，切视频不拿首帧覆盖
-            keep_image = bool(first_ref_image(scene))
             ready = span_ready.get(key)
             if ready:
                 for slot, ext, src in ready:
-                    if slot == "clip_image" and keep_image:
-                        continue
                     if src and os.path.isfile(src):
                         refresh_scene_media(scene, slot, ext, src, True)
                 reused += 1
@@ -1340,12 +1334,7 @@ class MagicWorkflow(EpisodeOpsMixin):
                 if wav and os.path.isfile(wav):
                     refresh_scene_media(scene, "clip_audio", ".wav", wav, True)
                     made.append(("clip_audio", ".wav", wav))
-                first = fp.extract_frame(trimmed, True)
                 last_frame = fp.extract_frame(trimmed, False)
-                if first and os.path.isfile(first):
-                    if not keep_image:
-                        refresh_scene_media(scene, "clip_image", ".webp", first, True)
-                    made.append(("clip_image", ".webp", first))
                 if last_frame and os.path.isfile(last_frame):
                     refresh_scene_media(scene, "clip_image_last", ".webp", last_frame, True)
                     made.append(("clip_image_last", ".webp", last_frame))
@@ -2220,6 +2209,9 @@ class MagicWorkflow(EpisodeOpsMixin):
             try:
                 sized = self.ffmpeg_processor.resize_image_smart(image) or image
                 refresh_scene_media(scene, "clip_image", ".webp", sized, True)
+                from utility.image_hd import mark_image_hd
+
+                mark_image_hd(scene, "clip_image")  # 故事窗配的图算已经是高分辨率
                 written += 1
             except Exception as e:  # noqa: BLE001
                 print(f"⚠️ 场景 {index + 1} 用 ref_images 设 clip_image 失败: {e}")

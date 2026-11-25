@@ -174,7 +174,8 @@ class RefineWiringTest(unittest.TestCase):
         self.assertIn('+ _REFINE_FORMAT_RULE + "\\n" + _SECTION_RULE + "\\n"', body)
         self.assertNotIn("_SPEAK_FORMAT_RULE", body)
         self.assertIn("refine_cast_rules(actor_text, speech_now)", body)
-        self.assertIn('scene["speak_action"] = separate_leading_actions(new_speech, speech_now)', body)
+        self.assertIn("ensure_scene_edge_actions(", body)
+        self.assertIn("separate_leading_actions(new_speech, speech_now)", body)
         self.assertNotIn('scene["speaking"] =', body)
 
 

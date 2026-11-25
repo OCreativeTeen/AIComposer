@@ -108,6 +108,9 @@ def apply_bridge_results(scene: dict, raws: dict, results: dict, *, replace=None
             print(f"⚠️ 承接场{name}增强后没写进去（用复制来的原图）：{exc}")
             continue
         print(f"✨ 承接场（id={scene.get('id')}）{name}已增强：{os.path.basename(str(new or ''))}")
+        from utility.image_hd import mark_image_hd
+
+        mark_image_hd(scene, key, new or scene.get(key))
         done.append(key)
     return done
 

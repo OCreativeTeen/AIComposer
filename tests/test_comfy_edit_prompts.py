@@ -9,6 +9,7 @@ import sys
 import tempfile
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -374,6 +375,43 @@ class ComfyWorkflowTest(unittest.TestCase):
             params = inspect.signature(fn).parameters
             for name in ("negative", "adapt", "width", "height"):
                 self.assertIn(name, params, (fn.__name__, name))
+
+
+class ComfyViewDownloadTest(unittest.TestCase):
+    def test_retries_when_the_connection_drops(self):
+        import requests
+
+        calls = {"n": 0}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def raise_for_status(self):
+                return None
+
+            def iter_content(self, _size):
+                return [b"png"]
+
+        def get(*_args, **_kwargs):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise requests.ConnectionError("reset")
+            return Resp()
+
+        with unittest.mock.patch.object(sdp.requests, "get", get), unittest.mock.patch("time.sleep"):
+            data = sdp._download_comfy_view("http://acer:8188", {"filename": "out.png"})
+        self.assertEqual(data, b"png")
+        self.assertEqual(calls["n"], 3)
+
+    def test_same_server_shares_one_lock(self):
+        self.assertIs(
+            sdp._comfy_server_lock("http://acer:8188"),
+            sdp._comfy_server_lock("http://acer:8188/"),
+        )
 
 
 class ComfyDispatchSourceTest(unittest.TestCase):

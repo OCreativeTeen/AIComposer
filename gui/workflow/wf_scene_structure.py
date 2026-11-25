@@ -11,7 +11,9 @@ from project_manager import refresh_scene_media
 import project_manager
 from utility.file_util import get_file_path, show_auto_close_popup
 from utility.speaking_marks import parse_speaking_turns
-from utility.speak_beats import coerce_llm_text, separate_leading_actions, strip_list_junk  # t452u
+from utility.speak_beats import (  # t452u
+    coerce_llm_text, ensure_scene_edge_actions, separate_leading_actions, strip_list_junk,
+)
 import utility.llm_api as llm_api
 import copy
 
@@ -52,18 +54,21 @@ _SPEAK_FORMAT_RULE = (
     "圆括号用（）或()。方括号只用半角 []。不要用【】〔〕、引号“”「」''、星号。\n"
     "从 <N> 到下一个 <N> 是一段。这一段的长度只看下面三条里对得上的那一条：\n"
     "只有说出来的话，没有圆括号，也没有方括号：按说话的字数。\n"
-    "有圆括号里的动作，又有方括号，没有说出来的句子：按动作，大约 1 到 2 秒。方括号里的音效、语气词或音乐只是配合，不另占时间。\n"
+    "有圆括号里的动作，又有方括号，没有说出来的句子：按动作里有几句短语。一句短语 0.75 秒，两句 1.5 秒，三句或更多 2 秒。方括号里的音效、感叹、咳嗽、笑声、叹气或音乐只是配合，不另占时间。\n"
     "有圆括号，这一段里还有说出来的字：按这些字。动作是配合说话，不另加时间。\n"
     "不要写只有圆括号、后面什么都没有的一段。动作后面要么是说出来的话，要么是方括号。"
-    "方括号里写音效、语气词或音乐，例如 [衣料声] [嗯] [一小段丝竹]。这些不念出来。真正说出来的句子写在括号外面。\n"
-    "例如 <1>先生来了。<1>(拱手)[嗯，幸会]<2>(点头)[衣料声]这事不能再拖了。\n"
-    "最前面、最后面，或者原来两句讲话的中间，都可以加动作，让衔接从容一点。"
+    "方括号里写音效、感叹或音乐，例如 [衣料声] [嗯] [轻叹] [一声笑] [一小段丝竹]。这些不念出来。真正说出来的句子写在括号外面。\n"
+    "第一段必须是纯粹的动作，而且只能有一句短语，后面紧挨方括号，这一段没有说出来的字，大约 0.75 秒。第一段绝不能接着说话。\n"
+    "最后一段也必须是纯粹的动作加方括号，这一段没有说出来的字。结尾的动作可以比开头长。中间要停一下，也用纯动作加方括号。\n"
+    "例如 <1>(微微一顿)[衣料声]<1>(皱着眉)先生来了。<1>(望着窗外远山轻叹)[衣料声]。\n"
+    "最前面、最后面，或者原来两句讲话的中间，都要有这种纯动作，让衔接从容一点。"
     "不要改、不要删原来已经说出来的字。"
 )
 # t452u: 每个 <N> 段是单独的一拍。新加的单独动作自己成一段，后面同一个人再说话时把 <N> 再写一遍；不要合并。
 _SECTION_RULE = (
     "从 <N> 到下一个 <N> 是一段，同一个人连着的两段也各写各的 <N>，不要合并成一段。"
-    "不要写只有圆括号的一段。动作后面是方括号、没有说出来的句子，自己成一段，按动作，例如 <1>(望着窗外远山轻叹)[衣料声]。"
+    "不要写只有圆括号的一段。动作后面是方括号、没有说出来的句子，自己成一段。一句短语 0.75 秒，两句 1.5 秒，三句或更多 2 秒。"
+    "第一段只能是一句短语加方括号，例如 <1>(微微一顿)[衣料声]，不能写成动作加说话。结尾是纯动作加方括号，可以稍长，例如 <1>(望着窗外远山轻叹)[衣料声]。"
     "动作后面是说出来的话，就留在同一段，按话的字数，例如 <1>(点头)方才……。"
     "不写 <N> 的讲员：动作和方括号写一行，说的话另起一行。"
     "speak_action、added、front、back 都只写成一个字符串，不要写成列表或数组。"
@@ -127,18 +132,22 @@ _REFINE_FORMAT_RULE = _SPEAK_FORMAT_RULE.replace(
     _KEEP_WORDS, "原来的话要改写得更细腻，意思和事情的先后不变，不要原样照抄。"
 )
 REFINE_SPEECH_RULE = (
+    "第一段必须先写好：只能是一句短语的纯动作，后面紧挨方括号，这一段没有说出来的字，大约 0.75 秒。"
+    "第一段绝不能是动作加说话，也不能一上来就说话。最后一段也是纯动作加方括号，没有说出来的字，结尾的动作可以比开头长。\n"
+    "例如 <1>(微微一顿)[衣料声]<1>(皱着眉)这事不能再拖了。<1>(望着窗外远山轻叹)[衣料声]。\n"
     "讲话要重写得更细腻，不要照抄原来的句子：每个人的每一句话都换成更贴切、更有分寸的说法，"
     "语气和用词贴合这个人的身份、年龄段和这一刻的心情；原来的意思和事情的先后留着。\n"
-    "每一句说出来的话，都在同一段里配一对圆括号，写这个人说这句话时的表情、神情或姿态。"
-    "例如 <1>(皱着眉)这事不能再拖了。这一段有说出来的字，动作配合这句话，长度按这些字。\n"
-    "不要写只有圆括号的一段。动作后面是方括号、没有说出来的句子时，例如 <1>(拱手)[衣料声]，这一段按动作，大约 1 到 2 秒。"
+    "从第二段起，每一句说出来的话，都在同一段里配一对圆括号，写这个人说这句话时的表情、神情或姿态。"
+    "例如 <1>(皱着眉)这事不能再拖了。这一段有说出来的字，动作配合这句话，长度按这些字。第一段和最后一段不配说出来的字。\n"
+    "不要写只有圆括号的一段。动作后面是方括号、没有说出来的句子时，这一段按短语：一句 0.75 秒，两句 1.5 秒，三句或更多 2 秒。第一段只用一句短语，例如 <1>(微微一顿)[衣料声]。结尾可以稍长。中间要停，也用纯动作加方括号。"
     "动作后面是说出来的话时，例如 <1>(皱着眉)这事不能再拖了，这一段按这些字。两样都要。\n"
     "人物名单里在场、却还没有话的人（只出镜的第四位除外），给他加几句自己的话，和别人一来一往："
     "回应、追问、插话或反应都可以，让人物之间有互动。\n"
     "说话时自然带出这些人是谁、彼此是什么关系；关系只从下面已经写出的内容里取，不要另编一套关系。\n"
     "说的时候留一点间隙，不要赶着把字塞满。整场的长短大体照原来，补上新的话以后可以稍长一点，不要拉长一倍。\n"
     "一段、或者连续几段只有动作、没有说出来的话，可以有，比如两个人打手势、拱手、客气，但不要多。"
-    "不要写只有圆括号的一段。动作后面是方括号、没有说出来的句子时，和说话留在同一场，按动作大约 1 到 2 秒，不念出来。\n"
+    "不要写只有圆括号的一段。动作后面是方括号、没有说出来的句子时，和说话留在同一场，按短语 0.75、1.5 或 2 秒，不念出来。"
+    "第一段只放一句短语的纯动作加方括号。最后一段放纯动作加方括号，可以稍长。\n"
     "方括号里是音效、语气词或音乐，不另占时间。例如 <1>(慢慢站起身，走到窗前)[衣料声]。不要用方括号写动作。\n"
     "用原来的语言来写。\n"
 )
@@ -1318,12 +1327,13 @@ class SceneStructureMixin:
             if not built or not built[1].strip():
                 messagebox.showinfo("场扩展", "这次没有得到承接的动作或旁白，没有插入。", parent=self.root)
                 return None
-            fields = {"caption": caption or "承接·讲员", "actor": built[0], "speak_action": built[1]}
+            fields = {"caption": caption or "承接·讲员", "actor": built[0],
+                      "speak_action": ensure_scene_edge_actions(built[1])}
         else:
             if not speech:
                 messagebox.showinfo("场扩展", "这次没有得到承接的动作，没有插入。", parent=self.root)
                 return None
-            fields = {"caption": caption or "承接·人物", "speak_action": speech}
+            fields = {"caption": caption or "承接·人物", "speak_action": ensure_scene_edge_actions(speech)}
         if visual:
             fields["visual"] = visual
         return fields
@@ -1378,7 +1388,7 @@ class SceneStructureMixin:
             messagebox.showinfo("场扩展", "这次没有得到解说原文，没有插入。", parent=self.root)
             return None
         actor, speak = built
-        return {"caption": "过渡·讲员", "actor": actor, "speak_action": speak}
+        return {"caption": "过渡·讲员", "actor": actor, "speak_action": ensure_scene_edge_actions(speak)}
 
     def _people_transition_fields(self, scene: dict, earlier, later, before: bool):
         """人物过渡：短的画面、讲话和动作。人沿用这一场。"""
@@ -1417,7 +1427,7 @@ class SceneStructureMixin:
             return None
         visual = str(parsed.get("visual") or "").strip()
         caption = str(parsed.get("caption") or "").strip() or "过渡·人物"
-        fields = {"caption": caption, "speak_action": speech}
+        fields = {"caption": caption, "speak_action": ensure_scene_edge_actions(speech)}
         if visual:
             fields["visual"] = visual
         return fields
@@ -1475,7 +1485,8 @@ class SceneStructureMixin:
         if who == "narrator":
             scene["actor"] = actor_text
         # t452u: 新加在说话前面的单独动作自己成一段（<1>(动作)<1>说话），原来的段不动
-        scene["speak_action"] = separate_leading_actions(fields["speak_action"], speech_now)
+        scene["speak_action"] = ensure_scene_edge_actions(
+            separate_leading_actions(fields["speak_action"], speech_now))
         scene.pop("speaking", None)
         if fields.get("visual"):
             scene["visual"] = fields["visual"]
@@ -1883,6 +1894,7 @@ class SceneStructureMixin:
                 "你先看两张图。第一张是首帧，第二张是尾帧。\n"
                 "先分清两张图差在哪：首帧里人还在做什么、东西还立着没有；尾帧里人已经变成什么样、东西已经倒了没有。\n"
                 "现有讲话常常一上来就是尾帧的结果。首帧若还没到那个结果，缺的那段必须补在现有讲话的前面。"
+                "补在最前面的第一段仍只能是一句短语的纯动作加方括号，不能一上来就说话。"
                 "补上的是首帧里正在做的事，和做事时的正常对话，不是一来就跌倒、东西一来就翻。"
                 "例如首帧人还站着干活、锅还没倒，尾帧人已经跌倒、锅已经翻了，现有文字却一上来就是跌倒和锅翻了，"
                 "就要在前面补上站着干活时的动作和当时的对话，然后再接到原来的事，一步步发展到尾帧。\n"
@@ -1894,8 +1906,8 @@ class SceneStructureMixin:
             images = [first_path]
             task = (
                 "这张图是首帧。说话、动作、人物括号里的表情姿态神情、画面，都要和这张图贴切。\n"
-                "开头必须是图里此刻的事：人的位置、姿态、手里的东西、正在做的动作。"
-                "图里还没发生的结果不要写在第一句。事情的先后留着，句子可以改得更顺。"
+                "第一段只能是一句短语的纯动作加方括号，写图里此刻这个人正在做的一个很短的动作，这一段不说话。"
+                "图里还没发生的结果不要写在第一段。说出来的话从第二段才开始。事情的先后留着，句子可以改得更顺。"
                 "不要写成图里没有的场面。\n"
             )
         else:
@@ -1905,7 +1917,9 @@ class SceneStructureMixin:
                 "事情的先后留着。人物括号里的表情、姿态、神情，以及画面，跟着做相应的调整，不必写得很细。\n"
             )
         system = (
-            task
+            "先定两头。speak_action 的第一段只能是一句短语的纯动作加方括号，没有说出来的字。"
+            "最后一段是纯动作加方括号，可以比开头长。说出来的话放在这两段中间。\n"
+            + task
             + "三处一起改，主要是 speak_action。\n"
             + REFINE_SPEECH_RULE  # t466u: 改写得更细腻、每句配表情、在场没话的人加话
             + "句子改得更口语、更顺、更好上口。可以补上缺的对话和动作。\n"
@@ -1948,7 +1962,8 @@ class SceneStructureMixin:
         new_actor = str(parsed.get("actor") or "").strip()
         changed = False
         if new_speech and new_speech != clean_speak_action(speech_now):
-            scene["speak_action"] = separate_leading_actions(new_speech, speech_now)  # t452u
+            scene["speak_action"] = ensure_scene_edge_actions(
+                separate_leading_actions(new_speech, speech_now))  # t452u
             scene.pop("speaking", None)
             scene.pop("speaking_timing", None)
             changed = True
@@ -2447,11 +2462,7 @@ class SceneStructureMixin:
             if not trimmed:
                 continue
             refresh_scene_media(item, "clip", ".mp4", trimmed)
-            first_image = item.get("clip_image")
-            if not first_image or not os.path.exists(first_image):
-                first_image = self._frame_or_fallback(trimmed, True)
-                if first_image:
-                    refresh_scene_media(item, "clip_image", ".webp", first_image)
+            # 首帧不替换 clip_image。故事窗、变换、拷贝来的图保持原样。
             last_image = self._frame_or_fallback(trimmed, False)
             if last_image:
                 refresh_scene_media(item, "clip_image_last", ".webp", last_image, True)

@@ -392,8 +392,15 @@ def write_independent_slots(scene: dict, slots: Iterable[str], source: str, *,
 
 
 def seed_scene_images_from_cover(scene: dict, cover: str) -> dict:
-    """Creation: four distinct cover copies + freeze marker. Atomic per scene."""
-    return write_independent_slots(scene, COVER_SEED_SLOTS, cover, mark_frozen=True)
+    """Creation: four distinct cover copies + freeze marker. Atomic per scene.
+
+    从故事窗带进来的图算已经是高分辨率，四格都记成已修复。
+    """
+    written = write_independent_slots(scene, COVER_SEED_SLOTS, cover, mark_frozen=True)
+    from utility.image_hd import mark_slots_hd
+
+    mark_slots_hd(scene, written)
+    return written
 
 
 def write_edited_scene_images(scene: dict, source: str) -> dict:
@@ -507,6 +514,10 @@ def clone_image_slots(source: dict, dest: dict) -> dict:
             if _same_file(src, dst):
                 raise RuntimeError(f"克隆后仍与源是同一文件：{dst}")
             dest[slot] = dst
+        from utility.image_hd import carry_hd_copy
+
+        for slot, _src, _dst in planned:
+            carry_hd_copy(source, slot, dest, slot)
         if restore:
             mark_cover_origin(dest)
         return {slot: dst for slot, _src, dst in planned}

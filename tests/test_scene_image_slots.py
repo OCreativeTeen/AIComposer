@@ -74,6 +74,10 @@ class SceneImageSlotsTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(p))
             self.assertFalse(os.path.islink(p))
             self.assertEqual(Path(p).read_bytes(), b"COVER-BYTES-AAAA")
+        from utility.image_hd import image_is_hd
+
+        for slot in COVER_SEED_SLOTS:
+            self.assertTrue(image_is_hd(scene, slot), slot)
         with open(scene["clip_image"], "wb") as f:
             f.write(b"MUTATED-CLIP")
         self.assertEqual(Path(scene["clip_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
@@ -292,8 +296,15 @@ class ClipTailChainTest(unittest.TestCase):
         with open(self.tail, "wb") as f:
             f.write(b"CLIP-TAIL-FRAME")
         self.pm = _ensure_scanner_imports(self.media)
+        import utility.image_hd as hd
+
+        self._prepare_video_frame = hd.prepare_video_frame
+        hd.prepare_video_frame = lambda path, **_k: (path, False, "test")
 
     def tearDown(self):
+        import utility.image_hd as hd
+
+        hd.prepare_video_frame = self._prepare_video_frame
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _scanner(self, nxt, *, fail=False):
