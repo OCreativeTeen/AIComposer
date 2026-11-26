@@ -248,6 +248,7 @@ def _apply_project_config_to_list_row(
     row[project_manager.PROJECT_PROFILE_KEY] = project_manager.profile_for_list_storage(
         project_manager.export_profile_for_storage(copy.deepcopy(selected_config))
     )
+    project_manager.mirror_story_look(row, selected_config)
     for k in (
         "analyzed_content",
         "scene_content",

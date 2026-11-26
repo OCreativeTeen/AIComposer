@@ -3,6 +3,8 @@ import tkinter as tk
 import tkinter.messagebox as messagebox
 import os
 import json
+import shutil
+from datetime import datetime
 import config
 import config_prompt
 from project_manager import save_project_config
@@ -1308,19 +1310,26 @@ class PromptFlowsMixin:
                 )
 
         def _video_download_dir() -> str:
-            """导入视频「下载」来源看的目录：用户 Downloads（存在时），否则项目 download 文件夹。"""
-            # generated clips go to the working dir (D:\AI_MEDIA\working), not Downloads
+            """生视频和导入视频「下载」都用 D:\\AI_MEDIA\\working。"""
             folder = config.WORKING_DIR
-            os.makedirs(folder, exist_ok=True)
-            return folder
-            folder = config.get_project_path(self.workflow.pid) + "/download"
             os.makedirs(folder, exist_ok=True)
             return folder
 
         def _on_video_file_response(path: str) -> None:
-            """CLI自动 生成的 mp4：打开导入视频，来源=下载，片段列表预选这个文件（不自动导入）。"""
+            """CLI自动 生成的 mp4：不在 working 里就移过去，再打开导入视频并预选这个文件。"""
             if not path or not os.path.isfile(path):
                 return
+            working = _video_download_dir()
+            if os.path.normcase(os.path.dirname(os.path.abspath(path))) != os.path.normcase(os.path.abspath(working)):
+                dest = os.path.join(working, os.path.basename(path))
+                if os.path.exists(dest):
+                    stem, ext = os.path.splitext(os.path.basename(path))
+                    dest = os.path.join(working, f"{stem}_{datetime.now().strftime('%H%M%S')}{ext}")
+                try:
+                    shutil.move(path, dest)
+                    path = dest
+                except OSError as exc:
+                    print(f"⚠️ 移动到 working 失败，用原位置：{exc}")
             batch = getattr(self, "_video_batch_files", None)
             if isinstance(batch, list):  # t172u: 全集提交中：先记下，全部做完再打开一次导入视频
                 batch.append(path)
@@ -1380,10 +1389,9 @@ class PromptFlowsMixin:
                     self.scene_visual_style.set(vs)
                 except Exception:  # noqa: BLE001
                     pass
-            ss = config_prompt.normalize_scene_style(look.get("scene_style"))
             if hasattr(self, "scene_style"):
                 try:
-                    self.scene_style.set(ss or config_prompt.SCENE_STYLE_LABELS[0])
+                    self.scene_style.set(config_prompt.scene_style_label(look.get("scene_style")))
                 except Exception:  # noqa: BLE001
                     pass
             region = (look.get("region") or "").strip()

@@ -60,7 +60,10 @@ class SceneDisplayMixin:
             fv = float(ext_val) if ext_val is not None else 0.0
         except (TypeError, ValueError):
             fv = 0.0
-        allowed = getattr(self, "extension_values", ("0", "0.4", "0.6", "0.8"))
+        allowed = getattr(self, "extension_values", ("0", "1", "2", "2b", "2w", "3", "3b", "3w"))
+        text = str(ext_val or "").strip().lower()
+        if text in ("2b", "2w", "3b", "3w"):
+            return text
         for s in allowed:
             try:
                 if abs(fv - float(s)) < 1e-6:
@@ -371,8 +374,10 @@ class SceneDisplayMixin:
         #    except json.JSONDecodeError:
         #        # 如果不是有效 JSON，保持为字符串
         #        cinematography_value = cinematography_text
-        ext_val = float(self.extension_var.get() or 0)
-        if ext_val <= 0:
+        from utility.scene_join import stored_extension
+
+        ext_val = stored_extension(self.extension_var.get())
+        if not ext_val:
             if "extension" in scene:
                 del scene["extension"]
         else:
@@ -469,23 +474,22 @@ class SceneDisplayMixin:
         self._save_timer = self.root.after(500, lambda: self.update_current_scene())
 
     def _on_extension_change(self):
-        """延长秒数变化：0 则不写 extension 字段，否则写入 float"""
+        """延长变化：0 则不写 extension，1/2/3 写数字，2b/2w/3b/3w 写字符串。"""
         if not self.workflow.scenes or self.current_scene_index >= len(self.workflow.scenes):
             return
+        from utility.scene_join import stored_extension
+
         scene = self.workflow.get_scene_by_index(self.current_scene_index)
-        val = float(self.extension_var.get() or 0)
+        val = stored_extension(self.extension_var.get())
 
         def _apply_extension_to_scene(target, ext_val):
-            if ext_val <= 0:
+            if not ext_val:
                 if "extension" in target:
                     del target["extension"]
             else:
                 target["extension"] = ext_val
 
-        # 选一次，写进每一个场景的 extension，不再逐场重选，也不再询问。
-        for s in self.workflow.scenes:
-            if isinstance(s, dict):
-                _apply_extension_to_scene(s, val)
+        # 只改这一场和下一场的接法，其他场不动。
         _apply_extension_to_scene(scene, val)
 
         self.workflow.save_scenes_to_json()

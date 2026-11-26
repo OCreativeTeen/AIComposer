@@ -13,7 +13,12 @@ import pygame
 from magic_workflow import MagicWorkflow
 import config
 import config_prompt
-from project_manager import ProjectConfigManager, create_project_dialog, project_config_from_list_item
+from project_manager import (
+    ProjectConfigManager,
+    create_project_dialog,
+    prepare_loaded_project,
+    project_config_from_list_item,
+)
 import project_manager
 #from utility.minimax_speech_service import MinimaxSpeechService, EXPRESSION_STYLES
 from utility.voicebox_speech_service import VoiceboxService
@@ -1075,7 +1080,9 @@ def main():
                 if not 0 <= idx < len(arr):
                     raise ValueError("index 超出列表范围")
                 item = arr[idx]
-            cfg = project_config_from_list_item(item, os.path.normpath(list_path), idx)
+            cfg = prepare_loaded_project(
+                project_config_from_list_item(item, os.path.normpath(list_path), idx)
+            )
             ProjectConfigManager.set_global_config(cfg)
             initial_pid = (cfg or {}).get("pid")
             if not initial_pid:

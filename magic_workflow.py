@@ -2937,7 +2937,7 @@ class MagicWorkflow(EpisodeOpsMixin):
                 self.sd_processor.sound_to_video(prompt=right_prompt, file_prefix=right_file_prefix, image_path=right_image, sound_path=sound_path, animate_mode=animate_mode, silence=False)
 
 
-    def finalize_video(self, with_transitions, replace_final_audio_with_zero=False, scene_start=None, scene_end=None, speed=1.0):
+    def finalize_video(self, replace_final_audio_with_zero=False, scene_start=None, scene_end=None, speed=1.0):
         try:
             speed = float(speed or 1.0)
         except (TypeError, ValueError):
@@ -2958,22 +2958,16 @@ class MagicWorkflow(EpisodeOpsMixin):
             #if add_narration and "narration" in s and "narrator" in s and s["narration"] and s["narrator"]:
             #    valid_narrator = s["narrator"]
 
-            ext = float(s.get("extension", 0) or 0)
-
-            #if valid_narrator and ("left" in valid_narrator):
-            #    video_segments.append({"path":s["narration"], "transition":"fade", "duration":1.0, "extend":ext})
-            #    #v = self.ffmpeg_processor.add_audio_to_video(s["narration"], s["narration_audio"], True)
-            #    #video_segments.append({"path":v, "transition":"fade", "duration":1.0, "extend":ext})
+            from utility.scene_join import join_kind
 
             v = self.ffmpeg_processor.add_audio_to_video(s["clip"], s["clip_audio"], True)
-            # 先整体变速（画面和声音同步），后面的延长和转场都按变速后的长度算。
+            # 先整体变速（画面和声音同步）。和下一场怎么接，看这一场的「延长」。
             if abs(speed - 1.0) > 0.001:
                 sped = self.ffmpeg_processor.trim_video(v, speed=speed)
                 if not sped:
                     raise RuntimeError(f"变速失败：{s.get('id', '')}")
                 v = sped
-            #video_segments.append({"path":s["clip"], "transition":"fade", "duration":1.0, "extend":ext})
-            video_segments.append({"path":v, "transition":"fade", "duration":1.0, "extend":ext})
+            video_segments.append({"path": v, "join": join_kind(s.get("extension"))})
 
             #if valid_narrator and (not "left" in valid_narrator):
             #    video_segments.append({"path":s["narration"], "transition":"fade", "duration":1.0, "extend":ext})
@@ -2988,27 +2982,34 @@ class MagicWorkflow(EpisodeOpsMixin):
 
         for i, v in enumerate(video_segments):
             video_path = f"{final_video_dir}/{i:04d}.mp4"
-            # 场景上的延长：末帧定格、声音补静音，接在这一场后面，场与场之间就是这段停顿。
-            # 带转场时，后面还会再固定延长 1 秒，淡入淡出用掉其中 0.5 秒，这段停顿仍留在转场前面。
-            if v["extend"] > 0.0:
-                v_temp = self.ffmpeg_processor.extend_video(v["path"], v["extend"])
-            else:
-                v_temp = v["path"]
-            safe_copy_overwrite(v_temp, video_path)
+            safe_copy_overwrite(v["path"], video_path)
             video_segments[i]["path"] = video_path
 
-        #video_temp = self.ffmpeg_processor._concat_videos_with_transitions(video_segments, frames_deduct=5.95, keep_audio_if_has=True)
+        # 画面按每一场的「延长」接起来，先不带声音。
+        kinds = [seg["join"] for seg in video_segments[:-1]]
+        names = {
+            "cut": "拼接",
+            "fade": "停0.5秒再转场",
+            "hold": "停1秒再转场",
+            "black": "淡出到黑1.5秒",
+            "white": "淡出到白1.5秒",
+            "hold3": "停1.5秒再转场",
+            "black3": "淡出到黑2秒",
+            "white3": "淡出到白2秒",
+        }
+        print("场间接法：" + "，".join(names.get(kind, kind) for kind in kinds))
+        video_temp = self.ffmpeg_processor.concat_by_scene_joins(
+            [seg["path"] for seg in video_segments], kinds
+        )
 
+        from utility.scene_join import slot_extra
 
-        # 非 ZERO：画面单独拼接（不带声音），声音另做一条连续 PCM 音轨，最后只合成一次，避免接缝处 AAC 断音。
-        keep_audio = bool(replace_final_audio_with_zero)
-        if with_transitions:
-            video_temp = self.ffmpeg_processor.concat_videos_with_transitions(video_segments, keep_audio_if_has=keep_audio)
-        else:
-            video_temp = self.ffmpeg_processor.concat_videos([seg["path"] for seg in video_segments], keep_audio=keep_audio)
-
+        extras = [
+            slot_extra(seg["join"]) if i < len(video_segments) - 1 else 0.0
+            for i, seg in enumerate(video_segments)
+        ]
         if not replace_final_audio_with_zero:
-            continuous_audio = self._build_continuous_scene_audio(video_segments, video_temp, with_transitions)
+            continuous_audio = self._build_continuous_scene_audio(video_segments, video_temp, extras)
             if continuous_audio:
                 video_temp = self.ffmpeg_processor.add_audio_to_video(video_temp, continuous_audio)
 
@@ -3022,7 +3023,7 @@ class MagicWorkflow(EpisodeOpsMixin):
             idx = 0
             aud = self.ffmpeg_audio_processor
             # Slots follow the joined video (transition overlaps included), so audio length == video length.
-            slots = self._segment_slots([seg["path"] for seg in video_segments], video_temp, with_transitions)
+            slots = self._segment_slots([seg["path"] for seg in video_segments], video_temp, extras)
             sel_ids = {id(x) for x in scenes}
             while idx < n:
                 scene0 = scenes[idx]
@@ -3099,29 +3100,23 @@ class MagicWorkflow(EpisodeOpsMixin):
 
 
 
-    def _segment_slots(self, paths, joined_video, with_transitions,
-                       extend_sec=1.0, transition_sec=0.5):
-        """Per-segment time slots inside the joined video (sum == joined video duration)."""
+    def _segment_slots(self, paths, joined_video, extras=None):
+        """每场在成片时间线上的长度。extras 是这一场多出来的停顿（转场重叠不算）。"""
         fp = self.ffmpeg_processor
-        n = len(paths)
+        extras = list(extras or [])
         slots = []
         for i, p in enumerate(paths):
             d = fp.get_video_stream_duration(p)
-            if with_transitions and n > 1:
-                # concat_videos_with_transitions: each segment extended by extend_sec, overlaps transition_sec
-                d += extend_sec
-                if i < n - 1:
-                    d -= transition_sec
-            slots.append(max(0.0, d))
+            extra = extras[i] if i < len(extras) else 0.0
+            slots.append(max(0.0, d + extra))
         total = fp.get_video_stream_duration(joined_video) if joined_video else 0.0
         if slots and total and total > 0:
             slots[-1] = max(0.0, total - sum(slots[:-1]))
         return slots
 
 
-    def _build_continuous_scene_audio(self, video_segments, joined_video, with_transitions,
-                                      extend_sec=1.0, transition_sec=0.5):
-        """把每场（已变速、已延长）片段的声音按它在成片时间线上占的长度补齐/裁切成 WAV，
+    def _build_continuous_scene_audio(self, video_segments, joined_video, extras=None):
+        """把每场（已变速）片段的声音按它在成片时间线上占的长度补齐/裁切成 WAV，
         再整条拼接成一条连续音轨。所有片段都没有声音时返回 None（保持原来无声）。"""
         fp = self.ffmpeg_processor
         aud = self.ffmpeg_audio_processor
@@ -3131,8 +3126,7 @@ class MagicWorkflow(EpisodeOpsMixin):
         has_audio = [fp.has_audio_stream(p) for p in paths]
         if not any(has_audio):
             return None
-        n = len(paths)
-        slots = self._segment_slots(paths, joined_video, with_transitions, extend_sec, transition_sec)
+        slots = self._segment_slots(paths, joined_video, extras)
         pieces = []
         for p, d, ha in zip(paths, slots, has_audio):
             if d <= 0:

@@ -10,7 +10,6 @@ import shutil
 from gui.choice_dialog import askchoice, askchoice_media_preview
 from gui.workflow.wf_common import (
     _download_folder_list_matching_suffixes,
-    _user_downloads_folder,
 )
 
 
@@ -195,9 +194,15 @@ class MediaImportMixin:
         ]
         return sorted(names)
 
+    def _import_download_folder(self) -> str:
+        """导入视频、导入音频的「下载」都看 D:\\AI_MEDIA\\working。"""
+        folder = config.WORKING_DIR
+        os.makedirs(folder, exist_ok=True)
+        return folder
+
     def _download_audio_source(self) -> tuple[str, list]:
-        """音频「下载」：当前 Windows 用户的「下载」文件夹。没有音频也停在这里，不改去项目目录。"""
-        folder = _user_downloads_folder()
+        """音频「下载」：D:\\AI_MEDIA\\working。没有音频也停在这里，不改去项目目录。"""
+        folder = self._import_download_folder()
         return folder, self._audio_names_in(folder)
 
     def _channel_audio_source(self) -> tuple[str, list]:
@@ -596,8 +601,8 @@ class MediaImportMixin:
                 other["zero_audio"] = scene["zero_audio"]
 
     def _download_mp4_source(self) -> tuple[str, list]:
-        """视频「下载」：当前 Windows 用户的「下载」文件夹。没有视频也停在这里，不改去项目目录。"""
-        folder = _user_downloads_folder()
+        """视频「下载」：D:\\AI_MEDIA\\working。没有视频也停在这里，不改去项目目录。"""
+        folder = self._import_download_folder()
         return folder, _download_folder_list_matching_suffixes(folder, (".mp4",))
 
     def _channel_mp4_source(self) -> tuple[str, list]:

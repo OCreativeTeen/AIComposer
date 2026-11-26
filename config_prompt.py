@@ -9044,6 +9044,15 @@ def normalize_scene_style(value) -> str:
     return ""
 
 
+def scene_style_label(value) -> str:
+    """下拉框显示用的短名。存的是内部名字时也能对上，空显示「(空)」。"""
+    key = normalize_scene_style(value)
+    for choice_key, label, _d in SCENE_STYLE_CHOICES:
+        if choice_key == key:
+            return label
+    return SCENE_STYLE_LABELS[0]
+
+
 def project_scene_style() -> str:
     try:
         import project_manager

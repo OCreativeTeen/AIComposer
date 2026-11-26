@@ -1429,6 +1429,7 @@ def sync_channel_list_item_from_full_config(item: dict, full_cfg_clean: dict) ->
     if not isinstance(item, dict):
         return
     item[PROJECT_PROFILE_KEY] = profile_for_list_storage(full_cfg_clean)
+    mirror_story_look(item, full_cfg_clean)
     item.pop("project_id", None)
     item.pop("project_pid", None)
     item.pop("pid", None)
@@ -1741,6 +1742,227 @@ def hydrate_config_cover_media(cfg: dict, video_detail: dict | None = None) -> N
             cfg["slide"] = os.path.abspath(stored)
 
 
+# 故事级外观：语言、讲员、画面风格、场景风格、叙事方式、地域/时代、舞台。
+# 记在 list_by_topic 那一条故事上。项目打开时从故事读进来；故事还没有的，用项目里已经有的补上。
+STORY_LOOK_KEYS = (
+    "language",
+    "narrator",
+    "visual_style",
+    "scene_style",
+    "story_style",
+    "setting_region",
+    "setting_era",
+    "title_font",
+    "story_stage",
+    "story_stage_brief",
+    "story_stage_visual",
+    "story_stage_key",
+    "story_stage_source",
+)
+
+
+def _look_text(value) -> str:
+    return str(value or "").strip()
+
+
+def _canon_look(key: str, value) -> str:
+    """存进项目时用程序认的写法，避免下拉框对不上、打开后显示成空的。"""
+    text = _look_text(value)
+    if not text:
+        return ""
+    if key == "visual_style":
+        return config.match_visual_style(text) or text
+    if key == "scene_style":
+        return config_prompt.normalize_scene_style(text) or text
+    if key == "story_style":
+        return config_prompt.normalize_story_style(text) or text
+    return text
+
+
+def _look_from_item(item: dict) -> dict:
+    """一条故事上的外观。行上的值优先，没有再用它的 project_profile。"""
+    if not isinstance(item, dict):
+        return {}
+    sources = [item]
+    profile = item.get(PROJECT_PROFILE_KEY)
+    if isinstance(profile, dict):
+        sources.append(profile)
+    found = {}
+    for key in STORY_LOOK_KEYS:
+        for src in sources:
+            text = _look_text(src.get(key))
+            if text:
+                found[key] = text
+                break
+    region = ""
+    era = ""
+    for src in sources:
+        picked = _look_text(src.get("setting_region"))
+        if picked:
+            region = picked
+            era = _look_text(src.get("setting_era"))
+            break
+    if region:
+        found["setting_region"] = region
+        found["setting_era"] = era
+    return found
+
+
+def apply_story_row_look(item: dict, cfg: dict) -> bool:
+    """故事上已有的外观填进项目。项目里已经有的不覆盖。返回项目有没有因此多出内容。"""
+    if not isinstance(cfg, dict):
+        return False
+    look = _look_from_item(item)
+    changed = False
+    region = look.get("setting_region") or ""
+    if region and not _look_text(cfg.get("setting_region")):
+        cfg["setting_region"] = region
+        cfg["setting_era"] = look.get("setting_era") or ""
+        changed = True
+    elif (
+        region
+        and _look_text(cfg.get("setting_region")) == region
+        and not _look_text(cfg.get("setting_era"))
+        and look.get("setting_era")
+    ):
+        cfg["setting_era"] = look["setting_era"]
+        changed = True
+    for key in ("language", "narrator", "visual_style", "scene_style", "story_style", "title_font"):
+        value = _canon_look(key, look.get(key))
+        if value and not _look_text(cfg.get(key)):
+            cfg[key] = value
+            changed = True
+    from utility.story_stage import carry
+
+    if not _look_text(cfg.get("story_stage")) and carry(item, cfg):
+        changed = True
+    return changed
+
+
+def story_look_needs_mirror(item: dict, cfg: dict) -> bool:
+    """项目里有、故事行上还没有的外观，要写回故事。"""
+    if not isinstance(item, dict) or not isinstance(cfg, dict):
+        return False
+    for key in STORY_LOOK_KEYS:
+        if _look_text(cfg.get(key)) and not _look_text(item.get(key)):
+            return True
+    return False
+
+
+def mirror_story_look(item: dict, cfg: dict) -> None:
+    """把项目里非空的外观写到故事行上，下次打开故事和别的项目都能读到。"""
+    if not isinstance(item, dict) or not isinstance(cfg, dict):
+        return
+    for key in STORY_LOOK_KEYS:
+        text = _look_text(cfg.get(key))
+        if text:
+            item[key] = text
+
+
+def apply_look_defaults(cfg: dict) -> bool:
+    """故事和项目都还空着的，用这个频道上次的选择，再没有就用上次在程序里选的。"""
+    if not isinstance(cfg, dict):
+        return False
+    changed = False
+    channel = _look_text(cfg.get("channel"))
+
+    def pref(key: str) -> str:
+        if not channel:
+            return ""
+        return _look_text(channel_pref_get(channel, key, ""))
+
+    if not _look_text(cfg.get("visual_style")):
+        style = config.match_visual_style(pref("visual_style") or LAST_VISUAL_STYLE)
+        if not style and config.VISUAL_STYLE_OPTIONS:
+            style = config.VISUAL_STYLE_OPTIONS[0]
+        if style:
+            cfg["visual_style"] = style
+            changed = True
+    if not _look_text(cfg.get("narrator")):
+        narrator = pref("narrator") or _look_text(LAST_NARRATOR)
+        if narrator:
+            cfg["narrator"] = narrator
+            changed = True
+    if not _look_text(cfg.get("story_style")):
+        story_style = config_prompt.normalize_story_style(pref("story_style") or LAST_STORY_STYLE)
+        if not story_style:
+            story_style = config_prompt.DEFAULT_STORY_STYLE
+        if story_style:
+            cfg["story_style"] = story_style
+            changed = True
+    if not _look_text(cfg.get("setting_region")):
+        region = pref("setting_region") or _look_text(LAST_SETTING_REGION)
+        if region in config_prompt.SETTING_PLACES:
+            eras = config_prompt.setting_era_labels(region)
+            era = pref("setting_era") or _look_text(LAST_SETTING_ERA)
+            if era not in eras:
+                era = eras[0] if eras else ""
+            cfg["setting_region"] = region
+            cfg["setting_era"] = era
+            changed = True
+    return changed
+
+
+def _rows_for_story(identity: str, skip_pid: str = "") -> list:
+    """同一个故事的其他列表行。故事本行（id 就是 story_id）排在前面。"""
+    identity = _look_text(identity)
+    if not identity:
+        return []
+    live, rest = [], []
+    for list_path in iter_channel_list_json_files():
+        try:
+            with open(list_path, "r", encoding="utf-8") as file:
+                rows = json.load(file)
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(rows, list):
+            continue
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            if list_json_row_workflow_pid(item) == skip_pid and skip_pid:
+                continue
+            row_id = _look_text(item.get("id"))
+            story_id = _look_text(item.get("story_id"))
+            if identity not in (row_id, story_id):
+                continue
+            if row_id == identity:
+                live.append(item)
+            else:
+                rest.append(item)
+    return live + rest
+
+
+def complete_project_look(cfg: dict) -> bool:
+    """项目自己没有的外观，从同一条故事的其他行补，还没有就用上次的选择。"""
+    if not isinstance(cfg, dict):
+        return False
+    changed = False
+    blanks = ("narrator", "visual_style", "story_style", "setting_region", "story_stage", "language")
+    if any(not _look_text(cfg.get(key)) for key in blanks):
+        for item in _rows_for_story(cfg.get("story_id") or "", _look_text(cfg.get("pid"))):
+            if apply_story_row_look(item, cfg):
+                changed = True
+    if apply_look_defaults(cfg):
+        changed = True
+    return changed
+
+
+def prepare_loaded_project(cfg: dict):
+    """打开项目时把故事外观读进来，缺的补上，并写回故事和项目。"""
+    global PROJECT_CONFIG
+    if not isinstance(cfg, dict):
+        return cfg
+    dirty = bool(cfg.pop("_story_look_dirty", False))
+    if complete_project_look(cfg):
+        dirty = True
+    PROJECT_CONFIG = cfg
+    hydrate_config_cover_media(PROJECT_CONFIG)
+    if dirty:
+        save_project_config()
+    return PROJECT_CONFIG
+
+
 def project_config_from_list_item(item: dict, list_path: str = "", index: int = -1) -> dict:
     """从视频列表的一行构造与原先 ``*.config`` 等价的 PROJECT_CONFIG 字典。"""
     if not isinstance(item, dict):
@@ -1773,19 +1995,9 @@ def project_config_from_list_item(item: dict, list_path: str = "", index: int = 
     ):
         if k not in cfg and item.get(k) is not None:
             cfg[k] = copy.deepcopy(item[k])
-    # Recover older profiles that were saved while the place controls were empty.
-    # Treat region and era as a pair so the story's era cannot cross into another region.
-    story_region = (item.get("setting_region") or "").strip()
-    project_region = (cfg.get("setting_region") or "").strip()
-    if not project_region and story_region:
-        cfg["setting_region"] = story_region
-        cfg["setting_era"] = (item.get("setting_era") or "").strip()
-    elif story_region and project_region == story_region and not (cfg.get("setting_era") or "").strip():
-        cfg["setting_era"] = (item.get("setting_era") or "").strip()
-    if not (cfg.get("story_stage") or "").strip():
-        from utility.story_stage import carry
-
-        carry(item, cfg)
+    # 故事行上的语言 / 讲员 / 画风 / 叙事 / 地域时代 / 舞台填进项目。项目里已有的留下。
+    if apply_story_row_look(item, cfg) or story_look_needs_mirror(item, cfg):
+        cfg["_story_look_dirty"] = True
     if list_path:
         pass  # 列表路径由 topic_category 动态解析，不落盘
     cfg.pop("channel_list_json", None)
@@ -1987,8 +2199,7 @@ class ProjectConfigManager:
         self.pid = pid
         merged = load_project_config_by_pid(pid)
         if merged is not None:
-            PROJECT_CONFIG = merged
-            hydrate_config_cover_media(PROJECT_CONFIG)
+            prepare_loaded_project(merged)
             config.remember_project_channel(
                 PROJECT_CONFIG.get("pid") or "",
                 PROJECT_CONFIG.get("channel") or "",
@@ -2022,7 +2233,7 @@ class ProjectConfigManager:
             row = _row_for_project_ref(rows, key)
             if isinstance(row, dict):
                 index = next(i for i, value in enumerate(rows) if value is row)
-                return project_config_from_list_item(row, path, index)
+                return prepare_loaded_project(project_config_from_list_item(row, path, index))
         except (OSError, ValueError) as exc:
             print(f"Cannot load project: {exc}")
         return None

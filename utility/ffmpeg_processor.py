@@ -2082,6 +2082,109 @@ class FfmpegProcessor:
             raise RuntimeError(f"Simple demuxer concatenation failed: {e}") from e
 
 
+    def _standardize_silent_clip(self, src, dst, extend_sec=0.0):
+        """统一成分辨率和帧率、去掉声音。extend_sec > 0 时用末帧把这一场延长。"""
+        w, h = self.width, self.height
+        extend_sec = float(extend_sec or 0)
+        fit = (
+            f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={STANDARD_FPS},format=yuv420p"
+        )
+        if extend_sec > 0:
+            vf = f"tpad=stop_duration={extend_sec:.5f}:stop_mode=clone,{fit}"
+        else:
+            vf = fit
+        cmd = [ffmpeg_path, "-y", "-i", src, "-an", "-vf", vf]
+        cmd.extend(self._get_video_output_args(keyframe_interval=True))
+        cmd.extend(self._get_output_optimization_args())
+        cmd.append(dst)
+        self.run_ffmpeg_command(cmd)
+        if not os.path.isfile(dst):
+            raise RuntimeError(f"标准化失败：{src}")
+
+    def _join_pair(self, left, right, kind):
+        """两场相接。cut 直接拼；fade / hold 叠化；black / white 先淡出再从该颜色淡入。"""
+        from utility.scene_join import dip_color, dip_fade_sec, pad_and_fade
+
+        color = dip_color(kind)
+        extend_sec, transition_sec = pad_and_fade(kind)
+        left_out = os.path.join(self.temp_dir, f"join_l_{uuid.uuid4().hex[:8]}.mp4")
+        right_out = os.path.join(self.temp_dir, f"join_r_{uuid.uuid4().hex[:8]}.mp4")
+        video_out_path = config.get_temp_file(self.pid, "mp4")
+        try:
+            self._standardize_silent_clip(left, left_out, extend_sec)
+            self._standardize_silent_clip(right, right_out, 0)
+            # 两场先收成同一宽高、像素宽高比和像素格式，concat / xfade 才不会因参数不一致退出。
+            w, h = self.width, self.height
+            fit = (
+                f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={STANDARD_FPS},format=yuv420p,setpts=PTS-STARTPTS"
+            )
+            if color:
+                dur_l = self.get_duration(left_out)
+                fade_sec = dip_fade_sec(kind)
+                st = max(0.0, dur_l - fade_sec)
+                fade = f"{fade_sec:.6f}"
+                filt = (
+                    f"[0:v]{fit},fade=t=out:st={st:.6f}:d={fade}:color={color}[vl];"
+                    f"[1:v]{fit},tpad=start_duration={fade}:start_mode=clone,"
+                    f"fade=t=in:st=0:d={fade}:color={color}[vr];"
+                    f"[vl][vr]concat=n=2:v=1:a=0[vout]"
+                )
+            elif transition_sec > 0:
+                dur_l = self.get_duration(left_out)
+                off = self._align_time_to_frame(max(0.0, dur_l - transition_sec), STANDARD_FPS)
+                filt = (
+                    f"[0:v]{fit}[vl];[1:v]{fit}[vr];"
+                    f"[vl][vr]xfade=transition=fade:duration={transition_sec:.6f}:offset={off:.6f}[vout]"
+                )
+            else:
+                filt = f"[0:v]{fit}[vl];[1:v]{fit}[vr];[vl][vr]concat=n=2:v=1:a=0[vout]"
+            # 缩放、拼接、转场这些滤镜留在 CPU。编码只用一套参数：有显卡就用 h264_nvenc。
+            # 不要再在前面写 libx264 的 -crf，两套编码器叠在一起会直接退出。也不要加 -hwaccel cuda，滤镜吃不到显卡帧。
+            cmd = [
+                ffmpeg_path, "-y", "-i", left_out, "-i", right_out,
+                "-filter_complex", filt, "-map", "[vout]", "-an",
+            ]
+            cmd.extend(self._get_video_output_args(keyframe_interval=False))
+            cmd.extend(self._get_output_optimization_args())
+            cmd.append(video_out_path)
+            try:
+                self.run_ffmpeg_command(cmd)
+            except subprocess.CalledProcessError as exc:
+                lines = (exc.stderr or exc.stdout or "").strip().splitlines()
+                tail = "\n".join(lines[-8:])
+                raise RuntimeError(f"两场拼接失败\n{tail}") from exc
+            if not os.path.isfile(video_out_path):
+                raise RuntimeError("两场拼接没有生成文件")
+            return video_out_path
+        finally:
+            for path in (left_out, right_out):
+                try:
+                    if os.path.isfile(path):
+                        os.remove(path)
+                except OSError:
+                    pass
+
+    def concat_by_scene_joins(self, paths, kinds):
+        """按每一场自己的接法串成一条没有声音的画面。kinds[i] 是 paths[i] 和下一场的关系。"""
+        paths = [p for p in (paths or []) if p]
+        if not paths:
+            return None
+        if len(paths) == 1:
+            out = config.get_temp_file(self.pid, "mp4")
+            shutil.copy2(paths[0], out)
+            return out
+        codec = self._get_encoder_config()["codec"]
+        print(f"场间接码：{codec}")
+        current = paths[0]
+        for index, right in enumerate(paths[1:]):
+            kind = kinds[index] if index < len(kinds or []) else "cut"
+            current = self._join_pair(current, right, kind)
+            if not current:
+                raise RuntimeError("场与场拼接失败")
+        return current
+
     def concat_videos_with_transitions(self, video_segments, keep_audio_if_has=False, extend_sec=1.0, transition_sec=0.5):
         """将多段视频先各延长 extend_sec（末帧定格），再经 xfade 的 **fade** 过渡拼接。
 

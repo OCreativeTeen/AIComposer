@@ -480,19 +480,9 @@ class LayoutMixin:
             set_place=self._set_place_from_stage,
             get_place=lambda: ((self.setting_region.get() or "").strip(), (self.setting_era.get() or "").strip()),
         )
-        # 延长对所有场景生效（见 _on_extension_change），所以放在全场内容里。
-        ttk.Label(look_row1, text="延长").pack(side=tk.LEFT, padx=(10, 0))
+        # 延长是这一场和下一场怎么接，放在本场内容里，不放在全场。
         self.extension_var = tk.StringVar(value="0")
-        self.extension_values = ["0", "0.4", "0.6", "0.8"]
-        self.extension_combobox = ttk.Combobox(
-            look_row1,
-            textvariable=self.extension_var,
-            values=self.extension_values,
-            state="readonly",
-            width=4,
-        )
-        self.extension_combobox.pack(side=tk.LEFT, padx=(4, 0))
-        self.extension_combobox.bind("<<ComboboxSelected>>", lambda e: self._on_extension_change())
+        self.extension_values = ["0", "1", "2", "2b", "2w", "3", "3b", "3w"]
         ttk.Label(look_row2, text="选择").pack(side=tk.LEFT, padx=(0, 4))
         self._narrator_avatar_btn = ttk.Button(
             look_row2,
@@ -656,6 +646,20 @@ class LayoutMixin:
             command=self.choose_clip_transcribe_scope,
         )
         self.btn_clip_transcribe.pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Label(scene_prompt_row, text="延长").pack(side=tk.LEFT, padx=(10, 0))
+        self.extension_combobox = ttk.Combobox(
+            scene_prompt_row,
+            textvariable=self.extension_var,
+            values=self.extension_values,
+            state="readonly",
+            width=5,
+        )
+        self.extension_combobox.pack(side=tk.LEFT, padx=(4, 0))
+        self.extension_combobox.bind("<<ComboboxSelected>>", lambda e: self._on_extension_change())
+        self._attach_hover_hint(
+            self.extension_combobox,
+            "这一场和下一场怎么接：\n0 简单拼接\n1 末帧先停 0.5 秒，再用 0.5 秒转场\n2 末帧先停 1 秒，再用 0.5 秒转场（一共 1.5 秒）\n2b 各 0.75 秒淡出到黑再淡入\n2w 各 0.75 秒淡出到白再淡入\n3 末帧先停 1.5 秒，再用 0.5 秒转场（一共 2 秒）\n3b 各 1 秒淡出到黑再淡入\n3w 各 1 秒淡出到白再淡入",
+        )
         # t165u: 这一场讲话长度估算 + 「自动」会选的长度（和生场视频「自动」同一个函数）
         self._speech_est_label = ttk.Label(scene_prompt_row, text="", foreground="#1a5fb4")
         self._speech_est_label.pack(side=tk.LEFT, padx=(8, 0))

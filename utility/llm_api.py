@@ -1495,14 +1495,18 @@ class LLMApi:
         manual_since = [time.time()]  # 窗口打开 / CLI自动 开始的时间：手动下载的视频要比它新
 
         def _newest_download_video():
-            """Windows「下载」文件夹里最新的视频（mp4/webm/mov）。优先取 manual_since 之后的；没有就取最新的。
+            """working 和 Windows「下载」里最新的视频（mp4/webm/mov）。优先取 manual_since 之后的；没有就取最新的。
             返回 (路径, 是否是这次之后下载的)；一个都没有返回 ("", False)。"""
-            folder = os.path.join(os.path.expanduser("~"), "Downloads")
-            try:
-                files = [os.path.join(folder, n) for n in os.listdir(folder)
-                         if n.lower().endswith((".mp4", ".webm", ".mov"))]
-            except OSError:
-                return "", False
+            folders = [config.WORKING_DIR, os.path.join(os.path.expanduser("~"), "Downloads")]
+            files = []
+            for folder in folders:
+                try:
+                    files.extend(
+                        os.path.join(folder, n) for n in os.listdir(folder)
+                        if n.lower().endswith((".mp4", ".webm", ".mov"))
+                    )
+                except OSError:
+                    continue
             files = [f for f in files if os.path.isfile(f) and os.path.getsize(f) > 10_000]
             if not files:
                 return "", False
@@ -1510,10 +1514,10 @@ class LLMApi:
             return newest, os.path.getmtime(newest) >= manual_since[0] - 5
 
         def _manual_video_on_ok() -> bool:
-            """CLI自动 没成功、按「确定」：拿「下载」里最新的视频，像自动成功一样交出去（复制进视频目录）。"""
+            """CLI自动 没成功、按「确定」：拿 working 或 Windows「下载」里最新的视频，不在 working 里就移过去。"""
             path, fresh = _newest_download_video()
             if not path:
-                cli_status.config(text="「下载」文件夹里没有视频（mp4/webm/mov）。请先把 Gemini / Grok 的视频下载下来，或用「选视频文件…」。",
+                cli_status.config(text="working 和「下载」里都没有视频（mp4/webm/mov）。请先把视频下载下来，或用「选视频文件…」。",
                                   foreground="#c00000")
                 return False
             if not fresh:
@@ -1522,20 +1526,21 @@ class LLMApi:
                 cli_status.config(text=f"用「下载」里的视频：{os.path.basename(path)}", foreground="#1f7f1f")
             dialog.update_idletasks()
             target = path
-            if file_dest_dir:
+            dest_dir = file_dest_dir or config.WORKING_DIR
+            if os.path.normcase(os.path.dirname(os.path.abspath(path))) != os.path.normcase(os.path.abspath(dest_dir)):
                 try:
                     import shutil
 
-                    os.makedirs(file_dest_dir, exist_ok=True)
+                    os.makedirs(dest_dir, exist_ok=True)
                     base, ext = os.path.splitext(os.path.basename(path))
-                    target = os.path.join(file_dest_dir, base + ext)
+                    target = os.path.join(dest_dir, base + ext)
                     n = 1
                     while os.path.exists(target):
-                        target = os.path.join(file_dest_dir, f"{base}_{n}{ext}")
+                        target = os.path.join(dest_dir, f"{base}_{n}{ext}")
                         n += 1
-                    shutil.copy2(path, target)
+                    shutil.move(path, target)
                 except OSError as exc:
-                    print(f"⚠️ 复制下载的视频失败，直接用原文件：{exc}")
+                    print(f"⚠️ 移动到 working 失败，直接用原文件：{exc}")
                     target = path
             print(f"[手动结果] 视频：{path} -> {target}")
             _finish_with_file(target)
@@ -1844,7 +1849,7 @@ class LLMApi:
 
                             mp4 = _mmd.minimax_generate(
                                 prompt, image_path, image_paths, extra_params,
-                                file_dest_dir or os.path.join(os.path.expanduser("~"), "Downloads"),
+                                file_dest_dir or config.WORKING_DIR,
                                 video_backend, status=_cli_set_status,
                             )
                         elif video_backend == "gemini":

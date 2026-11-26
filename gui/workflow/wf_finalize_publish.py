@@ -761,7 +761,7 @@ class FinalizePublishMixin:
             values=list(self._FINAL_SPEED_CHOICES),
             width=6,
         ).pack(side=tk.LEFT)
-        ttk.Label(speed_row, text="倍。每一场先按这个速度变快或变慢，再延长，再转场。").pack(
+        ttk.Label(speed_row, text="倍。每一场先变速，再按本场「延长」和下一场衔接。").pack(
             side=tk.LEFT, padx=(6, 0)
         )
 
@@ -778,10 +778,8 @@ class FinalizePublishMixin:
             dlg.destroy()
 
         for mode, label in (
-            ("plain_zero", "无转场，用ZERO音轨"),
-            ("plain", "无转场 (简单拼接)"),
-            ("transitions", "带转场"),
-            ("transitions_zero", "带转场，用ZERO音轨"),
+            ("scene", "用每一场的视频和音频"),
+            ("zero", "用每一场的视频，音频换成 ZERO"),
         ):
             ttk.Button(frame, text=label, width=44, command=lambda m=mode: pick(m)).pack(pady=3)
         ttk.Button(frame, text="取消", width=20, command=dlg.destroy).pack(pady=(12, 2))
@@ -894,14 +892,7 @@ class FinalizePublishMixin:
         mode, final_speed = picked[0], picked[1]
         scope = picked[2] if len(picked) > 2 else "marker"
         start, end = self._final_range_bounds(scope)
-        if mode == "transitions":
-            with_transitions, replace_final_audio_with_zero = True, False
-        elif mode == "transitions_zero":
-            with_transitions, replace_final_audio_with_zero = True, True
-        elif mode == "plain":
-            with_transitions, replace_final_audio_with_zero = False, False
-        else:
-            with_transitions, replace_final_audio_with_zero = False, True
+        replace_final_audio_with_zero = mode in ("zero", "plain_zero", "transitions_zero")
 
         pid = self.get_pid()
         task_id = str(uuid.uuid4())
@@ -921,8 +912,7 @@ class FinalizePublishMixin:
                     f"视频生成（{scope_label(scope)}）：第 {start + 1}–{end + 1} 场，速度 {final_speed:.2f} 倍",
                 )
                 self.workflow.finalize_video(
-                    with_transitions,
-                    replace_final_audio_with_zero,
+                    replace_final_audio_with_zero=replace_final_audio_with_zero,
                     scene_start=start,
                     scene_end=end,
                     speed=final_speed,
@@ -1143,8 +1133,7 @@ class FinalizePublishMixin:
         talk = config.normalize_dialogue_mode(pc.get("dialogue_mode") or "")
         if talk:
             self.scene_dialogue_mode.set(talk)
-        scene_style = config_prompt.normalize_scene_style(pc.get("scene_style"))
-        self.scene_style.set(scene_style or config_prompt.SCENE_STYLE_LABELS[0])
+        self.scene_style.set(config_prompt.scene_style_label(pc.get("scene_style")))
         if hasattr(self, "story_style"):
             scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
             self.story_style.set(config_prompt.story_style_label(config_prompt.scene_story_style(scene)))

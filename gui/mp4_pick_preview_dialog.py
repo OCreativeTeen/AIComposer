@@ -41,6 +41,178 @@ _PREVIEW_SPEED_MAX = 1.2
 _PREVIEW_SPEED_STEP = 0.05  # t151u: 0.7 / 0.75 / 0.8 … 和语速档一致
 _PREVIEW_MIN_CLIP_SEC = 0.1
 _PREVIEW_HANDLE_PX = 10
+_THUMB_W = 300
+_THUMB_H = 168
+_THUMB_CACHE: dict[str, Image.Image] = {}
+
+
+def _grab_video_thumb(path: str) -> Image.Image | None:
+    """取视频中间附近的一帧，缩成固定大小的预览图。"""
+    key = os.path.normcase(os.path.abspath(path))
+    cached = _THUMB_CACHE.get(key)
+    if cached is not None:
+        return cached
+    if cv2 is None or not os.path.isfile(path):
+        return None
+    cap = cv2.VideoCapture(path)
+    try:
+        if not cap.isOpened():
+            return None
+        total = float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0) or 24.0
+        msec = 400.0
+        if total > fps:
+            msec = min(1500.0, (total / fps) * 350.0)
+        cap.set(cv2.CAP_PROP_POS_MSEC, msec)
+        ok, frame = cap.read()
+        if not ok:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ok, frame = cap.read()
+        if not ok or frame is None:
+            return None
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        im = Image.fromarray(rgb)
+        im.thumbnail((_THUMB_W, _THUMB_H), Image.Resampling.LANCZOS)
+        plate = Image.new("RGB", (_THUMB_W, _THUMB_H), (24, 24, 24))
+        plate.paste(im, ((_THUMB_W - im.width) // 2, (_THUMB_H - im.height) // 2))
+        _THUMB_CACHE[key] = plate
+        return plate
+    finally:
+        cap.release()
+
+
+class _ThumbList(ttk.Frame):
+    """片段列表：每条一张大图加文件名。用法对齐 Listbox 里实际调用到的那几个方法。"""
+
+    def __init__(self, parent, folder_getter):
+        super().__init__(parent)
+        self._folder_getter = folder_getter
+        self._names: list[str] = []
+        self._sel: int | None = None
+        self._photos: dict[str, ImageTk.PhotoImage] = {}
+        self._rows: list[int] = []
+        self._gen = 0
+        self._row_h = _THUMB_H + 36
+        self.canvas = tk.Canvas(
+            self, width=_THUMB_W + 16, highlightthickness=0, bg="#f4f4f4",
+        )
+        scroll = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.canvas.bind("<Button-1>", self._on_click)
+        self.canvas.bind("<Enter>", lambda _e: self.canvas.bind_all("<MouseWheel>", self._on_wheel))
+        self.canvas.bind("<Leave>", lambda _e: self.canvas.unbind_all("<MouseWheel>"))
+
+    def insert(self, index, name):
+        if index == tk.END:
+            self._names.append(name)
+        else:
+            self._names.insert(int(index), name)
+        self._schedule_rebuild()
+
+    def delete(self, start, end=None):
+        if start == 0 and end in (tk.END, "end"):
+            self._names.clear()
+            self._sel = None
+        self._schedule_rebuild()
+
+    def curselection(self):
+        if self._sel is None or self._sel >= len(self._names):
+            return ()
+        return (self._sel,)
+
+    def selection_clear(self, _start, _end=None):
+        self._sel = None
+        self._paint()
+
+    def selection_set(self, index):
+        index = int(index)
+        self._sel = index if 0 <= index < len(self._names) else None
+        self._paint()
+
+    def see(self, index):
+        self.update_idletasks()
+        total = max(1, len(self._names) * self._row_h)
+        self.canvas.yview_moveto(max(0.0, min(1.0, (int(index) * self._row_h) / total)))
+
+    def _schedule_rebuild(self):
+        if getattr(self, "_rebuild_job", None):
+            return
+        self._rebuild_job = self.after_idle(self._rebuild)
+
+    def _rebuild(self):
+        self._rebuild_job = None
+        self._paint()
+        self._kick_thumbs()
+
+    def _paint(self):
+        self.canvas.delete("all")
+        self._rows.clear()
+        y = 6
+        for i, name in enumerate(self._names):
+            selected = i == self._sel
+            outline = "#1a73e8" if selected else "#d0d0d0"
+            width = 3 if selected else 1
+            self.canvas.create_rectangle(
+                6, y, 6 + _THUMB_W + 4, y + _THUMB_H + 4,
+                outline=outline, width=width, fill="#1a1a1a",
+            )
+            path = os.path.normcase(os.path.abspath(os.path.join(self._folder_getter() or "", name)))
+            photo = self._photos.get(path)
+            img_id = self.canvas.create_image(
+                8 + _THUMB_W // 2, y + 2 + _THUMB_H // 2, image=photo, anchor=tk.CENTER,
+            ) if photo is not None else None
+            self._rows.append(img_id or 0)
+            self.canvas.create_text(
+                8, y + _THUMB_H + 8, text=name, anchor=tk.NW,
+                font=("Microsoft YaHei UI", 8), width=_THUMB_W, fill="#222",
+            )
+            y += self._row_h
+        self.canvas.configure(scrollregion=(0, 0, _THUMB_W + 16, max(y, 1)))
+
+    def _kick_thumbs(self):
+        self._gen += 1
+        gen = self._gen
+        folder = self._folder_getter() or ""
+        names = list(self._names)
+
+        def work():
+            for name in names:
+                if gen != self._gen:
+                    return
+                path = os.path.normcase(os.path.abspath(os.path.join(folder, name)))
+                if path in self._photos:
+                    continue
+                image = _grab_video_thumb(os.path.join(folder, name))
+                if image is None or gen != self._gen:
+                    continue
+                def apply(p=path, im=image, g=gen):
+                    if g != self._gen:
+                        return
+                    try:
+                        if not self.winfo_exists():
+                            return
+                    except tk.TclError:
+                        return
+                    self._photos[p] = ImageTk.PhotoImage(im)
+                    self._paint()
+                try:
+                    self.after(0, apply)
+                except tk.TclError:
+                    return
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_click(self, event):
+        y = self.canvas.canvasy(event.y)
+        idx = int((y - 6) // self._row_h)
+        if 0 <= idx < len(self._names):
+            self.selection_set(idx)
+            self.event_generate("<<ListboxSelect>>")
+
+    def _on_wheel(self, event):
+        self.canvas.yview_scroll(int(-event.delta / 120), "units")
 
 
 def _fmt_time(sec: float) -> str:
@@ -301,8 +473,8 @@ def ask_mp4_pick_with_trim_preview(
     dlg = tk.Toplevel(parent)
     dlg.title(title)
     # Heights leave room for fade/lock/fit rows + pinned bottom button bar.
-    dlg.geometry("980x900" if audio_edit else ("980x880" if audio_sources else "980x760"))
-    dlg.minsize(900, 820 if audio_edit else (800 if audio_sources else 700))
+    dlg.geometry("1180x900" if audio_edit else ("1180x880" if audio_sources else "1180x760"))
+    dlg.minsize(1080, 820 if audio_edit else (800 if audio_sources else 700))
     if parent:
         dlg.transient(parent)
     dlg.grab_set()
@@ -368,10 +540,7 @@ def ask_mp4_pick_with_trim_preview(
         choice_box.pack(fill=tk.X, anchor=tk.W, pady=(0, 8))
     video_box = ttk.LabelFrame(left, text="片段列表", padding=4)
     video_box.pack(fill=tk.X if audio_edit else tk.BOTH, expand=not audio_edit)
-    listbox = tk.Listbox(
-        video_box, width=42, height=4 if audio_edit else (8 if audio_sources else 22),
-        exportselection=False, font=("Consolas", 9),
-    )
+    listbox = _ThumbList(video_box, lambda: folder_box[0])
     listbox.pack(fill=tk.BOTH, expand=True)
     for c in choices:
         listbox.insert(tk.END, c)
@@ -1039,6 +1208,9 @@ def ask_mp4_pick_with_trim_preview(
     def _start_play(*, range_only: bool) -> None:
         _save_trim()
         c = _c()
+        if c is None:
+            messagebox.showwarning("预览", "请先在列表里选一个文件。", parent=dlg)
+            return
         if range_only:
             start_t, stop_t, spd = c.start, c.end, max(0.01, float(c.speed))
         else:
@@ -2080,7 +2252,7 @@ def ask_mp4_pick_with_trim_preview(
     sw, sh = dlg.winfo_screenwidth(), dlg.winfo_screenheight()
     dlg.update_idletasks()
     req_h = max(dlg.winfo_reqheight(), 700)
-    _dw, _dh = (980, 900) if audio_edit else ((980, 880) if audio_sources else (980, 760))
+    _dw, _dh = (1180, 900) if audio_edit else ((1180, 880) if audio_sources else (1180, 760))
     _dh = max(_dh, min(req_h + 20, max(sh - 80, _dh)))
     dlg.minsize(900, min(_dh, 820 if audio_edit else (800 if audio_sources else 700)))
     dlg.geometry(f"{_dw}x{_dh}+{(sw - _dw) // 2}+{(sh - _dh) // 2}")
