@@ -26,10 +26,8 @@ class H3Context:
 
 
 def _clean_fyi(fyi: str) -> str:
-    import config_prompt as cp
-
-    text = cp.strip_caption_lines(fyi or "")
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("注意")]
+    """注意 / FYI 原样保留，不按字幕、文字或「注意」开头删句子。"""
+    lines = [ln.strip() for ln in str(fyi or "").splitlines() if ln.strip()]
     return " ".join(" ".join(lines).split())
 
 

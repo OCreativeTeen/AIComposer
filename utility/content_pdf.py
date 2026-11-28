@@ -302,6 +302,7 @@ def actor_portrait_path(role: str, name: str, avatar_dir: str = "", style: str |
     """Look up the project override before legacy and shared portraits.
 
     version > 0：先找这一版单独存过的肖像（文件名带 _v号码）。没存过就用基础图（version 0）。
+    基础图也没有、而且基础图不是被人删掉留下的备份时，沿用同一人已经存过的最近一版。
     """
     import config
     from utility.actor_edit_fields import split_actor_edit_body
@@ -321,12 +322,22 @@ def actor_portrait_path(role: str, name: str, avatar_dir: str = "", style: str |
         found = activated_portrait_path(name, number, avatar_dir, style)
         if found:
             return found
+    base_removed = False
     for folder in project_avatar_folders(avatar_dir):
         path = find_actor_portrait_in(folder, stem, style, local_first=True)
         if path:
             return path
         if actor_portrait_has_backup(folder, stem):
-            return ""
+            base_removed = True
+            break
+    if not base_removed and number > 0:
+        from utility.actor_version import borrowed_portrait_path
+
+        borrowed = borrowed_portrait_path(name, number, avatar_dir, style)
+        if borrowed:
+            return borrowed
+    if base_removed:
+        return ""
     if role == "host":
         names = [name]
         bits = [bit for bit in name.split("/") if bit]

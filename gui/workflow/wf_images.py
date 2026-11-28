@@ -591,6 +591,7 @@ class ImagesMixin:
             show_auto_close_popup(self.root, "对调", f"{name} 要有起始图和结束图两张才能对调。", duration_ms=1800)
             return
         scene[first_type], scene[last_type] = last, first
+        self._set_scene_batch_mark(scene, True, save=False)
         self.workflow.save_scenes_to_json()
         self.display_image_on_canvas_for_track(first_type)
         self.display_image_on_canvas_for_track(last_type)
@@ -1278,6 +1279,7 @@ class ImagesMixin:
                 self._pool_clip_slot_image(scene, slot, written[slot])
         if backed_up:
             print(f"图片修改：原来的起始图已拷到结束图（Clip Last）做备份：{os.path.basename(written['clip_image_last'])}")
+        self._set_scene_batch_mark(scene, False, save=False)
         self.workflow.save_scenes_to_json()
         names = "、".join(os.path.basename(written[s]) for s in ("clip_image", "clip_image_last", "zero_image") if s in written)
         if scene is not current:

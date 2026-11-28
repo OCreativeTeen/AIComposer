@@ -116,9 +116,11 @@ class M0PromptTest(unittest.TestCase):
         self.assertEqual(validate_h3(b.prompt, ctx, allow_raw=b.allow_raw, fyi_text=b.fyi_text), "")
         self.assertNotEqual(validate_h3(b.prompt, ctx), "")  # 不说明允许就不通过（有中文）
 
-    def test_fyi_caption_and_note_lines_dropped(self):
-        ctx = _m0(fyi="注意：别加字\n树叶随风摆动")
-        self.assertEqual(ctx.fyi, "树叶随风摆动")
+    def test_fyi_keeps_caption_and_note_lines(self):
+        ctx = _m0(fyi="注意：别加字\n千万别把说话的文字写在视频画面里\n树叶随风摆动")
+        self.assertIn("注意：别加字", ctx.fyi)
+        self.assertIn("文字", ctx.fyi)
+        self.assertIn("树叶随风摆动", ctx.fyi)
 
     def test_no_fyi(self):
         ctx = _m0(fyi="")

@@ -11,6 +11,7 @@ import copy
 import json
 import shutil
 import re
+import threading
 import time
 import tempfile
 
@@ -29,6 +30,61 @@ import project_manager
 from project_manager import refresh_scene_media, save_project_config
 from magic_workflow_episodes import EpisodeOpsMixin
 import tkinter as tk
+
+# 场景 JSON 备份只留这 10 个：scenes.json.1.bak … scenes.json.10.bak。写满后覆盖最旧的一号，再从 1 循环。
+SCENE_JSON_BACKUP_SLOTS = 10
+_scenes_save_lock = threading.Lock()
+
+
+def scenes_json_text(scenes) -> str:
+    return json.dumps(scenes, ensure_ascii=False, indent=2)
+
+
+def next_scene_backup_slot(scenes_path: str, slots: int = SCENE_JSON_BACKUP_SLOTS) -> int:
+    """下一个备份号。还有空位就用最小的空号；10 个都在就覆盖最旧的那个。"""
+    scenes_path = os.path.normpath(scenes_path)
+    oldest = None
+    for slot in range(1, slots + 1):
+        path = f"{scenes_path}.{slot}.bak"
+        if not os.path.isfile(path):
+            return slot
+        mtime = os.path.getmtime(path)
+        if oldest is None or (mtime, slot) < oldest[0]:
+            oldest = ((mtime, slot), slot)
+    return oldest[1]
+
+
+def write_text_replace(path: str, text: str) -> None:
+    """先写到旁边的临时文件，再换上，避免写到一半把原文件截断。"""
+    path = os.path.normpath(path)
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    tmp = path + ".writing"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def save_scenes_text(scenes_path: str, text: str) -> bool:
+    """内容与磁盘一致就不动文件。有变化时，先把旧内容放进 10 个循环备份之一，再写入。"""
+    scenes_path = os.path.normpath(scenes_path)
+    with _scenes_save_lock:
+        previous = None
+        if os.path.isfile(scenes_path):
+            with open(scenes_path, "r", encoding="utf-8") as f:
+                previous = f.read()
+            if previous.replace("\r\n", "\n").rstrip("\n") == text.replace("\r\n", "\n").rstrip("\n"):
+                return True
+        if previous is not None:
+            slot = next_scene_backup_slot(scenes_path)
+            try:
+                write_text_replace(f"{scenes_path}.{slot}.bak", previous)
+            except OSError as exc:
+                print(f"⚠️ scenes.json 备份失败（仍会保存）: {exc}")
+        write_text_replace(scenes_path, text)
+        return True
+
 
 
 
@@ -2596,22 +2652,7 @@ class MagicWorkflow(EpisodeOpsMixin):
                         normalized_scene[field] = self._normalize_json_string_field(normalized_scene[field])
                 normalized_scenes.append(normalized_scene)
 
-            scenes_path = config.get_scenes_path(self.pid)
-            if os.path.exists(scenes_path):
-                # check if the content of the file is same as the normalized_scenes
-                with open(scenes_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-                if content != json.dumps(normalized_scenes, ensure_ascii=False, indent=2):
-                    ts = datetime.now().strftime("%Y%m%d_%H%M")
-                    backup_path = f"{scenes_path}.{ts}.bak"
-                    # overwrite the backup file, if exists
-                    if os.path.exists(backup_path):
-                        os.remove(backup_path)
-                    shutil.copy2(scenes_path, backup_path)
-
-            with open(scenes_path, "w", encoding="utf-8") as f:
-                json.dump(normalized_scenes, f, ensure_ascii=False, indent=2)
-            return True
+            return save_scenes_text(config.get_scenes_path(self.pid), scenes_json_text(normalized_scenes))
         except Exception as e:
             print(f"❌ 保存scenes到JSON失败: {str(e)}")
             return False
@@ -2958,7 +2999,7 @@ class MagicWorkflow(EpisodeOpsMixin):
             #if add_narration and "narration" in s and "narrator" in s and s["narration"] and s["narrator"]:
             #    valid_narrator = s["narrator"]
 
-            from utility.scene_join import join_kind
+            from utility.scene_join import extension_value, join_kind
 
             v = self.ffmpeg_processor.add_audio_to_video(s["clip"], s["clip_audio"], True)
             # 先整体变速（画面和声音同步）。和下一场怎么接，看这一场的「延长」。
@@ -2967,7 +3008,7 @@ class MagicWorkflow(EpisodeOpsMixin):
                 if not sped:
                     raise RuntimeError(f"变速失败：{s.get('id', '')}")
                 v = sped
-            video_segments.append({"path": v, "join": join_kind(s.get("extension"))})
+            video_segments.append({"path": v, "join": join_kind(extension_value(s))})
 
             #if valid_narrator and (not "left" in valid_narrator):
             #    video_segments.append({"path":s["narration"], "transition":"fade", "duration":1.0, "extend":ext})
@@ -2990,12 +3031,12 @@ class MagicWorkflow(EpisodeOpsMixin):
         names = {
             "cut": "拼接",
             "fade": "停0.5秒再转场",
-            "hold": "停1秒再转场",
-            "black": "淡出到黑1.5秒",
-            "white": "淡出到白1.5秒",
-            "hold3": "停1.5秒再转场",
-            "black3": "淡出到黑2秒",
-            "white3": "淡出到白2秒",
+            "hold": "停0.72秒再转场",
+            "black": "淡出到黑1.22秒",
+            "white": "淡出到白1.22秒",
+            "hold3": "停1秒再转场",
+            "black3": "淡出到黑1.5秒",
+            "white3": "淡出到白1.5秒",
         }
         print("场间接法：" + "，".join(names.get(kind, kind) for kind in kinds))
         video_temp = self.ffmpeg_processor.concat_by_scene_joins(

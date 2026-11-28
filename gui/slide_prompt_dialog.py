@@ -158,8 +158,12 @@ def pack_scene_field_choices(
     image_var=None,
     story_var=None,
     speaking_label: str = "讲话 (speaking)",
+    actor_rows=None,
 ):
-    """visual / speaking / actor 勾选，外加「换成」人物覆盖。"""
+    """visual / speaking / actor 勾选，外加「换成」人物覆盖。
+
+    ``actor_rows`` 给了就把「人物」拆成一人一条。有肖像的默认真勾；没有肖像的灰掉。
+    """
     options = ttk.LabelFrame(parent, text=title, padding=(8, 4))
     options.pack(side=tk.LEFT, anchor=anchor, padx=((8, 0) if anchor == tk.N else 0))
     buttons = []
@@ -179,9 +183,19 @@ def pack_scene_field_choices(
         btn.pack(anchor=tk.W)
         buttons.append(btn)
     # 换成别的人物：不选就用故事里原来的人物；选了就把画面里的人物族裔和年代覆盖掉。
-    actor_btn = ttk.Checkbutton(options, text="人物 (actor)", variable=actor_var)
-    actor_btn.pack(anchor=tk.W)
-    buttons.append(actor_btn)
+    if actor_rows is None:
+        actor_btn = ttk.Checkbutton(options, text="人物 (actor)", variable=actor_var)
+        actor_btn.pack(anchor=tk.W)
+        buttons.append(actor_btn)
+    else:
+        from gui.actor_choice_box import pack_actor_checks
+
+        ttk.Label(options, text="人物").pack(anchor=tk.W)
+        known, chosen = pack_actor_checks(options, actor_rows, on_change=lambda *_a: actor_var.set(bool(chosen())))
+        actor_var.set(bool(chosen()))
+        options.actor_known = known
+        options.actor_chosen = chosen
+        options.actor_rows = list(actor_rows)
     # 「换成」单独一行，缩进在人物下面。
     row = ttk.Frame(options)
     row.pack(anchor=tk.W, padx=(20, 0))

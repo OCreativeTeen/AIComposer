@@ -57,29 +57,31 @@ class RenameTest(unittest.TestCase):
 class DialogOptionsTest(unittest.TestCase):
     def test_bridge_radios_and_dispatch(self):
         src = _src(STRUCT)
-        self.assertIn('text="另加一场，承接上一场", value="bridge_prev"', src)
-        self.assertIn('state=tk.NORMAL if has_prev else tk.DISABLED', src)
-        self.assertIn('text="另加一场，承接下一场", value="bridge_next"', src)
-        self.assertIn('state=tk.NORMAL if has_next else tk.DISABLED', src)
-        self.assertIn('place in ("before", "after", "bridge_prev", "bridge_next")', src)  # 加工本集不走另加一场
+        self.assertIn('text="另加一场，本场前面铺垫", value="bridge_prev"', src)
+        self.assertIn('text="另加一场，本场后面延展", value="bridge_next"', src)
+        self.assertIn("originals = story[start:]", src)  # 加工本集只走点下去时已有的场
+        self.assertIn("self._scene_index_of(scene_obj)", src)  # 新插入的场不在这份名单里
+        self.assertNotIn("另加一场只加工这一场", src)
         self.assertIn('self._insert_bridge_scene(place == "bridge_prev", who)', src)
-        self.assertIn("这是第一场，没有上一场，不能另加承接上一场的一场。", src)
-        self.assertIn("这是最后一场，没有下一场，不能另加承接下一场的一场。", src)
+        self.assertNotIn("不能另加承接上一场的一场", src)
+        self.assertNotIn("不能另加承接下一场的一场", src)
         order = [src.index(t) for t in ('value="after"', 'value="bridge_prev"', 'value="bridge_next"', 'value="here_prev"')]
         self.assertEqual(order, sorted(order))
 
-    def test_insert_prompts_center_on_this_scene(self):
+    def test_insert_prompts_are_independent_between_scenes(self):
         src = _src(STRUCT)
         people = src[src.index("def _people_transition_fields"):src.index("def _scene_still_paths")]
-        for bit in ("重点是「当前这场」", "在它上面加一点东西", "上一场、下一场只是参考的上下文",
-                    "插在前面：轻轻承接上一场", "再轻轻过渡到下一场", "'当前这场（重点）'", "（只作参考）"):
+        for bit in ("独立的新一场", "两场合在一起", "前面那场", "后面那场", "between_scene_system(False)"):
             self.assertIn(bit, people)
         narr = src[src.index("def _narrator_transition_fields"):src.index("def _people_transition_fields")]
-        for bit in ("重点是「当前这场」", "上一场、下一场只是参考的上下文", "'当前这场（重点）'",
-                    "加在前面：轻轻承接上一场，重点落在当前这场", "再轻轻引向下一场"):
+        for bit in ("独立的新一场", "两场合在一起", "between_scene_system(True)"):
             self.assertIn(bit, narr)
-        # 重点（当前这场）写在前面
-        self.assertLess(people.index("'当前这场（重点）'"), people.index("other_title)}"))
+        self.assertIn('state=tk.NORMAL if has_prev else tk.DISABLED', src[src.index('value="before"') - 80:src.index('value="before"') + 160])
+        self.assertIn("不能插在前面", src)
+        self.assertIn("不能插在后面", src)
+        insert = src[src.index("def _insert_transition_scene"):src.index("def _insert_bridge_scene")]
+        self.assertIn("bridge=True", insert)
+        self.assertIn("merge_neighbor_actors", insert)
 
 
 class BridgePromptTest(unittest.TestCase):
@@ -87,15 +89,33 @@ class BridgePromptTest(unittest.TestCase):
         ns = {"_SPEAK_FORMAT_RULE": "FMT", "_SECTION_RULE": "SEC"}
         return _func(STRUCT, "bridge_scene_system", ns)
 
-    def test_people_and_narrator(self):
+    def test_extend_is_action_and_sound_only(self):
         f = self._system()
-        p = f(False)
-        for bit in ("起始画面就是起点那场的结束画面", "结束画面就是终点那场的开始画面", "视频会从第一张图连续走到第二张图",
-                    "重点是动作和移动", "最多一句很短的话", "FMT\nSEC\n", "caption、visual、speak_action。"):
-            self.assertIn(bit, p)
-        n = f(True)
-        self.assertIn("这一场由讲员说", n)
-        self.assertIn("caption、visual、speak_action、line", n)
+        prev = f(True)
+        for bit in ("没有任何说话", "铺垫", "不是去接上一场", "每个动作后面紧跟一对方括号音效",
+                    "caption、visual、speak_action。"):
+            self.assertIn(bit, prev)
+        self.assertNotIn("speak_action、line", prev)
+        nxt = f(False)
+        self.assertIn("延展", nxt)
+        self.assertIn("不是去接下一场", nxt)
+
+
+class KeepActionSoundTest(unittest.TestCase):
+    def test_drops_spoken_words(self):
+        src = _src(STRUCT)
+        start = src.index("_ACTION_SOUND_TOKEN_RE")
+        end = src.index("\ndef clean_speak_action")
+        code = src[start:end]
+        ns = {"re": __import__("re"), "clean_speak_action": lambda text: text or ""}
+        exec(compile(code, STRUCT, "exec"), ns)
+        out = ns["keep_action_and_sound"](
+            "<1>(低头理了理皂靴)[衣料摩擦声]<1s>当年一介寒儒，哪样不是银子换来的？"
+        )
+        self.assertIn("(低头理了理皂靴)", out)
+        self.assertIn("[衣料摩擦声]", out)
+        self.assertIn("<1s>", out)
+        self.assertNotIn("寒儒", out)
 
 
 class _WF:
@@ -135,8 +155,8 @@ class InsertBridgeTest(unittest.TestCase):
             refresh_gui_scenes=lambda: None,
             _enhance_bridge_images=lambda d: enhanced.append(d),  # t467u: 插入后增强首尾图
             enhanced=enhanced,
-            _bridge_scene_fields=lambda sc, e, l, tp, who: dict(fields) if fields is not None else
-            {"caption": "承接", "speak_action": "<1> (走过来)"},
+            _bridge_scene_fields=lambda sc, tp: dict(fields) if fields is not None else
+            {"caption": "铺垫", "speak_action": "<1>(走过来)[脚步声]"},
         )
         fn(me, toward_prev, "people")
         return wf, me, msgs, pops, scene_clone
@@ -151,7 +171,7 @@ class InsertBridgeTest(unittest.TestCase):
 
     def test_bridge_prev_inserted_before_with_neighbor_frames(self):
         scenes = self._scenes()
-        cur, prev = scenes[1], scenes[0]
+        cur = scenes[1]
         wf, me, msgs, pops, sc = self._run(scenes, 1, True)
         self.assertEqual(msgs, [])
         self.assertEqual(len(scenes), 4)
@@ -161,14 +181,14 @@ class InsertBridgeTest(unittest.TestCase):
         self.assertEqual(dup["id"], 4)
         self.assertEqual(dup[sc.BRIDGE_KEY], "prev")
         self.assertTrue(sc.is_bridge_scene(dup))
-        self.assertEqual(dup["speak_action"], "<1> (走过来)")
-        self.assertEqual(dup["transition"]["承接"], "上一场→这一场")
+        self.assertEqual(dup["speak_action"], "<1>(走过来)[脚步声]")
+        self.assertEqual(dup["transition"]["延伸"], "铺垫")
         for key in ("speaking_timing", "video_action_clip"):
             self.assertNotIn(key, dup)
         (d, current, earlier, later, bridge), = wf.calls
         self.assertIs(d, dup)
-        self.assertIs(earlier, prev)
-        self.assertIs(later, cur)
+        self.assertIs(earlier, None)
+        self.assertIs(later, None)
         self.assertTrue(bridge)
         self.assertNotIn("clip", current)
         self.assertNotIn("clip_audio", current)
@@ -180,26 +200,28 @@ class InsertBridgeTest(unittest.TestCase):
 
     def test_bridge_next_inserted_after(self):
         scenes = self._scenes()
-        cur, nxt = scenes[1], scenes[2]
+        cur = scenes[1]
         wf, me, msgs, _p, sc = self._run(scenes, 1, False)
         self.assertIs(scenes[1], cur)
         self.assertEqual(scenes[2][sc.BRIDGE_KEY], "next")
         self.assertEqual(me.current_scene_index, 2)
         (_d, _c, earlier, later, bridge), = wf.calls
-        self.assertIs(earlier, cur)
-        self.assertIs(later, nxt)
+        self.assertIs(earlier, None)
+        self.assertIs(later, None)
         self.assertTrue(bridge)
+        self.assertEqual(scenes[2]["transition"]["延伸"], "延展")
 
-    def test_missing_neighbor_message(self):
+    def test_first_and_last_scene_still_extend(self):
         scenes = self._scenes()
         wf, _me, msgs, _p, _sc = self._run(scenes, 0, True)
-        self.assertEqual(len(scenes), 3)
-        self.assertEqual(wf.calls, [])
-        self.assertIn("没有上一场", msgs[0])
+        self.assertEqual(msgs, [])
+        self.assertEqual(len(scenes), 4)
+        self.assertEqual(wf.calls[0][2], None)
         scenes = self._scenes()
-        wf, _me, msgs, _p, _sc = self._run(scenes, 2, False)
-        self.assertEqual(len(scenes), 3)
-        self.assertIn("没有下一场", msgs[0])
+        wf, _me, msgs, _p, sc = self._run(scenes, 2, False)
+        self.assertEqual(msgs, [])
+        self.assertEqual(len(scenes), 4)
+        self.assertEqual(scenes[3][sc.BRIDGE_KEY], "next")
 
 
 class BridgeMediaCopyTest(unittest.TestCase):

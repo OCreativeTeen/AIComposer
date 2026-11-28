@@ -140,7 +140,10 @@ class SceneDisplayMixin:
         narration_animate = scene_data.get("narration_animation", "S2V")
         self.narration_animation.set(narration_animate)
 
-        self.extension_var.set(self._extension_scene_value_to_combo_string(scene_data.get("extension", 0)))
+        from utility.scene_join import extension_value
+
+        self.extension_var.set(self._extension_scene_value_to_combo_string(extension_value(scene_data)))
+        self._sync_batch_checkbox(scene_data)
 
         speaking_text = scene_data.get("speak_action") or ""
         self.scene_speaking.delete("1.0", tk.END)
@@ -186,7 +189,9 @@ class SceneDisplayMixin:
         self._scene_widgets_loading = True
         try:
             self.clip_animate.set("")
-            self.extension_var.set("0")
+            self.extension_var.set("2w")
+            if getattr(self, "batch_var", None) is not None:
+                self.batch_var.set(True)
 
             self.scene_speaking.delete("1.0", tk.END)
             self._set_actor_text("")
@@ -377,11 +382,7 @@ class SceneDisplayMixin:
         from utility.scene_join import stored_extension
 
         ext_val = stored_extension(self.extension_var.get())
-        if not ext_val:
-            if "extension" in scene:
-                del scene["extension"]
-        else:
-            scene["extension"] = ext_val
+        scene["extension"] = ext_val
 
         project_manager.store_speaking_box_text(scene, self.scene_speaking.get("1.0", tk.END))
         self._refresh_speech_estimate(scene)  # t165u
@@ -474,7 +475,7 @@ class SceneDisplayMixin:
         self._save_timer = self.root.after(500, lambda: self.update_current_scene())
 
     def _on_extension_change(self):
-        """延长变化：0 则不写 extension，1/2/3 写数字，2b/2w/3b/3w 写字符串。"""
+        """延长变化：0 也写进这一场，避免下次打开又回到默认 2w。"""
         if not self.workflow.scenes or self.current_scene_index >= len(self.workflow.scenes):
             return
         from utility.scene_join import stored_extension
@@ -483,13 +484,51 @@ class SceneDisplayMixin:
         val = stored_extension(self.extension_var.get())
 
         def _apply_extension_to_scene(target, ext_val):
-            if not ext_val:
-                if "extension" in target:
-                    del target["extension"]
-            else:
-                target["extension"] = ext_val
+            target["extension"] = ext_val
 
         # 只改这一场和下一场的接法，其他场不动。
         _apply_extension_to_scene(scene, val)
 
         self.workflow.save_scenes_to_json()
+
+    def _sync_batch_checkbox(self, scene) -> None:
+        var = getattr(self, "batch_var", None)
+        if var is None:
+            return
+        from utility.scene_batch import is_marked
+
+        want = is_marked(scene) if isinstance(scene, dict) else True
+        if bool(var.get()) == want:
+            return
+        loading = getattr(self, "_scene_widgets_loading", False)
+        self._scene_widgets_loading = True
+        try:
+            var.set(want)
+        finally:
+            if not loading:
+                self._scene_widgets_loading = False
+
+    def _set_scene_batch_mark(self, scene, on: bool, *, save: bool = True) -> None:
+        """勾上或取消这一场的批处理。正在看这一场时，勾选框跟着变。"""
+        from utility.scene_batch import set_marked
+
+        if not isinstance(scene, dict):
+            return
+        changed = set_marked(scene, on)
+        current = None
+        if getattr(self, "workflow", None):
+            current = self.workflow.get_scene_by_index(self.current_scene_index)
+        if current is scene:
+            self._sync_batch_checkbox(scene)
+        if changed and save and getattr(self, "workflow", None):
+            self.workflow.save_scenes_to_json()
+
+    def _on_batch_mark_change(self) -> None:
+        if getattr(self, "_scene_widgets_loading", False):
+            return
+        if not getattr(self, "workflow", None):
+            return
+        scene = self.workflow.get_scene_by_index(self.current_scene_index)
+        if not isinstance(scene, dict):
+            return
+        self._set_scene_batch_mark(scene, bool(self.batch_var.get()))

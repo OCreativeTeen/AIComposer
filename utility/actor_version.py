@@ -5,7 +5,8 @@
 视频窗口里，同一个人每在一场里出场一次，就有一个往后加的版本号（第一场是 1，下一场是 2）。
 已经编过号的不改。后面新加、复制、分离出来的场，这个人再用到，就在现有最大号后面加一号。
 
-版本号用来找肖像。没有单独存过的版本，用基础图。在这一场的人物预览里改过肖像之后，
+版本号用来找肖像。没有单独存过的版本，用基础图。基础图也没有时，沿用同一人已经
+存过的最近一版（只是拿来显示，不另拷一份）。在这一场的人物预览里改过肖像之后，
 这一版才算启用，文件是「基础文件名_v号码」。分离或复制时，来源这一版已经启用的，
 把那张图拷到新号码上；没启用的不拷，新场仍用基础图。
 """
@@ -125,6 +126,66 @@ def is_version_stem(stem: str) -> bool:
     stem = (stem or "").strip()
     mark = stem.rfind("_v")
     return mark > 0 and stem[mark + 2:].isdigit()
+
+
+def portrait_file_version(path: str) -> int:
+    """文件名里的版本号。基础图、没有 _v号码 的，返回 0。"""
+    stem = os.path.splitext(os.path.basename(path or ""))[0]
+    mark = stem.rfind("_v")
+    if mark > 0 and stem[mark + 2:].isdigit():
+        return int(stem[mark + 2:])
+    return 0
+
+
+def borrowed_portrait_path(name: str, version: int, avatar_dir: str = "", style=None) -> str:
+    """这一版没有单独的图、基础图也没有时，用同一人已经存过的最近一版。
+
+    优先比这一版小、最接近的号码；没有更小的，再用比这一版大、最接近的。
+    """
+    from utility.content_pdf import (
+        _portrait_stem_variants,
+        _style_or_current,
+        portrait_stem,
+        project_avatar_folders,
+    )
+
+    number = int(version or 0)
+    stem = portrait_stem(person_key(name) or name)
+    if number <= 0 or not stem:
+        return ""
+    import config
+    from utility.portrait_candidates import match_style_folder
+
+    heads = {item.lower() for item in _portrait_stem_variants(stem)}
+    style = _style_or_current(style)
+    found: dict[int, str] = {}
+    for root in project_avatar_folders(avatar_dir):
+        folder_name = match_style_folder(root, config.visual_style_token(style))
+        styled = os.path.join(root, folder_name) if folder_name else ""
+        for directory in (root, styled):
+            if not directory or not os.path.isdir(directory):
+                continue
+            for fn in os.listdir(directory):
+                low = fn.lower()
+                if ".bak" in low:
+                    continue
+                base, ext = os.path.splitext(fn)
+                if ext.lower() not in config.AVATAR_IMAGE_EXTS:
+                    continue
+                mark = base.rfind("_v")
+                if mark <= 0 or not base[mark + 2:].isdigit():
+                    continue
+                if base[:mark].lower() not in heads:
+                    continue
+                ver = int(base[mark + 2:])
+                found.setdefault(ver, os.path.join(directory, fn))
+    lower = [ver for ver in found if ver < number]
+    if lower:
+        return found[max(lower)]
+    higher = [ver for ver in found if ver > number]
+    if higher:
+        return found[min(higher)]
+    return ""
 
 
 def activated_portrait_path(name: str, version: int, avatar_dir: str = "", style=None) -> str:

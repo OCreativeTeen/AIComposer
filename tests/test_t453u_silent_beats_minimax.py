@@ -52,14 +52,17 @@ class SilentBeatsHelperTest(unittest.TestCase):
         rows = cp._scene_speakers(_scene())
         said = ["A says: <d>[Chinese] x</d>", "B says: <d>[Chinese] y</d>"]
         out, info = cp.h3_silent_beats(_scene(), rows, said, scale=0.7, seconds=13.6666667)
-        self.assertEqual(len(out), 2)
-        self.assertTrue(out[0].startswith("First, a silent opening moment: from 0.0 s to 1.5 s (a full 1.5 s), "))
-        self.assertIn("the first spoken word is heard only at 1.5 s; then, a says: <d>[Chinese] x</d>", out[0])
+        self.assertEqual(len(out), 4)
+        self.assertTrue(out[0].startswith("Separate section: from 0.0 s to 1.5 s (a full 1.5 s), "))
+        self.assertIn("甄士隐 (S1) does 坐在蓬車內，望著窗外遠山輕嘆", out[0])
         self.assertIn("a quiet sigh", out[0])
-        self.assertIn("The last spoken word ends by 12.17 s", out[1])
-        self.assertIn("from 12.17 s to 13.67 s (a full 1.5 s), 封氏 (S2) does 坐在一旁，神色黯然 for a full 1.5 s, "
-                      "the sound is [sound effect or a short phrase of music], with lips closed", out[1])
-        self.assertTrue(out[1].endswith("until the clip ends."))
+        self.assertIn("This section plays by itself", out[0])
+        self.assertEqual(out[1], "A says: <d>[Chinese] x</d>")
+        self.assertEqual(out[2], "B says: <d>[Chinese] y</d>")
+        self.assertTrue(out[3].startswith("Separate section: from 12.17 s to 13.67 s (a full 1.5 s), "))
+        self.assertIn("封氏 (S2) does 坐在一旁，神色黯然 for a full 1.5 s, "
+                      "the sound is [sound effect or a short phrase of music], with lips closed", out[3])
+        self.assertIn("The next section starts only after it ends.", out[3])
         self.assertEqual((info["opening"], info["closing"], info["total"], info["speech_seconds"]), (1.5, 1.5, 3.0, 10.7))
         self.assertIn("0.0–1.5 s is a silent action by 甄士隐 (S1) before the first word", info["summary"])
         self.assertIn("12.17–13.67 s is a silent action by 封氏 (S2) after the last word", info["summary"])
@@ -113,10 +116,10 @@ class SilentBeatsPromptTest(unittest.TestCase):
         self.assertIn("fit into the 10.7 seconds left after the silent action beats", p)
         self.assertIn("Silent beats: every action-only beat keeps its own time, 0.75 to 2 seconds", p)
         self.assertIn("the action is 坐在蓬車內，望著窗外遠山輕嘆, it lasts a full 1.5 s", p)
-        i_open = d.find("First, a silent opening moment: from 0.0 s to 1.5 s (a full 1.5 s), 甄士隐 (S1) does 坐在蓬車內")
+        i_open = d.find("Separate section: from 0.0 s to 1.5 s (a full 1.5 s), 甄士隐 (S1) does 坐在蓬車內")
         i_d1 = d.find("<d>[Chinese] 方才")
         i_d2 = d.find("<d>[Chinese] 也只能")
-        i_end = d.find("from 12.17 s to 13.67 s (a full 1.5 s), 封氏 (S2) does 坐在一旁")
+        i_end = d.find("Separate section: from 12.17 s to 13.67 s (a full 1.5 s), 封氏 (S2) does 坐在一旁")
         self.assertTrue(0 <= i_open < i_d1 < i_d2 < i_end, (i_open, i_d1, i_d2, i_end))
         self.assertEqual(re.findall(r"<d>.*?</d>", d),
                          ["<d>[Chinese] 方才那幾畝薄田也已變賣了，往後的日子只能靠岳丈家接濟</d>",
@@ -145,9 +148,28 @@ class SilentBeatsPromptTest(unittest.TestCase):
         body = p.split("integrated_multimodal_description:", 1)[1]
         polished = "[Shot 1] A man and a woman sit in a carriage. He says: <d>[Chinese] 方才</d> Then she replies."
         out = pp.restore_h3_locked_lines(body, pp.restore_h3_dialogue(body, polished))
-        self.assertIn("First, a silent opening moment: from 0.0 s to 1.5 s", out)
+        self.assertIn("Separate section: from 0.0 s to 1.5 s", out)
         self.assertIn("Silent beats: every action-only beat keeps its own time, 0.75 to 2 seconds", out)
         self.assertIn("<d>[Chinese] 也只能這樣了……唉..</d>", out)
+
+    def test_same_speaker_action_and_sound_stay_their_own_section(self):
+        text = ("<1>好好的一个家，竟被烧成了残垣断壁"
+                "<2> (神色黯然) [轻轻哭泣] <2> 也只能这样了，去投奔我父亲家")
+        sc = _scene(sa=text, speaking=text)
+        rows = cp._scene_speakers(sc)
+        said = ["甄士隐 (S1) says: <d>[Chinese] 好好的一个家</d>",
+                "封氏 (S2) says: <d>[Chinese] 也只能这样了</d>"]
+        out, info = cp.h3_silent_beats(sc, rows, said, seconds=8)
+        self.assertEqual(len(out), 3)
+        self.assertIn("<d>[Chinese] 好好的一个家</d>", out[0])
+        self.assertNotIn("神色黯然", out[0])
+        self.assertNotIn("轻轻哭泣", out[2])
+        self.assertIn("Separate section:", out[1])
+        self.assertIn("封氏 (S2) does 神色黯然", out[1])
+        self.assertIn("[轻轻哭泣]", out[1])
+        self.assertIn("plays by itself", out[1])
+        self.assertEqual(out[2], said[1])
+        self.assertIsNotNone(info)
 
 
 # t454u: 单独动作固定 1 秒；括号里的字在任何地方都不算讲话长度

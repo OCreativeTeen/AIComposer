@@ -63,6 +63,17 @@ class AssignTest(unittest.TestCase):
             self.assertEqual(actor_portrait_path("person", LIN, folder, "", 6), copied)
             self.assertEqual(actor_portrait_path("person", CHEN, folder, "", 3), "")
             self.assertEqual(actor_portrait_path("person", LIN, folder, "", 0), base)
+            self.assertEqual(actor_portrait_path("person", LIN, folder, "", 7), base)
+
+    def test_version_without_file_borrows_nearest_when_base_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            only = os.path.join(folder, "man_mature_chinese_钦差大臣_v1.png")
+            open(only, "wb").write(b"v1")
+            self.assertEqual(actor_portrait_path("person", "man/mature/chinese/钦差大臣", folder, "", 2), only)
+            self.assertEqual(actor_portrait_path("person", "man/mature/chinese/钦差大臣", folder, "", 1), only)
+            base = os.path.join(folder, "man_mature_chinese_钦差大臣.png")
+            open(base, "wb").write(b"base")
+            self.assertEqual(actor_portrait_path("person", "man/mature/chinese/钦差大臣", folder, "", 2), base)
 
 
 if __name__ == "__main__":

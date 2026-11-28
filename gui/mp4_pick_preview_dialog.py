@@ -204,6 +204,10 @@ class _ThumbList(ttk.Frame):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def cancel_thumbs(self):
+        """停掉还在读文件的缩略图线程，方便接着删掉这个 mp4。"""
+        self._gen += 1
+
     def _on_click(self, event):
         y = self.canvas.canvasy(event.y)
         idx = int((y - 6) // self._row_h)
@@ -213,6 +217,18 @@ class _ThumbList(ttk.Frame):
 
     def _on_wheel(self, event):
         self.canvas.yview_scroll(int(-event.delta / 120), "units")
+
+
+def first_index_for_scene(names, scene_id) -> int:
+    """文件名是 ``种类_场号_时间``。返回这一场第一段在列表里的位置；没有就 0。"""
+    token = str(scene_id or "").strip()
+    if not token:
+        return 0
+    for i, name in enumerate(names or []):
+        parts = os.path.splitext(os.path.basename(str(name)))[0].split("_")
+        if len(parts) >= 2 and parts[1] == token:
+            return i
+    return 0
 
 
 def _fmt_time(sec: float) -> str:
@@ -434,11 +450,13 @@ def ask_mp4_pick_with_trim_preview(
     speed_for_file: Optional[Callable[[str], Optional[float]]] = None,
     show_fades: bool = True,
     volume_range: Optional[Tuple[float, float, float]] = None,
+    on_file_deleted: Optional[Callable[[str], None]] = None,
 ) -> Union[dict, Tuple[str, str, str], Tuple[str, str, str, str], None]:
     """
   左侧文件列表 + 右侧裁剪/变速预览。
   ``build_adjusted_pair(full_path, volume, start=, end=, speed=) -> (tmp_mp4, tmp_wav)``
   ``initial_source`` 选中哪个来源（如 "download"）；``preselect_file`` 按文件名（不分大小写）在片段列表里预选这一个。
+  来源上的 ``locate_scene_id``：没有预选文件时，列表停在这一场第一段（``种类_场号_时间``），不从整个目录的第一个文件开始。
     """
     if parent is None:
         try:
@@ -519,7 +537,7 @@ def ask_mp4_pick_with_trim_preview(
     root.pack(fill=tk.BOTH, expand=True)
     ttk.Label(
         root,
-        text="拖动时间轴设定起止；单击预览播放/暂停；双击按选中区间播放（含速度）。",
+        text="拖动时间轴设定起止；单击预览播放/暂停；双击按选中区间播放（含速度）。Delete 删除正在预览的视频，会先确认。",
         wraplength=920,
     ).pack(anchor=tk.W, pady=(0, 8))
 
@@ -2132,10 +2150,82 @@ def ask_mp4_pick_with_trim_preview(
         rec["thread"].start()
         _tick_recording()
 
+    def _forget_name(folder: str, name: str) -> None:
+        if sources:
+            folder_key = os.path.normcase(os.path.abspath(folder or ""))
+            for item in sources:
+                item_folder = os.path.normcase(os.path.abspath(item.get("folder") or "")) if item.get("folder") else ""
+                listed = item.get("choices")
+                if item_folder == folder_key and isinstance(listed, list):
+                    item["choices"] = [n for n in listed if n != name]
+
+    def _on_delete_key(event=None):
+        if rec["on"]:
+            return
+        widget = getattr(event, "widget", None)
+        owner = widget
+        inside = False
+        while owner is not None:
+            if owner == dlg:
+                inside = True
+                break
+            owner = getattr(owner, "master", None)
+        if not inside:
+            return
+        if widget is not None:
+            try:
+                if widget.winfo_class() in ("Entry", "TEntry", "Text", "TCombobox"):
+                    return
+            except tk.TclError:
+                return
+        fn = sel_fn[0]
+        folder = folder_box[0]
+        if not fn or not folder:
+            return "break"
+        full = os.path.normpath(os.path.join(folder, fn))
+        if os.path.splitext(full)[1].lower() != ".mp4":
+            return "break"
+        if not messagebox.askyesno("删除", f"删除这个视频？\n{fn}", parent=dlg):
+            return "break"
+        _stop_play()
+        clip[0] = None
+        listbox.cancel_thumbs()
+        try:
+            if os.path.isfile(full):
+                os.remove(full)
+        except OSError as exc:
+            messagebox.showerror("删除", f"没有删掉：{exc}", parent=dlg)
+            if fn in choices:
+                _show_at(choices.index(fn))
+            return "break"
+        try:
+            idx = choices.index(fn)
+        except ValueError:
+            idx = 0
+        _forget_name(folder, fn)
+        if fn in choices:
+            choices.remove(fn)
+        listbox.delete(0, tk.END)
+        for name in choices:
+            listbox.insert(tk.END, name)
+        if callable(on_file_deleted):
+            try:
+                on_file_deleted(full)
+            except Exception as exc:
+                print(f"⚠️ 删掉视频后没有写回场：{exc}")
+        _show_at(idx)
+        return "break"
+
+    dlg.bind_all("<Delete>", _on_delete_key)
+
     def _close() -> None:
         if rec["on"]:
             _stop_record(False)
         _stop_play()
+        try:
+            dlg.unbind_all("<Delete>")
+        except tk.TclError:
+            pass
         try:
             dlg.destroy()
         except tk.TclError:
@@ -2213,6 +2303,27 @@ def ask_mp4_pick_with_trim_preview(
             btn.pack(side=tk.RIGHT)
             confirm_anchor[0] = btn
 
+    def _list_index(names, spec, preselect=None) -> int:
+        if preselect:
+            want = os.path.basename(str(preselect)).lower()
+            for i, name in enumerate(names):
+                if os.path.basename(str(name)).lower() == want:
+                    return i
+        if spec and spec.get("locate_scene_id"):
+            return first_index_for_scene(names, spec.get("locate_scene_id"))
+        return 0
+
+    def _show_at(index: int) -> None:
+        if not choices:
+            clip[0] = None
+            sel_fn[0] = ""
+            preview_canvas.delete("all")
+            return
+        index = max(0, min(int(index), len(choices) - 1))
+        listbox.selection_set(index)
+        listbox.see(index)
+        _load_file(choices[index])
+
     def _apply_source() -> None:
         if not sources:
             return
@@ -2227,26 +2338,15 @@ def ask_mp4_pick_with_trim_preview(
         radio_holder[0] = spec.get("radios")
         confirm_holder[0] = spec.get("confirm_actions")
         _fill_actions()
-        if choices:
-            listbox.selection_set(0)
-            _load_file(choices[0])
-        else:
-            clip[0] = None
-            sel_fn[0] = ""
-            preview_canvas.delete("all")
+        _show_at(_list_index(choices, spec))
 
     dlg.protocol("WM_DELETE_WINDOW", _close)
     _fill_actions()
     if sources:
         source_var.trace_add("write", lambda *_args: _apply_source())
     if choices:
-        first = 0
-        if preselect_file:
-            want = os.path.basename(str(preselect_file)).lower()
-            first = next((i for i, n in enumerate(choices) if os.path.basename(str(n)).lower() == want), 0)
-        listbox.selection_set(first)
-        listbox.see(first)
-        _load_file(choices[first])
+        opened = current if sources else None
+        _show_at(_list_index(choices, opened, preselect_file))
         _auto_speed(clip[0])  # t151u: 第一个文件已经是 clip[0] 时 _load_file 不重建
 
     sw, sh = dlg.winfo_screenwidth(), dlg.winfo_screenheight()

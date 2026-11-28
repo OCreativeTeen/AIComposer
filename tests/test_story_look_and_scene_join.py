@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import config_prompt
 import project_manager
-from utility.scene_join import join_kind, pad_and_fade, slot_extra
+from utility.scene_join import extension_value, join_kind, pad_and_fade, slot_extra
 
 
 class StoryLookTest(unittest.TestCase):
@@ -69,24 +69,27 @@ class SceneJoinTest(unittest.TestCase):
         self.assertEqual(join_kind(1), "fade")
         self.assertEqual(join_kind("2"), "hold")
         self.assertEqual(join_kind("2b"), "black")
-        self.assertEqual(join_kind("2W"), "white")
+        self.assertEqual(join_kind("2w"), "white")
         self.assertEqual(join_kind("3"), "hold3")
         self.assertEqual(join_kind("3b"), "black3")
         self.assertEqual(join_kind("3w"), "white3")
         self.assertEqual(pad_and_fade("cut"), (0.0, 0.0))
         self.assertEqual(pad_and_fade("fade"), (1.0, 0.5))
-        self.assertEqual(pad_and_fade("hold"), (1.5, 0.5))
-        self.assertEqual(pad_and_fade("hold3"), (2.0, 0.5))
-        self.assertEqual(pad_and_fade("black"), (0.75, 0.0))
-        self.assertEqual(pad_and_fade("black3"), (1.0, 0.0))
-        self.assertEqual(slot_extra("hold"), 1.0)
-        self.assertEqual(slot_extra("hold3"), 1.5)
+        self.assertEqual(pad_and_fade("hold"), (1.22, 0.5))
+        self.assertEqual(pad_and_fade("hold3"), (1.5, 0.5))
+        self.assertEqual(pad_and_fade("black"), (0.61, 0.0))
+        self.assertEqual(pad_and_fade("black3"), (0.75, 0.0))
+        self.assertEqual(slot_extra("hold"), 0.72)
+        self.assertEqual(slot_extra("hold3"), 1.0)
         self.assertEqual(slot_extra("fade"), 0.5)
-        self.assertEqual(slot_extra("black"), 1.5)
-        self.assertEqual(slot_extra("white"), 1.5)
-        self.assertEqual(slot_extra("black3"), 2.0)
-        self.assertEqual(slot_extra("white3"), 2.0)
+        self.assertEqual(slot_extra("black"), 1.22)
+        self.assertEqual(slot_extra("white"), 1.22)
+        self.assertEqual(slot_extra("black3"), 1.5)
+        self.assertEqual(slot_extra("white3"), 1.5)
         self.assertEqual(slot_extra("cut"), 0.0)
+        self.assertEqual(extension_value({}), "2w")
+        self.assertEqual(join_kind(extension_value({})), "white")
+        self.assertEqual(join_kind(extension_value({"extension": 0})), "cut")
 
 
 if __name__ == "__main__":

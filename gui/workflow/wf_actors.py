@@ -1419,6 +1419,13 @@ class ActorsMixin:
                 path = holder["path_for"](actor_name)
                 if not path:
                     return ""
+                from utility.actor_version import portrait_file_version
+
+                file_ver = portrait_file_version(path)
+                scene_ver = self._actor_version(actor_name)
+                # 这一场自己没有图、显示的是别的版本时，不能把那一张删掉。
+                if file_ver and scene_ver and file_ver != scene_ver:
+                    return ""
                 folder = os.path.normcase(os.path.dirname(os.path.realpath(path)))
                 return path if folder in local_dirs or os.path.dirname(folder) in local_dirs else ""
 

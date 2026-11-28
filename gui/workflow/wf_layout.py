@@ -481,7 +481,7 @@ class LayoutMixin:
             get_place=lambda: ((self.setting_region.get() or "").strip(), (self.setting_era.get() or "").strip()),
         )
         # 延长是这一场和下一场怎么接，放在本场内容里，不放在全场。
-        self.extension_var = tk.StringVar(value="0")
+        self.extension_var = tk.StringVar(value="2w")
         self.extension_values = ["0", "1", "2", "2b", "2w", "3", "3b", "3w"]
         ttk.Label(look_row2, text="选择").pack(side=tk.LEFT, padx=(0, 4))
         self._narrator_avatar_btn = ttk.Button(
@@ -656,9 +656,31 @@ class LayoutMixin:
         )
         self.extension_combobox.pack(side=tk.LEFT, padx=(4, 0))
         self.extension_combobox.bind("<<ComboboxSelected>>", lambda e: self._on_extension_change())
+        self.batch_var = tk.BooleanVar(value=True)
+        self.batch_check = ttk.Checkbutton(
+            scene_prompt_row,
+            variable=self.batch_var,
+            command=self._on_batch_mark_change,
+        )
+        self.batch_check.pack(side=tk.LEFT, padx=(8, 0))
+        self._attach_hover_hint(
+            self.batch_check,
+            "批处理：勾上才做。\n"
+            "修图片、生视频选本集或全部场时，只处理勾着的场，没勾的跳过。\n"
+            "刚打开项目时每一场都勾着。这一场的图改好了，或视频生成完了，会自动取消。\n"
+            "不满意可以再勾上。双击结束图（和起始图对调）也会重新勾上。",
+        )
         self._attach_hover_hint(
             self.extension_combobox,
-            "这一场和下一场怎么接：\n0 简单拼接\n1 末帧先停 0.5 秒，再用 0.5 秒转场\n2 末帧先停 1 秒，再用 0.5 秒转场（一共 1.5 秒）\n2b 各 0.75 秒淡出到黑再淡入\n2w 各 0.75 秒淡出到白再淡入\n3 末帧先停 1.5 秒，再用 0.5 秒转场（一共 2 秒）\n3b 各 1 秒淡出到黑再淡入\n3w 各 1 秒淡出到白再淡入",
+            "这一场和下一场怎么接（没选过的场默认 2w）：\n"
+            "0 简单拼接\n"
+            "1 末帧先停 0.5 秒，再用 0.5 秒转场（一共 1 秒）\n"
+            "2 末帧先停 0.72 秒，再用 0.5 秒转场（一共 1.22 秒）\n"
+            "2b 各 0.61 秒淡出到黑再淡入（一共 1.22 秒）\n"
+            "2w 各 0.61 秒淡出到白再淡入（一共 1.22 秒）\n"
+            "3 末帧先停 1 秒，再用 0.5 秒转场（一共 1.5 秒）\n"
+            "3b 各 0.75 秒淡出到黑再淡入（一共 1.5 秒）\n"
+            "3w 各 0.75 秒淡出到白再淡入（一共 1.5 秒）",
         )
         # t165u: 这一场讲话长度估算 + 「自动」会选的长度（和生场视频「自动」同一个函数）
         self._speech_est_label = ttk.Label(scene_prompt_row, text="", foreground="#1a5fb4")

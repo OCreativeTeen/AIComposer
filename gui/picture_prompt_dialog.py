@@ -10,6 +10,21 @@ import config_prompt
 import project_manager
 from gui.video_prompt_dialog import _place_popup_near
 from gui.prompt_fyi import clean_fyi_history, pack_fyi_note, prepend_fyi
+from utility.scene_batch import is_marked
+
+
+def _batch_scene_label(scene: dict, jobs: list, skipped: list, k_no: int) -> str:
+    no = k_no + len(jobs) + len(skipped)
+    return f"第{no}场" if k_no else str(scene.get("id") or no)
+
+
+def _marked_for_batch(scene: dict, jobs: list, skipped: list, k_no: int) -> str:
+    """没勾选批处理的场记进 skipped，返回空。勾着的返回场标签。"""
+    label = _batch_scene_label(scene, jobs, skipped, k_no)
+    if not is_marked(scene):
+        skipped.append(f"{label}：没有勾选，跳过")
+        return ""
+    return label
 
 
 PICTURE_CONTENT_CHOICES = (
@@ -75,7 +90,7 @@ def _clean_choice(saved) -> dict:
         choice["camera"] = camera
     from utility.scene_image_slots import IMAGE_CHOICE_KEYS
 
-    if saved.get("image") in IMAGE_CHOICE_KEYS:
+    if saved.get("image") in IMAGE_CHOICE_KEYS or saved.get("image") == "none":
         choice["image"] = saved["image"]
     choice["fyi_history"] = clean_fyi_history(saved)
     choice["backend"] = picture_edit_backend(saved.get("backend"))
@@ -323,13 +338,31 @@ def open_picture_prompt_dialog(
     scene_box.pack(side=tk.LEFT, anchor=tk.N, padx=(8, 0))
     visual_var = tk.BooleanVar(value=bool(last.get("use_visual")))
     speak_var = tk.BooleanVar(value=bool(last.get("use_speak_action")))
-    actor_field_var = tk.BooleanVar(value=bool(last.get("use_actor")))
+    actor_field_var = tk.BooleanVar(value=True)
     for label, var in (
         ("场景 (visual)", visual_var),
         ("讲话动作 (speak_action)", speak_var),
-        ("人物 (actor)", actor_field_var),
     ):
         ttk.Checkbutton(scene_box, text=label, variable=var).pack(anchor=tk.W)
+    ttk.Label(scene_box, text="人物").pack(anchor=tk.W, pady=(4, 0))
+    from utility.actor_pick import actor_choice_rows
+
+    _scene0 = get_scene() if callable(get_scene) else None
+    _style0 = (get_style() or "").strip() if callable(get_style) else ""
+    _actor_picks = actor_choice_rows(
+        _scene0 if isinstance(_scene0, dict) else {}, style=_style0, avatar_dir=actor_avatar_dir,
+    )
+    from gui.actor_choice_box import pack_actor_checks
+
+    def _sync_actor(*_a) -> None:
+        actor_field_var.set(bool(_actor_chosen()))
+        try:
+            refresh()
+        except NameError:
+            pass
+
+    _actor_known, _actor_chosen = pack_actor_checks(scene_box, _actor_picks, on_change=_sync_actor)
+    actor_field_var.set(bool(_actor_chosen()))
 
     _img_box = None
     _cover_box = None
@@ -387,13 +420,16 @@ def open_picture_prompt_dialog(
 
         # Which image goes to the LLM; remembered with the other choices (key "image").
         _img_box, chosen_image, image_to_save = pack_clip_image_choice(
-            bottom, _scene_image, initial=last.get("image", "clip_image"), fallback_to_start=False
+            bottom, _scene_image, initial=last.get("image", "clip_image"), fallback_to_start=False,
+            allow_none=(mode == "modify"),
         )
 
     from utility.scene_image_slots import IMAGE_CHOICE_LABELS
 
     def selected_scene_image(scene) -> str:
         slot = chosen_image()
+        if slot == "none":
+            return ""
         path = scene.get(slot) if isinstance(scene, dict) else ""
         if not isinstance(path, str) or not os.path.isfile(path):
             raise ValueError(f"没有可用的{dict(IMAGE_CHOICE_LABELS).get(slot, '所选场景图')}")
@@ -493,8 +529,9 @@ def open_picture_prompt_dialog(
             picked.append("场景")
         if speak_var.get():
             picked.append("讲话动作")
-        if actor_field_var.get():
-            picked.append("人物")
+        picked_people = [row["label"] for row in _actor_picks if row.get("key") in set(_actor_chosen())]
+        if picked_people:
+            picked.append("人物 " + "、".join(picked_people))
         edits = []
         if content_var.get() != "keep":
             edits.append(dict(PICTURE_CONTENT_CHOICES).get(content_var.get(), ""))
@@ -503,7 +540,11 @@ def open_picture_prompt_dialog(
         if camera_var.get() != "none":
             edits.append(dict(PICTURE_CAMERA_CHOICES).get(camera_var.get(), ""))
         edit_note = ("这次改：" + "、".join(e for e in edits if e) + "。其余保持原图。") if edits else ""
-        if not picked:
+        fresh = chosen_image() == "none"
+        if fresh:
+            hint.config(text=edit_note + "不选场景图：不修改现有的图，按勾上的本场内容生成一张新图。"
+                        "人物按人勾，有肖像的默认都勾上。灰掉的是没有肖像，不送。")
+        elif not picked:
             if content_var.get() == "keep" and not edits:
                 hint.config(text="套用项目的画面风格和场景风格，保留原图内容。本场内容都没勾，不按 visual、讲话动作或人物改画面。")
             else:
@@ -512,7 +553,7 @@ def open_picture_prompt_dialog(
             hint.config(text=edit_note + "勾上的会写进提示词：" + "、".join(picked) + "。"
                         "这张图是这一场的开始。场景里的镜头或换景用最开始的位置；"
                         "讲话动作里的发展用开始时的姿势和站位，不用结束时的样子。"
-                        "勾了人物，图里没有的人会补进去。没勾的部分保持原图。")
+                        "勾上的人物会补进画面；没勾的、没有肖像的不送。没勾的部分保持原图。")
 
     def close() -> None:
         remember()
@@ -579,8 +620,9 @@ def open_picture_prompt_dialog(
                 for sc in batch_list:
                     if not isinstance(sc, dict):
                         continue
-                    no = k_no + len(jobs) + len(skipped)
-                    label = f"第{no}场" if k_no else str(sc.get("id") or no)
+                    label = _marked_for_batch(sc, jobs, skipped, k_no)
+                    if not label:
+                        continue
                     k = int(scene_cover_step(sc) or 0)
                     if k <= 0 and sc is scene:
                         k = step_no
@@ -635,52 +677,74 @@ def open_picture_prompt_dialog(
 
         def build_request(scene: dict, quiet: bool = False):
             from utility.content_pdf import scene_actor_reference_images
+            from utility.portrait_refs import (
+                number_portrait_only_rows, number_web_rows, portrait_reference_lines, scene_portrait_rows,
+            )
 
-            try:
-                base = selected_scene_image(scene)
-            except ValueError as exc:
-                if quiet:
-                    raise
-                messagebox.showwarning("图片修改", f"{exc}。", parent=dlg)
-                return None
-            from utility.portrait_refs import number_web_rows, portrait_reference_lines, scene_portrait_rows
+            fresh = chosen_image() == "none"
+            if fresh:
+                base = ""
+            else:
+                try:
+                    base = selected_scene_image(scene)
+                except ValueError as exc:
+                    if quiet:
+                        raise
+                    messagebox.showwarning("图片修改", f"{exc}。", parent=dlg)
+                    return None
 
             rows, refs = [], []
             use_visual = bool(visual_var.get())
             use_speak = bool(speak_var.get())
-            use_actor = bool(actor_field_var.get())
-            # 没勾「人物 (actor)」：只发这一场的图，不查、不附任何人物肖像。
-            # 勾了才发：图1 = 本场图，图2.. = 本场 actor 里有肖像文件的人；没肖像的人只靠文字。
+            from utility.actor_pick import actor_choice_rows as _pick_rows
+            from utility.actor_pick import block_all_actors, keys_to_keep
+
+            # 按人勾选：只送勾上且有肖像的人。没勾、或没有肖像，不送这个人。
+            # 全集里别的场：这一场见过又取消的人不送；没见过的人，有肖像就送。
+            _picks_now = _pick_rows(scene, style=style, avatar_dir=actor_avatar_dir)
+            _chosen_now = _actor_chosen()
+            _block = block_all_actors(_actor_picks, _chosen_now)
+            _keep = set(keys_to_keep(_picks_now, _actor_known, _chosen_now, block_all=_block))
+            _keep_pos = {row["pos"] for row in _picks_now if row.get("key") in _keep}
+            use_actor = bool(_keep_pos)
+            # 有场景图时图1是本场图，肖像从第2张起。不选场景图时没有底图，肖像从第1张起。
             if use_actor:
                 rows = scene_actor_reference_images(scene, avatar_dir=actor_avatar_dir, base_image=base, style=style)
+                rows = [row for row in rows if row.get("pos") in _keep_pos]
                 notes = {i: config_prompt.actor_scene_note(actor) for i, actor in
                          enumerate(config_prompt._scene_speakers(scene), 1)}
                 rows = scene_portrait_rows([dict(row, look=notes.get(row["pos"], "")) for row in rows],
                                            use_actor=True)
                 if comfy:
                     rows.sort(key=lambda row: row["role"] != "host")
-                    rows = [dict(row, image="") if row.get("image") == base else row for row in rows]
-                    rows, refs = config_prompt.comfy_cast_rows(rows, comfy)
+                    if base:
+                        rows = [dict(row, image="") if row.get("image") == base else row for row in rows]
+                    rows, refs = config_prompt.comfy_cast_rows(rows, comfy, has_base=not fresh)
+                elif fresh:
+                    rows, refs = number_portrait_only_rows(rows, backend)
                 else:
                     rows, refs = number_web_rows(rows, base, backend)
             prompt, negative = config_prompt.build_picture_content_edit_prompt(
                 scene, rows, content_mode=content_mode, visual_style=style, scene_style=scene_style,
                 text=text_var.get(), backend=comfy, fyi=fyi, background=background,
                 use_visual=use_visual, use_speak_action=use_speak, use_actor=use_actor,
-                light=light_var.get(), camera=camera_var.get(),
+                light=light_var.get(), camera=camera_var.get(), fresh=fresh,
             )
-            portrait_lines = portrait_reference_lines(rows, backend=comfy or backend, comfy=bool(comfy),
-                                                      use_actor=use_actor) if use_actor else []
+            portrait_lines = portrait_reference_lines(
+                rows, backend=comfy or backend, comfy=bool(comfy), use_actor=use_actor, generate=fresh,
+            ) if use_actor else []
             if portrait_lines:  # 勾了人物才写「图N 是谁的肖像」
                 prompt += "\n\n" + "\n".join(portrait_lines)
             aspect = "" if comfy else config_prompt.output_aspect_line(_project_video_size())
             if aspect:
                 prompt += "\n\n" + aspect
-            meta = {"aspect": aspect, "actors": rows, "base": base, "picture_content_edit": True}
+            meta = {"aspect": aspect, "actors": rows, "base": base, "picture_content_edit": True,
+                    "fresh": fresh}
             if comfy:
                 meta.update(comfy=True, negative=negative, size=comfy_size,
                             qn_quality_restyle=config_prompt.is_realistic_style(style))
-            return prompt, [base, *refs], meta
+            images = list(refs) if fresh else [base, *refs]
+            return prompt, images, meta
 
         # t413u: 所有类型（含「修改图片」）都可以全集提交（以前 t249「修改图片」只能做当前场景）
         got_scope = _resolve_scope("每一场用自己的图和内容分别发出")
@@ -692,8 +756,9 @@ def open_picture_prompt_dialog(
             for sc in batch_list:
                 if not isinstance(sc, dict):
                     continue
-                no = k_no + len(jobs) + len(skipped)
-                label = f"第{no}场" if k_no else str(sc.get("id") or no)
+                label = _marked_for_batch(sc, jobs, skipped, k_no)
+                if not label:
+                    continue
                 try:
                     req = build_request(sc, quiet=True)
                 except ValueError as exc:
@@ -756,8 +821,9 @@ def open_picture_prompt_dialog(
             for sc in batch_list:
                 if not isinstance(sc, dict):
                     continue
-                no = k_no + len(jobs) + len(skipped)
-                label = f"第{no}场" if k_no else str(sc.get("id") or no)
+                label = _marked_for_batch(sc, jobs, skipped, k_no)
+                if not label:
+                    continue
                 try:
                     p_, i_, m_ = _upscale_job(sc)
                 except ValueError as exc:
@@ -890,6 +956,8 @@ def open_picture_prompt_dialog(
     visual_var.trace_add("write", refresh)
     speak_var.trace_add("write", refresh)
     actor_field_var.trace_add("write", refresh)
+    if _img_box is not None and getattr(_img_box, "_choice_var", None) is not None:
+        _img_box._choice_var.trace_add("write", refresh)
     refresh()
     near = anchor if anchor is not None else parent
     _place_popup_near(dlg, near, below=True)

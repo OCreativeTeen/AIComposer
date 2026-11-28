@@ -183,9 +183,20 @@ class ClipAudioMixin:
             targets = story[start:]
         else:
             targets = [scene_anchor]
-        self._run_still_clip_videos(targets)
+        if scope in ("all", "story"):
+            from utility.scene_batch import is_marked
 
-    def _run_still_clip_videos(self, targets: list, *, quiet: bool = False) -> None:
+            kept = [s for s in targets if is_marked(s)]
+            skipped_n = len(targets) - len(kept)
+            if skipped_n:
+                print(f"生场视频：{skipped_n} 场没有勾选，跳过")
+            targets = kept
+            if not targets:
+                messagebox.showinfo("生场视频", "这些场都没有勾选批处理，没有要生成的。", parent=self.root)
+                return
+        self._run_still_clip_videos(targets, clear_batch=True)
+
+    def _run_still_clip_videos(self, targets: list, *, quiet: bool = False, clear_batch: bool = False) -> None:
         """后台给这些场景用 clip_image 加 clip_audio 重做静态 clip 视频，做完弹出结果。"""
         if not targets:
             messagebox.showwarning("生场视频", "没有可用场景", parent=self.root)
@@ -199,11 +210,13 @@ class ClipAudioMixin:
         def work():
             ok = 0
             skipped: list[str] = []
+            done_scenes: list = []
             for s in targets:
                 sid = s.get("id", "?")
                 out = self._make_still_clip_video(s)
                 if out == "ok":
                     ok += 1
+                    done_scenes.append(s)
                 elif out == "no_image":
                     skipped.append(f"id={sid}：没有 clip image")
                 elif out == "no_audio":
@@ -213,6 +226,9 @@ class ClipAudioMixin:
 
             def finish():
                 self._clip_video_worker_busy = False
+                if clear_batch:
+                    for scene in done_scenes:
+                        self._set_scene_batch_mark(scene, False, save=False)
                 self.workflow.save_scenes_to_json()
                 self.refresh_gui_scenes()
                 tail = "\n".join(skipped[:12])

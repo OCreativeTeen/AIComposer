@@ -1135,7 +1135,10 @@ class FinalizePublishMixin:
             self.scene_dialogue_mode.set(talk)
         self.scene_style.set(config_prompt.scene_style_label(pc.get("scene_style")))
         if hasattr(self, "story_style"):
-            scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
+            # 工作流实例要等控件都建好才创建。这里直接读 self.workflow 会抛 AttributeError，
+            # 后面的地域 / 时代就设不上，下拉框一直是空的。
+            workflow = getattr(self, "workflow", None)
+            scene = workflow.get_scene_by_index(self.current_scene_index) if workflow else None
             self.story_style.set(config_prompt.story_style_label(config_prompt.scene_story_style(scene)))
         region = (pc.get("setting_region") or "").strip()
         if region not in config_prompt.SETTING_PLACES:

@@ -35,6 +35,8 @@ SEPARATE_BEATS_RULE = (
     "written order, and is never merged with the next section, even when the same person has two sections in a row. "
     "An action-only section (only parentheses, no words) is a silent beat: that person only does the action, "
     "mouth closed, no speech and no lip movement, for about the seconds given, and nobody talks over it. "
+    "A section that is an action plus a sound in square brackets plays alone, and the same person's next spoken "
+    "section starts only after that action and that sound have finished. "
     "A spoken section is that person speaking with lips in sync, doing its own action (if any) while speaking."
 )
 

@@ -1496,6 +1496,7 @@ class PromptFlowsMixin:
                 "begin": lambda: setattr(self, "_video_batch_files", []),
                 "end": _episode_done,
                 "import": self._auto_import_scene_video,
+                "mark_done": lambda scene: self._set_scene_batch_mark(scene, False),
                 # t370u: 生场视频动态分节（<Ns> / <s>）
                 "segments": self._video_segment_count,
                 "split": self._split_video_segment,

@@ -83,6 +83,23 @@ def scene_portrait_rows(rows: list, *, use_actor: bool) -> list:
     return out
 
 
+def number_portrait_only_rows(rows: list, backend: str = "grok") -> tuple:
+    """没有场景底图：附带的图全是肖像，从第 1 张起编号。没有肖像文件的人 image_no 为 0。"""
+    cap = max(0, max_images(backend))
+    refs, out = [], []
+    for r in rows or []:
+        row = dict(r)
+        ref = row.get("image") or ""
+        if ref and ref not in refs and len(refs) < cap:
+            refs.append(ref)
+        if ref in refs:
+            row["image_no"] = refs.index(ref) + 1
+        else:
+            row["image"], row["image_no"] = "", 0
+        out.append(row)
+    return out, refs
+
+
 def number_web_rows(rows: list, base: str, backend: str = "grok") -> tuple:
     """Grok / Gemini：肖像从图2 起编号（同一个文件共用一个号），超过后端上限的人退回文字描述。
     返回 (rows, refs)。"""
@@ -111,7 +128,8 @@ def _ref_name(n: int, backend: str, zh: bool) -> str:
     return f"Image {int(n)}"
 
 
-def portrait_reference_lines(rows: list, *, backend: str = "", comfy: bool = False, use_actor: bool = False) -> list:
+def portrait_reference_lines(rows: list, *, backend: str = "", comfy: bool = False, use_actor: bool = False,
+                             generate: bool = False) -> list:
     """写给生图后端的「图N 是谁的肖像」说明 + 调整要求。没有任何肖像也没有退回文字的人时返回 []。
 
     ``comfy``=True（QN / MOSS）只写英文（名字照写中文）；Grok / Gemini 中文为主再加一句英文。"""
@@ -121,6 +139,33 @@ def portrait_reference_lines(rows: list, *, backend: str = "", comfy: bool = Fal
         return []
     lines = []
     base_zh, base_en = _ref_name(1, backend, True), _ref_name(1, backend, False)
+    if generate:
+        if not comfy:
+            lines.append("这些附带的图都是人物肖像，不是要修改的场景。请根据场景内容和讲话内容生成一张新图。")
+        lines.append("PORTRAIT REFERENCES: every attached image is a character portrait, not a scene to edit. "
+                     "Generate one new picture from the scene content and the spoken action.")
+        seen = set()
+        for r in with_img:
+            n = int(r["image_no"])
+            who, desc = person_label(r), person_desc(r)
+            if (n, who) in seen:
+                continue
+            seen.add((n, who))
+            ref_zh, ref_en = _ref_name(n, backend, True), _ref_name(n, backend, False)
+            if not comfy:
+                lines.append(f"{ref_zh} 是{who}的肖像" + (f"（{desc}）" if desc else "")
+                             + "。新图里这个人的脸、发型和衣服照这张肖像，不要把肖像的背景、光线或画风带进新图。")
+            extra = f" ({desc})" if desc else ""
+            lines.append(
+                f"{ref_en} is the portrait of {who}{extra}. In the new picture, match their face, hair and clothing. "
+                "Do not copy the portrait's background, lighting or art style."
+            )
+        for r in dropped:
+            who, desc = person_label(r), person_desc(r)
+            if not comfy:
+                lines.append(f"{who}没有附肖像，按文字来画" + (f"：{desc}" if desc else "") + "。")
+            lines.append(f"{who} has no portrait attached" + (f" ({desc})" if desc else "") + ". Draw them from the text.")
+        return lines
     if not comfy:
         lines.append(f"人物肖像参考：{base_zh} 是这一场现在的画面，只修改{base_zh}；其余的图都是人物肖像，只用来认人。")
     lines.append(f"PORTRAIT REFERENCES: {base_en} is the scene to edit. The other images are portraits used only for identity.")

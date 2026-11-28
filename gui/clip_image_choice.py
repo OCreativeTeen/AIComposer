@@ -170,7 +170,7 @@ def pack_labeled_image_choice(parent, get_path, choices, *, title: str, initial:
     return box, var.get, to_save
 
 
-def pack_clip_image_choice(parent, get_path, *, title: str = "交给 LLM 的图", side=tk.LEFT, initial: str = "clip_image", fallback_to_start: bool = True):
+def pack_clip_image_choice(parent, get_path, *, title: str = "交给 LLM 的图", side=tk.LEFT, initial: str = "clip_image", fallback_to_start: bool = True, allow_none: bool = False):
     """Pack the picker into ``parent``. ``get_path(key)`` returns a slot file.
 
     Returns ``(frame, chosen, to_save)``: ``chosen()`` is the selected key
@@ -178,7 +178,8 @@ def pack_clip_image_choice(parent, get_path, *, title: str = "交给 LLM 的图"
     ``to_save()`` keeps ``initial`` when it was unavailable in this scene
     and the user did not pick anything else.
     """
-    initial = normalize_image_choice(initial)
+    none_saved = allow_none and str(initial or "").strip() == "none"
+    initial = "clip_image" if none_saved else normalize_image_choice(initial)
     box = ttk.LabelFrame(parent, text=title, padding=(8, 4))
     box.pack(side=side, anchor=tk.S, padx=(8, 0))
     var = tk.StringVar(master=box, value="clip_image")
@@ -205,13 +206,21 @@ def pack_clip_image_choice(parent, get_path, *, title: str = "交给 LLM 的图"
         ttk.Radiobutton(
             box, text=label, value=key, variable=var, state=("normal" if ok else "disabled")
         ).grid(row=row * 2 + 1, column=col, padx=(0 if col == 0 else 8, 0), sticky="w")
-    if initial in available or not fallback_to_start:
+    if allow_none:
+        ttk.Radiobutton(box, text="不选", value="none", variable=var).grid(
+            row=4, column=0, columnspan=2, sticky="w", pady=(6, 0)
+        )
+    if none_saved:
+        var.set("none")
+    elif initial in available or not fallback_to_start:
         var.set(initial)
     box._photos = photos  # keep references
     box._choice_var = var
 
     def to_save() -> str:
         picked = var.get()
+        if picked == "none":
+            return "none"
         if fallback_to_start and initial not in available and picked == "clip_image":
             return initial  # fell back for this scene only; keep the saved choice
         return picked

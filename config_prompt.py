@@ -3452,7 +3452,10 @@ SPOKEN_TRANSCRIPT_END = "END_SPOKEN_TRANSCRIPT"
 
 SILENT_VISUAL_PREFIX = "Silent picture direction (never speak this text): "
 # t321u: 讲话内容只是声音（音轨），标清楚；不再在这里提字幕（禁字幕只在第一行说一次）
-SPOKEN_AUDIO_ONLY_LABEL = "Audio only: the speaking lines below are the voice track, heard and not shown."
+SPOKEN_AUDIO_ONLY_LABEL = (
+    "Audio only: the speaking lines below are the voice track, heard in the sound. "
+    "The picture shows the people and the place; the letters of these lines are never drawn in the frame."
+)
 # t336u: 讲话内容 = speaking 原文，一字不多一字不少；不重复、不添加（MiniMax 会重说一句 / 中间加话）
 SPOKEN_EXACT_TEXT_RULE = (
     "Exact speech: the voice says exactly the speaking text below, word for word and in order, "
@@ -4189,8 +4192,8 @@ def h3_silent_beats(scene: dict, rows, said: list, *, scale: float = 1.0, second
     """t453u / t456u: 单独动作拍放进 H3 的时间线，每拍在生成的片子里占满 1 秒（不按语速档压缩；
     只有讲话压进剩下的时间，导入放慢后动作拍会稍长一点，没关系）。
 
-    开头的拍并进第一句台词前面（同一句里，Strata 换回对话段时不会丢），写明「0.0–1.0 秒」和
-    「第一个字从 1.0 秒开始」；中间的放在两句台词之间；结尾的接在最后一句后面，写明最后一秒。
+    每一拍单独成句，不并进旁边的台词。开头写明「0.0–1.0 秒」和「第一个字从 1.0 秒开始」；
+    中间的插在两句台词之间，各自成句；结尾的接在最后一句后面，写明最后一秒。
     用正面写法（嘴闭着、只听到叹气 / 呼吸和环境声），少用否定（H3 没有负面分支，否定词会被画出来）。
     scale 不再用于动作拍（保留参数兼容）。seconds = 片子长度（0 表示不知道，就不写绝对时间）。
 
@@ -4224,41 +4227,41 @@ def h3_silent_beats(scene: dict, rows, said: list, *, scale: float = 1.0, second
                 f"the sound is {sound}, with lips closed; "
                 f"only {nonverbal_hint(b.action_text)} and the room tone are heard")
 
-    out, pending, opening, closing, k = [], [], [], [], 0
+    def alone(b, when: str) -> str:
+        return ("Separate section: " + when + ", " + act(b)
+                + ". This section plays by itself. The next section starts only after it ends.")
+
+    out, pending, opening, closing, k, seen_speech = [], [], [], [], 0, False
     for b in beats:
         if b.silent:
             pending.append(b)
             continue
-        s = said[k]
+        if pending and not seen_speech:
+            opening = list(pending)
+            t = 0.0
+            for p in pending:
+                out.append(alone(p, f"from {_sec_text(t)} s to {_sec_text(t + secs(p))} s "
+                                    f"(a full {_sec_text(secs(p))} s)"))
+                t += secs(p)
+        elif pending:
+            for p in pending:
+                out.append(alone(p, f"for its own full {_sec_text(secs(p))} s, after the previous section ends"))
+        pending = []
+        out.append(said[k])
         k += 1
-        if pending:
-            if not out:
-                opening = list(pending)
-                t, bits = 0.0, []
-                for p in pending:
-                    bits.append(f"from {_sec_text(t)} s to {_sec_text(t + secs(p))} s (a full {_sec_text(secs(p))} s), " + act(p))
-                    t += secs(p)
-                lead = (f"First, a silent opening moment: " + "; then ".join(bits)
-                        + f"; the first spoken word is heard only at {_sec_text(t)} s; then, ")
-            else:
-                lead = "Then, " + "; then ".join(
-                    f"for one full {_sec_text(secs(p))} s pause, " + act(p) for p in pending) + "; then, "
-            s = lead + s[:1].lower() + s[1:]
-            pending = []
-        out.append(s)
+        seen_speech = True
     if pending:
         closing = list(pending)
         tail_secs = sum(secs(p) for p in pending)
         if D > tail_secs:
-            t, bits = D - tail_secs, []
+            t = D - tail_secs
             for p in pending:
-                bits.append(f"from {_sec_text(t)} s to {_sec_text(t + secs(p))} s (a full {_sec_text(secs(p))} s), " + act(p))
+                out.append(alone(p, f"from {_sec_text(t)} s to {_sec_text(t + secs(p))} s "
+                                    f"(a full {_sec_text(secs(p))} s)"))
                 t += secs(p)
-            out[-1] = (out[-1] + f" The last spoken word ends by {_sec_text(D - tail_secs)} s. Then a silent closing moment: "
-                       + "; then ".join(bits) + ", until the clip ends.")
         else:
-            out[-1] = (out[-1] + " Then a silent closing moment: " + "; then ".join(
-                f"for the last full {_sec_text(secs(p))} s, " + act(p) for p in pending) + ", until the clip ends.")
+            for p in pending:
+                out.append(alone(p, f"for its own full {_sec_text(secs(p))} s at the end of the clip"))
     total = round(sum(secs(b) for b in beats if b.silent), 1)
     o_s = round(sum(secs(b) for b in opening), 1)
     c_s = round(sum(secs(b) for b in closing), 1)
@@ -4788,11 +4791,28 @@ def video_closing_block(scenes, transition=None, start_image: str = "") -> str:
     return f"REMEMBER:\n- {light}" if light else ""
 
 
+# 生场视频：Strata 打磨完以后，这两行原样加在最前面，不交给 Strata 改。
+VIDEO_FYI_LOCK_LINE = "千万别把说话的内容写在视频画面里"
+
+
+def prepend_locked_video_fyi(prompt: str, user_fyi: str = "") -> str:
+    """第一行固定。对话框里的注意 / FYI 从第二行起原样接上（字幕、文字这些词也不删）。
+
+    对话框没写，或写的和第一行完全一样，就只有第一行。"""
+    lines = [VIDEO_FYI_LOCK_LINE]
+    note = (user_fyi or "").strip()
+    if note and note != VIDEO_FYI_LOCK_LINE:
+        lines.append(note)
+    head = "\n".join(lines)
+    body = (prompt or "").strip()
+    if not body or body == head or body.startswith(head + "\n"):
+        return body or head
+    return head + "\n" + body
+
+
 def strip_caption_lines(text: str) -> str:
-    """t163u: FYI 里讲字幕 / 文字的句子去掉（负面词会反过来引导），其余照旧。"""
-    keep = [ln for ln in str(text or "").splitlines()
-            if not re.search(r"caption|subtitle|\btext\b|字幕|文字", ln, re.I)]
-    return "\n".join(keep).strip()
+    """保留：注意 / FYI 不再按字幕、文字这些词删句子。"""
+    return str(text or "").strip()
 
 
 # ---------------------------------------------------------------------------
@@ -4955,12 +4975,7 @@ def build_minimax_video_prompt(scenes, *, style: str = "", language: str = "", r
         lines.append(minimax_lighting_phrase(visual, start_image))
     lines.append("Clean picture: only the scene itself fills the frame.")  # t369u
     lines.append("Sound: the voices and the natural sound of the place, no music.")
-    extra = []
-    for ln in str(fyi or "").splitlines():  # FYI 里讲字幕 / 文字的句子不带（负面词会反过来引导）
-        s = ln.strip()
-        if not s or s.startswith("注意") or re.search(r"caption|subtitle|text|字幕|文字|标题|標題", s, re.I):
-            continue
-        extra.append(s)
+    extra = [ln.strip() for ln in str(fyi or "").splitlines() if ln.strip()]
     if extra:
         lines.append("Note: " + " ".join(extra))
     # t244/t246: 全局禁字幕行必须是物理第一行
@@ -5487,10 +5502,11 @@ def _h3_dialogue_sentences(rows, turns, *, lang: str, audio_mode: str, notes: di
             if audio_mode == "sing":
                 who_s = f"{nm} {sid} sings on"
             elif mono:
-                who_s = (f"{nm} {sid} continues self-talk to {self_pronoun} "
+                who_s = (f"{nm} {sid} in the next separate section speaks to {self_pronoun} "
                          f"(inner monologue; mouth closed, NO lip sync)")
             else:
-                who_s = f"{nm} {sid} " + ("answers" if i and turns[i - 1][0] != n else "continues")
+                nxt = "answers" if i and turns[i - 1][0] != n else "says"
+                who_s = f"{nm} {sid} {nxt} in the next separate section"
         seen.add(n)
         when = ""
         if timeline and i < len(timeline) and audio_mode in ("talk", "none"):
@@ -5523,7 +5539,7 @@ def _h3_dialogue_sentences(rows, turns, *, lang: str, audio_mode: str, notes: di
             lead = "".join(x + ", " for x in (when, quiet) if x)
         body = who_s
         tag = "Chinese" if "Chinese" in str(lang) else lang
-        sent = f"{lead}{body}: <d>[{tag}] {text}</d>{after}"
+        sent = f"{lead}{body}: <d>[{tag}] {text}</d> The picture does not write this line.{after}"
         out.append(sent[0].upper() + sent[1:])
     return out
 
@@ -5702,7 +5718,7 @@ VIDEO_IMAGE_KEYWORDS_RULE = (
     "moving across it) while keeping the same characters in the same place. "
     "Anything in the keywords that is not already visible in the start picture must not be added. "
     "Nothing new appears. No new text is ever added: no word is taken from the visual description, the speaking lines "
-    "or the scene title and put on screen; it is not the speaking content, not subtitles and not captions; "
+    "or the scene title and put on screen; the speaking lines stay in the voice and are not drawn as letters; "
     "if the start picture has no lettering, the video has none. "
     "（关键字作背景 = 只描述起始图里已经看得见、已经嵌在背景里的关键字：保留、不删除，可以灵动起来；"
     "关键字里有但图里没有的，一律不加；绝不再加任何字，不从场景描述或讲话里取字加到画面上；"
@@ -6022,36 +6038,49 @@ IMAGE_STYLE_NO_PHOTO = ("never photorealistic: not a photo, not a real-camera pi
 
 
 def image_art_style_lock_rule(style: str, pic: str = "the attached picture", *, restyle: bool = False,
-                              zh: bool = True) -> str:
+                              zh: bool = True, generate: bool = False) -> str:
     """t373u: 图片处理第一条规则：项目画风（英文 + 中文）。非写实画风（三维卡通等）明确写「绝不变成照片 / 真人」。
 
     ``restyle``：这次是「转成项目风格」（整张图改画成项目画风）；否则照原图的画法保持。
     ``style`` 为空（项目还没选画风）：只锁原图的画风。``zh=False``：ComfyUI 短提示只写英文。"""
     st = str(style or "").strip()
     if not st:
-        en_rule = (f"{IMAGE_STYLE_LOCK_PREFIX} keep exactly the art style of {pic}: the same rendering, shading, "
-                   f"colours, textures and character design. If {pic} is a cartoon, 3D animation, painting or "
-                   "drawing, the output is too; it is never turned into a photo or a real person.")
-        zh_rule = "（画风锁定，第一条、最重要：保持原图的画风；卡通 / 三维动画 / 绘画就还是原来的画风，绝不变成照片或真人。）"
+        if generate:
+            en_rule = (f"{IMAGE_STYLE_LOCK_PREFIX} paint one new picture in one consistent finished art style. "
+                       "There is no source picture to copy.")
+            zh_rule = "（画风锁定，第一条、最重要：没有原图，按一个统一的画风画一张新图。）"
+        else:
+            en_rule = (f"{IMAGE_STYLE_LOCK_PREFIX} keep exactly the art style of {pic}: the same rendering, shading, "
+                       f"colours, textures and character design. If {pic} is a cartoon, 3D animation, painting or "
+                       "drawing, the output is too; it is never turned into a photo or a real person.")
+            zh_rule = "（画风锁定，第一条、最重要：保持原图的画风；卡通 / 三维动画 / 绘画就还是原来的画风，绝不变成照片或真人。）"
         return en_rule + (" " + zh_rule if zh else "")
     en, stylized = video_art_style_en(st)
     short = en.split(" (")[0]
-    how = (f"redraw everything from {pic} in this style" if restyle else
-           f"match exactly how {pic} renders it: the same rendering, shading, colours, textures and character design")
+    if generate:
+        how = "paint this new picture entirely in this style; there is no source picture to copy"
+    else:
+        how = (f"redraw everything from {pic} in this style" if restyle else
+               f"match exactly how {pic} renders it: the same rendering, shading, colours, textures and character design")
     if stylized:
         en_rule = (f"{IMAGE_STYLE_LOCK_PREFIX} the project's visual style is {en}, the selected style {st}. "
                    f"The whole output (every person, face, hair, clothing, object and background) is {short}; {how}. "
                    f"It is {IMAGE_STYLE_NO_PHOTO}; real people and places are drawn in the same {short} style.")
-        zh_rule = (f"（画风锁定，第一条、最重要：项目规定的画风是「{st}」；整张图（人物、脸、头发、衣服、背景）"
-                   "都是这个画风，和原图的画法一样；绝不变成写实照片 / 真人。）")
+        zh_rule = (f"（画风锁定，第一条、最重要：项目规定的画风是「{st}」；整张"
+                   + ("新图都按这个画风来画，没有原图可抄" if generate else "图（人物、脸、头发、衣服、背景）都是这个画风，和原图的画法一样")
+                   + "；绝不变成写实照片 / 真人。）")
     elif is_realistic_style(st):
         en_rule = (f"{IMAGE_STYLE_LOCK_PREFIX} the project's visual style is {st}: photorealistic. The whole output "
                    f"stays photorealistic; {how}. Not illustration, not cartoon, not 3D animation, not painting.")
-        zh_rule = f"（画风锁定，第一条、最重要：项目规定的画风是「{st}」，保持写实，不变成插画 / 卡通 / 三维动画 / 绘画。）"
+        zh_rule = (f"（画风锁定，第一条、最重要：项目规定的画风是「{st}」，"
+                   + ("新图画成写实，没有原图可抄" if generate else "保持写实")
+                   + "，不变成插画 / 卡通 / 三维动画 / 绘画。）")
     else:
         en_rule = (f"{IMAGE_STYLE_LOCK_PREFIX} the project's visual style is {en}, the selected style {st}. "
                    f"The whole output keeps this look; {how}; no restyling into another style.")
-        zh_rule = f"（画风锁定，第一条、最重要：项目规定的画风是「{st}」；整张图都保持这个画风，不改画风。）"
+        zh_rule = (f"（画风锁定，第一条、最重要：项目规定的画风是「{st}」；"
+                   + ("新图按这个画风来画，没有原图可抄。" if generate else "整张图都保持这个画风，不改画风。")
+                   + "）")
     return en_rule + (" " + zh_rule if zh else "")
 
 
@@ -6838,8 +6867,7 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     if two:
         shot.append("The shot moves gradually and evenly from <Picture 1> toward <Picture 2> across the whole clip "
                     "and ends exactly on Picture 2. Do not hold <Picture 1> and jump to Picture 2 in the last moment.")
-    extra = strip_caption_lines(fyi)
-    extra = "\n".join(ln for ln in extra.splitlines() if ln.strip() and not ln.strip().startswith("注意"))
+    extra = "\n".join(ln.strip() for ln in str(fyi or "").splitlines() if ln.strip())
     if extra:
         shot.append("Direction: " + " ".join(extra.split()))
     if audio_mode == "sing":
@@ -10008,12 +10036,14 @@ def build_comfy_cover_step_prompt(
     return "\n".join(lines), _comfy_negative(COMFY_COVER_STEP_NEGATIVE, text_neg, comfy_style_negative(vs))
 
 
-def comfy_cast_rows(actor_rows: list, backend: str) -> tuple:
-    """补全/修正人物：只留工作流放得下的参考图（MOSS 3 / QN 2），重新编号（底图是第 1 张）。
+def comfy_cast_rows(actor_rows: list, backend: str, has_base: bool = True) -> tuple:
+    """补全/修正人物：只留工作流放得下的参考图（MOSS 3 / QN 2），重新编号。
 
-    返回 (rows, image_paths)：rows 是复制的行，有图的 image_no = 2,3,..；放不下的 image="" / image_no=0（只用文字描述）。
+    有底图时底图是第 1 张，肖像从第 2 张起。没有底图（新生成）时肖像从第 1 张起。
+    返回 (rows, image_paths)。放不下的 image="" / image_no=0（只用文字描述）。
     """
     cap = COMFY_MAX_REFS.get(comfy_backend(backend), 2)
+    first = 2 if has_base else 1
     out, paths = [], []
     for r in actor_rows or []:
         if not isinstance(r, dict):
@@ -10021,10 +10051,10 @@ def comfy_cast_rows(actor_rows: list, backend: str) -> tuple:
         row = dict(r)
         img = row.get("image") or ""
         if img and img in paths:
-            row["image_no"] = paths.index(img) + 2
+            row["image_no"] = paths.index(img) + first
         elif img and len(paths) < cap:
             paths.append(img)
-            row["image_no"] = len(paths) + 1
+            row["image_no"] = len(paths) + first - 1
         else:
             row["image"], row["image_no"] = "", 0
         out.append(row)
@@ -10076,13 +10106,20 @@ def build_comfy_cast_fix_prompt(scene: dict, actor_rows: list, *, backend: str =
     return "\n".join(lines), _comfy_negative(neg, comfy_style_negative(visual_style))
 
 
-def _picture_actor_lines(actor_rows: list, backend: str) -> list:
-    """勾了人物时：按衣服、头发、长相认人；图里没有的人补进去。"""
-    lines = [
-        "ACTOR: these are the people of this scene. Match each person by the clothes, hair and features "
-        "in the parentheses, never by an action. If a listed person is missing from the picture, add them "
-        "at the opening moment. Do not remove people who are already in the picture.",
-    ]
+def _picture_actor_lines(actor_rows: list, backend: str, *, fresh: bool = False) -> list:
+    """勾了人物时：按衣服、头发、长相认人。改图时把缺的人补进原图；新生成时按名单把人画进新图。"""
+    if fresh:
+        lines = [
+            "ACTOR: these are the people who belong in the new picture. Match each person by the clothes, "
+            "hair and features in the parentheses, never by an action. An attached image is that person's "
+            "portrait and is used only for the face, hair and clothes. A person with no portrait is drawn from the text.",
+        ]
+    else:
+        lines = [
+            "ACTOR: these are the people of this scene. Match each person by the clothes, hair and features "
+            "in the parentheses, never by an action. If a listed person is missing from the picture, add them "
+            "at the opening moment. Do not remove people who are already in the picture.",
+        ]
     rows = [row for row in actor_rows if row.get("role") != "host" or row.get("image_no")]
     host = any(row.get("role") == "host" for row in rows)
     if host:
@@ -10104,16 +10141,51 @@ def _picture_actor_lines(actor_rows: list, backend: str) -> list:
         number = row.get("image_no")
         if number:
             ref = comfy_image_ref(backend, number) if backend else f"Image {number}"
-            lines.append(f"{ref} is the portrait of {person}. Match their face, hair and clothing, "
-                         "using the project style and the lighting of the base picture.")
+            if fresh:
+                lines.append(f"{ref} is the portrait of {person}, not a scene to edit. In the new picture, match "
+                             "their face, hair and clothing. Do not copy the portrait's background, lighting or art style.")
+            else:
+                lines.append(f"{ref} is the portrait of {person}. Match their face, hair and clothing, "
+                             "using the project style and the lighting of the base picture.")
+        elif fresh:
+            lines.append(f"{person} has no portrait attached. Draw them from this description only.")
         else:
             lines.append(f"Use the scene for this person: {person}.")
     return lines
 
 
-def _picture_scene_field_lines(scene, actor_rows, base, backend, fields, background: str) -> list:
-    """勾了的本场内容才改画。这张静图是这一场的开始，不是结束。"""
+def _picture_scene_field_lines(scene, actor_rows, base, backend, fields, background: str, *, fresh: bool = False) -> list:
+    """勾了的本场内容才改画。这张静图是这一场的开始，不是结束。fresh：没有场景图，按文字新生成。"""
     use_visual, use_speak, use_actor = fields
+    if fresh:
+        lines = [
+            "NEW PICTURE: no scene image is attached. Generate one new still from the text below. "
+            "This still is the first moment of the scene, before any described change finishes. Do not paint the ending state.",
+        ]
+        if not (use_visual or use_speak or use_actor):
+            lines.append("No scene text was selected. Generate a simple still in the project style and do not invent a story.")
+        if use_visual:
+            visual = _comfy_short(scene.get("visual"), 420)
+            lines.append(
+                "VISUAL: build the place from this description. If it describes a camera move, a change of light, "
+                "or a change from one place to another, paint the START: the first camera position, the first light, "
+                "the first place. Do not paint where the shot ends."
+                + (f" {visual}" if visual else " No visual text was supplied.")
+            )
+        if use_speak:
+            speech = _comfy_short(scene.get("speak_action"), 420)
+            lines.append(
+                "SPEAK_ACTION: this is how the moment develops. Text with no parentheses is speech. "
+                "Text inside parentheses is an action or expression and is not written on the image. "
+                "Paint the beginning of that development, not the last beat."
+                + (f" {speech}" if speech else " No speak_action was supplied.")
+            )
+        if use_actor:
+            lines.extend(_picture_actor_lines(actor_rows, backend, fresh=True))
+        if background:
+            lines.append(background)
+        lines.append("Do not draw speech bubbles.")
+        return lines
     if not (use_visual or use_speak or use_actor):
         return [
             f"Keep the original content of {base}: the same people, identities, poses, action and objects. "
@@ -10180,7 +10252,7 @@ _PICTURE_CAMERA = {
 }
 
 
-def picture_adjust_line(content: str = "", light: str = "", camera: str = "") -> str:
+def picture_adjust_line(content: str = "", light: str = "", camera: str = "", *, fresh: bool = False) -> str:
     """图片修改里选定的主人公位置、光线、镜头。空字符串表示这次不改这项。"""
     bits = []
     if content in _PICTURE_MOVE:
@@ -10191,6 +10263,8 @@ def picture_adjust_line(content: str = "", light: str = "", camera: str = "") ->
         bits.append(_PICTURE_CAMERA[camera])
     if not bits:
         return ""
+    if fresh:
+        return "IN THE NEW PICTURE: " + " ".join(bits)
     return "EDIT THIS STILL: " + " ".join(bits) + " Change only what this sentence names."
 
 
@@ -10199,18 +10273,29 @@ def build_picture_content_edit_prompt(
     scene_style: str = "", text: str = "keep", backend: str = "", fyi: str = "",
     background: str = "",
     use_visual: bool | None = None, use_speak_action: bool | None = None, use_actor: bool | None = None,
-    light: str = "", camera: str = "",
+    light: str = "", camera: str = "", fresh: bool = False,
 ) -> tuple[str, str]:
-    """Still-image content and cast rules shared by web and ComfyUI edits."""
-    base = comfy_image_ref(backend, 1) if backend else "Image 1"
-    edit = picture_adjust_line(content_mode, light, camera)
-    hold = ("Keep everything in the picture except the change named below." if edit else
-            "Keep the framing, camera angle, setting, props and spatial arrangement.")
-    lines = [
-        image_art_style_lock_rule(visual_style, base, restyle=True, zh=False),
-        scene_style_line(scene_style),
-        f"Redraw {base} in the project visual style. {hold} Other attached images are identity references only.",
-    ]
+    """Still-image content and cast rules shared by web and ComfyUI edits.
+
+    ``fresh``：没有场景图。按本场内容新生成一张图；附带的图只是人物肖像。
+    """
+    base = "the new picture" if fresh else (comfy_image_ref(backend, 1) if backend else "Image 1")
+    edit = picture_adjust_line(content_mode, light, camera, fresh=fresh)
+    if fresh:
+        lines = [
+            image_art_style_lock_rule(visual_style, base, generate=True, zh=not backend),
+            scene_style_line(scene_style),
+            "There is no scene image to edit. Generate one new picture from the scene text. "
+            "Any attached image is a character portrait, used only for that person's face, hair and clothes.",
+        ]
+    else:
+        hold = ("Keep everything in the picture except the change named below." if edit else
+                "Keep the framing, camera angle, setting, props and spatial arrangement.")
+        lines = [
+            image_art_style_lock_rule(visual_style, base, restyle=True, zh=False),
+            scene_style_line(scene_style),
+            f"Redraw {base} in the project visual style. {hold} Other attached images are identity references only.",
+        ]
     realistic = is_realistic_style(visual_style)
     if realistic:
         lines.append(
@@ -10226,7 +10311,7 @@ def build_picture_content_edit_prompt(
         scene_fields = (bool(use_visual), bool(use_speak_action), bool(use_actor))
     if scene_fields is not None:
         lines.extend(_picture_scene_field_lines(
-            scene, actor_rows, base, backend, scene_fields, background,
+            scene, actor_rows, base, backend, scene_fields, background, fresh=fresh,
         ))
     elif content_mode == "keep" or content_mode in _PICTURE_MOVE:
         if edit:
@@ -10280,7 +10365,14 @@ def build_picture_content_edit_prompt(
         lines.append("Do not draw speech bubbles.")
     if edit:
         lines.append(edit)
-    text_pos, text_neg = _comfy_text_line(text) if text != "keep" else (f"Preserve the existing text in {base}.", "")
+    if fresh and text == "keep":
+        text_pos, text_neg = (
+            "Do not add captions, subtitles or speech lettering. Only draw writing when the scene description "
+            "already includes it as part of the place.",
+            "captions, subtitles, speech lettering",
+        )
+    else:
+        text_pos, text_neg = _comfy_text_line(text) if text != "keep" else (f"Preserve the existing text in {base}.", "")
     lines.append(text_pos)
     restyle_neg = "pencil sketch, ink outlines, grayscale illustration, paper texture, washed-out colors" if realistic else ""
     return "\n".join(line for line in lines if line), _comfy_negative(

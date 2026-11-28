@@ -85,6 +85,7 @@ class MediaImportMixin:
             pick = askchoice_media_preview(
                 "从频道媒体选择文件",
                 matching, source_folder, self.root,
+                on_file_deleted=self._forget_deleted_media,
                 **pv_kw,
             )
             if not pick:
@@ -138,8 +139,46 @@ class MediaImportMixin:
         return sorted(names)
 
     def _project_video_source(self) -> tuple[str, list]:
-        folder = self._project_input_dir("input_video")
+        """项目 media 根目录的 mp4。名字是 clip_场号_… / zero_场号_…，导入时按本场编号定位。"""
+        folder = config.get_media_path(self.workflow.pid)
         return folder, self._names_in(folder, (".mp4",))
+
+    def _current_scene_id(self) -> str:
+        wf = getattr(self, "workflow", None)
+        if wf is None:
+            return ""
+        try:
+            scene = wf.get_scene_by_index(self.current_scene_index)
+        except Exception:
+            return ""
+        if not isinstance(scene, dict):
+            return ""
+        return str(scene.get("id") or "").strip()
+
+    def _forget_deleted_media(self, path: str) -> None:
+        """预览里删掉的 mp4 如果还挂在某一场上，把那个字段拿掉。"""
+        if not path:
+            return
+        target = os.path.normcase(os.path.abspath(path))
+        wf = getattr(self, "workflow", None)
+        if wf is None:
+            return
+        changed = False
+        for scene in list(getattr(wf, "scenes", []) or []):
+            if not isinstance(scene, dict):
+                continue
+            for key, val in list(scene.items()):
+                if not isinstance(val, str) or not val:
+                    continue
+                try:
+                    same = os.path.normcase(os.path.abspath(val)) == target
+                except (OSError, ValueError):
+                    continue
+                if same:
+                    scene.pop(key, None)
+                    changed = True
+        if changed and callable(getattr(self, "refresh_gui_scenes", None)):
+            self.refresh_gui_scenes()
 
     def _project_audio_source(self) -> tuple[str, list]:
         folder = self._project_input_dir("input_audio")
@@ -781,6 +820,7 @@ class MediaImportMixin:
                 "choices": project_files,
                 "radios": sound_radios,
                 "confirm_actions": video_actions,
+                "locate_scene_id": self._current_scene_id(),
             },
         ]
         if not initial_source:
@@ -800,6 +840,7 @@ class MediaImportMixin:
             speed_for_file=self._recorded_speed_for_file,  # t151u
             show_fades=False,
             volume_range=(0.1, 2.0, 0.1),
+            on_file_deleted=self._forget_deleted_media,
         )
         if not pick:
             return
@@ -909,6 +950,7 @@ class MediaImportMixin:
             audio_sources=self._audio_source_specs(),
             audio_edit=True,
             later_scene_lengths=self._later_scene_lengths(),
+            on_file_deleted=self._forget_deleted_media,
         )
         if not isinstance(pick, dict):
             return

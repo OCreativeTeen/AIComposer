@@ -77,6 +77,7 @@ _BEATS_BULLET = (
     "line, and never make a silent action happen while someone speaks. An action-only beat is silent (mouth closed, "
     "no lip movement) and takes its own time; a spoken beat is spoken, with its own action if it has one. If the "
     "prompt has the sentences starting \"Separate beats:\" or \"Beat plan:\", copy them verbatim, once each. "
+    "Copy every sentence starting \"Separate section:\" verbatim, in the same order. "
     "Each pure action section in the Beat plan names the action, how many seconds it lasts, and its sound; keep all three.\n"
 )
 _SYS_GENERAL = _SYS_GENERAL.replace("\nOutput only the final prompt", "\n" + _BEATS_BULLET + "Output only the final prompt", 1)
@@ -204,9 +205,46 @@ def _locked_sentence(text: str, prefix: str):
     return i, j
 
 
+def _sentences_with_prefix(text: str, prefix: str) -> list:
+    out, start = [], 0
+    raw = text or ""
+    while True:
+        found = _locked_sentence(raw[start:], prefix)
+        if not found:
+            return out
+        i, j = start + found[0], start + found[1]
+        out.append(raw[i:j])
+        start = j
+
+
+def _restore_all_prefixed(original: str, polished: str, prefix: str) -> str:
+    """同一开头的句子有好几句时，按原顺序逐句换回；少了的补在对话前面。"""
+    wants = _sentences_with_prefix(original, prefix)
+    if not wants:
+        return polished or ""
+    out, pos, replaced = polished or "", 0, 0
+    while replaced < len(wants):
+        found = _locked_sentence(out[pos:], prefix)
+        if not found:
+            break
+        i, j = pos + found[0], pos + found[1]
+        out = out[:i] + wants[replaced] + out[j:]
+        pos = i + len(wants[replaced])
+        replaced += 1
+    missing = wants[replaced:]
+    if not missing:
+        return out
+    add = " ".join(missing)
+    span = _dialogue_span(out) if "<d>" in out else None
+    if span:
+        return out[:span[0]] + add + " " + out[span[0]:]
+    k = out.find("\n\noverall_soundscape:")
+    return (out[:k].rstrip() + " " + add + out[k:]) if k >= 0 else (out.rstrip() + " " + add)
+
+
 def restore_h3_locked_lines(original: str, polished: str) -> str:
     """t150u: 「Speaker map:」「Lip sync:」两句：Strata 改了就换回原句，丢了就补在对话前。"""
-    out = polished or ""
+    out = _restore_all_prefixed(original, polished or "", "Separate section: ")
     for prefix in _H3_LOCKED:
         a = _locked_sentence(original or "", prefix)
         if not a:

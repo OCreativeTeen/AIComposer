@@ -82,7 +82,7 @@ class NoSubtitleRuleTest(unittest.TestCase):
             self.assertLess(p.index(cp.VIDEO_IMAGE_KEYWORDS_RULE), p.index("<d>"))
         rule = cp.VIDEO_IMAGE_KEYWORDS_RULE
         for must in ("already drawn in the start picture", "never erased", "come alive", "No new text is ever added",
-                     "not the speaking content", "not subtitles", "not captions"):  # t369u
+                     "not drawn as letters"):
             self.assertIn(must, rule)
         for text in ("", "erase", "express"):
             p = _h3(text)
