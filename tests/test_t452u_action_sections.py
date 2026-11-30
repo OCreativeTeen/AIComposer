@@ -52,7 +52,7 @@ class BeatsTest(unittest.TestCase):
         self.assertTrue(sb.has_separate_beats("<1>你好<1>再见"))
 
     def test_action_seconds(self):
-        self.assertEqual(sb.action_beat_seconds("点头"), 0.75)
+        self.assertEqual(sb.action_beat_seconds("点头"), 1.0)  # t475u: 简单动作 1 秒
         self.assertEqual(sb.action_beat_seconds("坐在蓬車內，望著窗外遠山輕嘆，久久不語"), 2.0)
         self.assertEqual(sb.action_beat_seconds("坐在蓬車內，望著窗外遠山輕嘆，久久不語，眼眶泛紅，又低頭看著手中的田契"), 2.0)
         self.assertEqual(sb.silent_beat_seconds(ORIGINAL), 1.5)
@@ -124,7 +124,7 @@ class NoMergeTest(unittest.TestCase):
         lines = cp.dialogue_script(sc)
         self.assertEqual(len(lines), 5)
         self.assertIn("only their action, mouth closed: 望著窗外遠山輕嘆", lines[0])
-        self.assertIn("this action lasts 0.75 s", lines[0])
+        self.assertIn("this action lasts 1.5 s as a real pause", lines[0])  # t475u: 一句 8 个字 = 复合动作
         self.assertIn("the sound is [sound effect or a short phrase of music]", lines[0])
         self.assertIn("says aloud: 方才還立在那", lines[1])
         self.assertIn("says aloud: 也只能这样了", lines[2])
@@ -145,14 +145,16 @@ class PromptRuleTest(unittest.TestCase):
         self.assertIn("Separate beats: every <N> section", block)
         self.assertIn("never merged", block)
         self.assertIn("Beat plan: 1) Speaker 1 pure action section, silent action only, mouth closed: "
-                      "the action is 望著窗外遠山輕嘆, it lasts a full 0.75 s, "
-                      "the sound is [sound effect or a short phrase of music]; 2) Speaker 1 speaks, about", block)
+                      "the action is 望著窗外遠山輕嘆, it lasts a full 1.5 s as a real pause (nobody speaks), "
+                      "the sound is [sound effect or a short phrase of music], clearly heard; 2) Speaker 1 speaks, about",
+                      block)
         self.assertLess(block.index("Separate beats:"), block.index("says aloud"))
         plain = cp.format_spoken_transcript_block([{"speak_action": "<1>你好<2>(点头)嗯"}])
         self.assertNotIn("Separate beats:", plain)
         self.assertNotIn("Beat plan:", plain)
         named = cp.speak_beat_plan_line({"speak_action": "<1>(微微一顿)[衣料声]<1>先生来了。", "actor": ""})
-        self.assertIn("the action is 微微一顿, it lasts a full 0.75 s, the sound is [衣料声]", named)
+        self.assertIn("the action is 微微一顿, it lasts a full 1.0 s as a real pause (nobody speaks), "
+                      "the sound is [衣料声], clearly heard", named)
 
     def test_bare_action_section_gets_a_sound_bracket(self):
         text = "<1>(望著窗外遠山輕嘆)<1>方才還立在那<1>(皱着眉)也只能这样了<1>(点一下头)"
@@ -196,7 +198,7 @@ class PromptRuleTest(unittest.TestCase):
 class TimingTest(unittest.TestCase):
     def test_silent_action_adds_time(self):
         speech = cp.minimax_speech_seconds("你好")
-        self.assertEqual(cp.scene_clip_seconds("<1>你好<1>(点头)"), round(speech + 0.75, 2))
+        self.assertEqual(cp.scene_clip_seconds("<1>你好<1>(点头)"), round(speech + 1.0, 2))
         long_act = "坐在蓬車內，望著窗外遠山輕嘆，久久不語，眼眶泛紅，又低頭看著手中的田契"
         self.assertEqual(cp.scene_clip_seconds(f"<1>({long_act})<1>你好"), round(speech + 2.0, 1))
         self.assertEqual(cp.scene_clip_seconds("<1>(微笑)你好"), speech)  # 边说边做不加时间
@@ -207,7 +209,7 @@ class TimingTest(unittest.TestCase):
         text = "<1>" + "天" * 40
         L1 = cp.auto_length_for_backend(text, True)[2]
         L2 = cp.auto_length_for_backend(text + "<1>(转身望向远处的山)", True)[2]
-        self.assertAlmostEqual(L2 - L1, 0.75, places=2)
+        self.assertAlmostEqual(L2 - L1, 1.5, places=2)  # t475u: 一句 8 个字 = 复合动作 1.5 秒
 
 
 if __name__ == "__main__":

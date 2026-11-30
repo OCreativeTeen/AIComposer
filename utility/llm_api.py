@@ -74,7 +74,10 @@ AUTO_CLI_DELAY_MS = 300
 STUDIO_CLI_KINDS = ("slides", "infographic", "audio_overview", "video_overview")
 # t280: 文生图（没有输入图）：窗口显示提示词和「返回的图」区（可粘贴）；CLI自动 用 Grok / Gemini 文生图。
 TEXT_IMAGE_CLI_KIND = "text_image"
-FILE_CLI_KINDS = ("video",) + STUDIO_CLI_KINDS
+# t471u: Suno（suno.com/create）生成音效 / 配乐：CLI自动 用 utility/suno_cdp.py，结果是几个 mp3（FileResult.paths）。
+# ``extra={"suno_mode": "songs" | "sounds"}``；``file_dest_dir`` = mp3 存放目录。
+SUNO_CLI_KIND = "suno"
+FILE_CLI_KINDS = ("video",) + STUDIO_CLI_KINDS + (SUNO_CLI_KIND,)
 
 
 class FileResult(str):
@@ -95,6 +98,173 @@ class FileResult(str):
     @property
     def path(self) -> str:
         return str(self)
+
+
+def suno_prompt_text(prompt: str) -> str:
+    """t471u: 手动窗口拷贝的内容 = 提示 + 「----- user-promt ----」+ 用户提示；Suno 只要前面的提示（用户提示空时）。"""
+    text = str(prompt or "")
+    for mark in ("----- user-promt ----", "----- user-prompt ----"):
+        if mark in text:
+            head, tail = text.split(mark, 1)
+            text = head if not tail.strip() else head.rstrip() + "\n\n" + tail.strip()
+    return text.strip()
+
+
+# ---- t484u:「继续」：自动那一步失败、人已经手动做完（下载好文件 / 把图拷到剪贴板）后，接着走和自动成功一样的后续 ----
+# 文件类（Suno mp3、视频 mp4、NotebookLM 产物）：到浏览器「下载」（和这类自动下载的文件夹）里找窗口打开之后新下的、
+# 扩展名对的完整文件（.crdownload / .tmp 等没下完的不算），按需要拷（不移）到 file_dest_dir，当作 CLI自动 的 FileResult 交回；
+# 图片类：剪贴板里的图贴进「返回的图」再按确定（和双击粘贴同一个函数）；文字类：和「确定」一样直接交回。
+# 调用方可以在 extra 里改：continue_exts（扩展名）、continue_count（要几个）、continue_dirs（找哪几个文件夹）、
+# continue_copy_to（拷到哪；"" = 不拷，原地交回）。
+CONTINUE_GRACE_S = 5  # 窗口打开前这几秒内下好的也算（时钟误差）
+CONTINUE_MIN_BYTES = 10_000
+CONTINUE_PARTIAL_EXTS = (".crdownload", ".tmp", ".part", ".partial", ".download", ".opdownload")
+CONTINUE_EXTS = {
+    "video": (".mp4", ".webm", ".mov"),
+    SUNO_CLI_KIND: (".mp3", ".m4a", ".wav"),
+    "slides": (".pdf", ".pptx"),
+    "infographic": (".png", ".jpg", ".jpeg", ".webp"),
+    "audio_overview": (".m4a", ".mp3", ".wav", ".aac", ".ogg"),
+    "video_overview": (".mp4", ".webm", ".mov"),
+}
+CONTINUE_EXTRA_KEYS = ("continue_exts", "continue_count", "continue_dirs", "continue_copy_to")
+
+
+def browser_downloads_dir() -> str:
+    """浏览器（9222 Chrome）的「下载」文件夹：和 Suno 自动下载用的同一个（config.SUNO_DOWNLOADS_DIR 可改）。"""
+    try:
+        from utility import suno_cdp
+
+        return suno_cdp.downloads_dir()
+    except Exception:  # noqa: BLE001
+        return os.path.join(os.path.expanduser("~"), "Downloads")
+
+
+def continue_kind(cli_kind=None, win_mode: str = "text") -> str:
+    """t484u: 「继续」按哪一类做：``"files"``（找下载好的文件）/ ``"image"``（取剪贴板的图）/ ``"text"``（同确定）。"""
+    if cli_kind in FILE_CLI_KINDS:
+        return "files"
+    if win_mode == "image" or cli_kind == TEXT_IMAGE_CLI_KIND:
+        return "image"
+    return "text"
+
+
+def continue_plan(cli_kind, file_dest_dir: str = "", extra=None) -> dict:
+    """t484u: 文件类「继续」去哪找、找什么、要几个、拷到哪。返回 {"exts", "dirs", "count", "copy_to"}。
+
+    Suno：只在「下载」里找最新 2 个（EXPECT_CLIPS），原地交回（音效窗口 attach_audios 会拷进项目 media 并改名）；
+    视频 / NotebookLM：在「下载」和 file_dest_dir 里找，拷到 file_dest_dir（没有就 working），视频 1 个、NotebookLM 按生成次数。
+    """
+    extra = extra if isinstance(extra, dict) else {}
+    downloads = browser_downloads_dir()
+    dest = str(file_dest_dir or "").strip()
+    if cli_kind == SUNO_CLI_KIND:
+        try:
+            from utility import suno_cdp
+
+            count = int(suno_cdp.EXPECT_CLIPS)
+        except Exception:  # noqa: BLE001
+            count = 2
+        dirs, copy_to = [downloads], ""
+    elif cli_kind == "video":
+        dest = dest or getattr(config, "WORKING_DIR", "")
+        dirs, copy_to, count = [downloads, dest], dest, 1
+    else:
+        try:
+            from utility.program_media import studio_times_from_extra
+
+            count = studio_times_from_extra(extra)
+        except Exception:  # noqa: BLE001
+            count = 1
+        dirs, copy_to = [downloads, dest], dest
+    exts = CONTINUE_EXTS.get(cli_kind, (".mp4", ".webm", ".mov"))
+    if extra.get("continue_exts"):
+        exts = tuple(str(e).lower() if str(e).startswith(".") else "." + str(e).lower() for e in extra["continue_exts"])
+    if extra.get("continue_count"):
+        try:
+            count = max(1, int(extra["continue_count"]))
+        except (TypeError, ValueError):
+            pass
+    if extra.get("continue_dirs"):
+        dirs = [str(d) for d in extra["continue_dirs"] if d]
+    if "continue_copy_to" in extra:
+        copy_to = str(extra.get("continue_copy_to") or "")
+    seen, uniq = set(), []
+    for d in dirs:
+        d = str(d or "").strip()
+        key = os.path.normcase(os.path.abspath(d)) if d else ""
+        if d and key not in seen:
+            seen.add(key)
+            uniq.append(d)
+    return {"exts": tuple(exts), "dirs": uniq, "count": max(1, int(count or 1)), "copy_to": copy_to}
+
+
+def _continue_file_time(path: str) -> float:
+    """下好的时间：修改时间和建立时间取晚的（资源管理器拷进来的文件保留旧的修改时间，但建立时间是新的）。"""
+    try:
+        return max(os.path.getmtime(path), os.path.getctime(path))
+    except OSError:
+        return 0.0
+
+
+def find_continue_files(dirs, exts, since: float, count: int = 1, min_bytes: int = CONTINUE_MIN_BYTES,
+                        time_of=None) -> list:
+    """t484u: dirs 里 since 之后下好的、扩展名在 exts 里的完整文件，取最新的 count 个，按时间先后（旧的在前）返回。
+    没下完的（.crdownload / .tmp / .part …，或者旁边还有同名的 .crdownload）和太小的不算。"""
+    exts = tuple(str(e).lower() for e in (exts or ()))
+    time_of = time_of or _continue_file_time
+    hits, seen = [], set()
+    for folder in dirs or []:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        lower_names = {n.lower() for n in names}
+        for name in names:
+            low = name.lower()
+            if low.endswith(CONTINUE_PARTIAL_EXTS) or not low.endswith(exts):
+                continue
+            if any((low + part) in lower_names for part in CONTINUE_PARTIAL_EXTS):
+                continue
+            full = os.path.join(folder, name)
+            key = os.path.normcase(os.path.abspath(full))
+            if key in seen or not os.path.isfile(full):
+                continue
+            try:
+                if os.path.getsize(full) < min_bytes:
+                    continue
+            except OSError:
+                continue
+            t = time_of(full)
+            if t < since:
+                continue
+            seen.add(key)
+            hits.append((t, full))
+    hits.sort(key=lambda item: item[0], reverse=True)
+    picked = [p for _t, p in hits[:max(1, int(count or 1))]]
+    picked.reverse()
+    return picked
+
+
+def copy_continue_files(paths, dest_dir: str = "") -> list:
+    """t484u: 拷（不移）到 dest_dir，重名加 _1、_2…；已经在 dest_dir 里或 dest_dir 空时原样返回。"""
+    import shutil
+
+    out = []
+    for path in paths or []:
+        if not dest_dir or os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(os.path.abspath(dest_dir)):
+            out.append(path)
+            continue
+        os.makedirs(dest_dir, exist_ok=True)
+        base, ext = os.path.splitext(os.path.basename(path))
+        target = os.path.join(dest_dir, base + ext)
+        n = 1
+        while os.path.exists(target):
+            target = os.path.join(dest_dir, f"{base}_{n}{ext}")
+            n += 1
+        shutil.copy2(path, target)
+        out.append(target)
+    return out
 
 
 def llm_auto_cli_enabled() -> bool:
@@ -866,7 +1036,7 @@ class LLMApi:
         model_btn_row.pack(fill=tk.X)
         # t132u: 窗口用途：text（文字）/ image（图生图）/ video（视频）/ notebook（NotebookLM 产物）/ file（带 PDF·音视频附件）
         win_mode = (
-            "notebook" if cli_kind in STUDIO_CLI_KINDS
+            "notebook" if (cli_kind in STUDIO_CLI_KINDS or cli_kind == SUNO_CLI_KIND)  # t471u: Suno 同 NotebookLM（只有重试）
             else "video" if cli_kind == "video"
             else "file" if file_kind
             else "image" if (image_paths or cli_kind == TEXT_IMAGE_CLI_KIND)
@@ -1493,6 +1663,7 @@ class LLMApi:
         on_model_changed()
 
         manual_since = [time.time()]  # 窗口打开 / CLI自动 开始的时间：手动下载的视频要比它新
+        continue_since = time.time() - CONTINUE_GRACE_S  # t484u:「继续」只认窗口打开之后下好的文件
 
         def _newest_download_video():
             """working 和 Windows「下载」里最新的视频（mp4/webm/mov）。优先取 manual_since 之后的；没有就取最新的。
@@ -1604,6 +1775,7 @@ class LLMApi:
         shown_params = {k: v for k, v in extra_params.items()
                         if k not in ("image_backend", "video_backend", "orientation", "text_backend", "portrait_refs", "chrome_account",
                                      "comfy_backend", "comfy_negative", "comfy_size", "comfy_init_denoise", "qn_quality_restyle")
+                        + CONTINUE_EXTRA_KEYS
                         and v not in (None, "")}
         if shown_params:
             ttk.Label(
@@ -1838,6 +2010,33 @@ class LLMApi:
                         if not paths and studio_err:
                             raise studio_err
                         _cli_ui(_apply_studio_file)
+                    elif cli_kind == SUNO_CLI_KIND:
+                        # t471u: Suno：9222 Chrome 里的 suno.com/create（ocreativeteen 账户）贴提示 → Create → 等 2 个 → 下载
+                        from . import suno_cdp
+
+                        suno_prompt = suno_prompt_text(prompt)
+                        suno_only = bool(extra_params.get("suno_download_only"))  # t472u: 不生成，只下载最新 2 个
+                        _cli_set_status(f"CLI自动：Suno {suno_cdp.MODE_LABELS[suno_cdp.normalize_mode(extra_params.get('suno_mode'))]}"
+                                        + ("（只下载）" if suno_only else "") + " …")
+                        # t472u: 下到 Windows「下载」文件夹（Suno 给的名字），音效窗口再拷进项目 media 改名
+                        suno_paths = suno_cdp.make_sounds(
+                            suno_prompt, suno_cdp.downloads_dir(), status=_cli_set_status,
+                            mode=str(extra_params.get("suno_mode") or suno_cdp.DEFAULT_MODE),
+                            download_only=suno_only,
+                        )
+
+                        def _apply_suno():
+                            try:
+                                _cli_done_ui()
+                                cli_status.config(
+                                    text="CLI自动 完成：" + "、".join(os.path.basename(p) for p in suno_paths),
+                                    foreground="#1f7f1f",
+                                )
+                            except tk.TclError:
+                                pass
+                            _finish_with_files(suno_paths)
+
+                        _cli_ui(_apply_suno)
                     elif cli_kind == "video":
                         if not image_path:
                             raise RuntimeError("生成视频需要一张起始图")
@@ -2015,6 +2214,7 @@ class LLMApi:
                 "slides": [("PDF", "*.pdf"), ("PowerPoint", "*.pptx")],
                 "infographic": [("图片", "*.png *.jpg *.jpeg *.webp")],
                 "audio_overview": [("音频", "*.m4a *.mp3 *.wav *.aac *.ogg")],
+                SUNO_CLI_KIND: [("音频", "*.mp3 *.m4a *.wav")],  # t471u
             }
             return kinds.get(cli_kind, [("视频", "*.mp4 *.mov *.webm")]) + [("所有文件", "*.*")]
 
@@ -2030,11 +2230,78 @@ class LLMApi:
             if picked:
                 _finish_with_file(picked)
 
+        def _continue_status(text: str, color: str) -> None:
+            try:
+                cli_status.config(text=text, foreground=color)
+                dialog.update_idletasks()
+            except tk.TclError:
+                pass
+
+        def on_continue() -> None:
+            """t484u:「继续」：自动那一步失败、人已经手动做完了，按这个窗口的用途接着走自动成功时的后续。
+
+            文件类（Suno / 视频 / NotebookLM）：到「下载」等文件夹找窗口打开之后新下的文件（Suno 最新 2 个），
+            需要时拷（不移）到 file_dest_dir，当作 CLI自动 的结果交回（调用方照旧拷进项目、改名、挂到场景）；
+            图片类：剪贴板里的图贴进「返回的图」再按确定（调用方照旧保存）；文字类：和「确定」一样。
+            找不到就红字提示，窗口留着。"""
+            kind = continue_kind(cli_kind, win_mode)
+            if kind == "files":
+                plan = continue_plan(cli_kind, file_dest_dir or "", extra_params)
+                exts_txt = "/".join(e.lstrip(".") for e in plan["exts"])
+                try:
+                    found = find_continue_files(plan["dirs"], plan["exts"], continue_since, plan["count"])
+                except OSError as exc:
+                    found = []
+                    print(f"⚠️ 继续：找文件出错：{exc}")
+                if not found:
+                    msg = (f"继续：{'、'.join(plan['dirs']) or '「下载」'} 里没有这个窗口打开之后下好的 {exts_txt} 文件"
+                           "（没下完的 .crdownload / .tmp 不算）。请先下载好再按「继续」，或用「选结果文件…」。")
+                    print(f"❌ {msg}")
+                    _continue_status(msg, "#c00000")
+                    return
+                try:
+                    picked = copy_continue_files(found, plan["copy_to"])
+                except OSError as exc:
+                    msg = f"继续：拷到 {plan['copy_to']} 失败：{exc}"
+                    print(f"❌ {msg}")
+                    _continue_status(msg, "#c00000")
+                    return
+                note = "" if len(found) >= plan["count"] else f"（要 {plan['count']} 个，只找到 {len(found)} 个）"
+                names = "、".join(os.path.basename(p) for p in found)
+                print("[继续] 用下载好的文件：" + " | ".join(
+                    f"{a}" + (f" -> {b}" if b != a else "") for a, b in zip(found, picked)) + note)
+                _continue_status(f"继续：用 {names}{note}", "#1f7f1f")
+                cli_cancel[0] = True  # 还在跑的自动不再往下做
+                _finish_with_files(picked)
+                return
+            if kind == "image":
+                img = self._image_from_clipboard()
+                if img is not None:
+                    handler = paste_image_handler[0]
+                    if handler is not None:
+                        handler(img=img)
+                    else:
+                        response_image[0] = img
+                if response_image[0] is None:
+                    msg = "继续：剪贴板里没有图片。请先把生成好的图复制到剪贴板，再按「继续」。"
+                    print(f"❌ {msg}")
+                    _continue_status(msg, "#c00000")
+                    return
+                print("[继续] 用剪贴板里的图" if img is not None else "[继续] 用已经贴上的返回图")
+                _continue_status("继续：用剪贴板里的图" if img is not None else "继续：用已经贴上的返回图", "#1f7f1f")
+                cli_cancel[0] = True
+                selected_model.set(MANUAL)
+                on_ok()
+                return
+            cli_cancel[0] = True
+            on_ok()  # 文字：没有下载 / 后续，和「确定」一样交回窗口里现有的内容
+
         action_box = ttk.Frame(model_btn_row)
         action_box.pack(side=tk.RIGHT)
         ttk.Button(action_box, text=ok_text, command=on_ok).pack(side=tk.RIGHT, padx=(6, 0), pady=2)
         ttk.Button(action_box, text=cancel_text, command=on_cancel).pack(side=tk.RIGHT, padx=(6, 0), pady=2)
-        ttk.Button(action_box, text="重新拷贝提示词", command=on_copy).pack(side=tk.RIGHT, pady=2)
+        # t484u:「重新拷贝提示词」换成「继续」（窗口打开时和按确定时照旧自动拷提示词）
+        ttk.Button(action_box, text="继续", command=on_continue).pack(side=tk.RIGHT, pady=2)
         if cli_kind in FILE_CLI_KINDS:
             ttk.Button(action_box, text=("选视频文件…" if cli_kind == "video" else "选结果文件…"), command=_pick_result_file).pack(side=tk.RIGHT, padx=(0, 6), pady=2)
         cli_btn = ttk.Button(action_box, text="CLI自动", command=on_cli_auto)

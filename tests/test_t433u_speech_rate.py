@@ -29,8 +29,9 @@ class SpeechRateTest(unittest.TestCase):
     def test_parens_and_action_beats_and_edge_pad(self):
         speech = "<1> (微笑着抬手)你好\n<2> (转身看向门外)"
         self.assertEqual(cp.minimax_speech_seconds(speech), cp.minimax_speech_seconds("你好"))
-        self.assertEqual(cp.scene_clip_seconds(speech), round(cp.minimax_speech_seconds("你好") + 0.75, 2))
-        self.assertEqual(cp.scene_clip_seconds("<1> (只是点头)"), 0.75)
+        # t475u: 纯动作按复杂度：「转身看向门外」一句 6 个字（几个动词）1.5 秒；「只是点头」简单 1 秒
+        self.assertEqual(cp.scene_clip_seconds(speech), round(cp.minimax_speech_seconds("你好") + 1.5, 2))
+        self.assertEqual(cp.scene_clip_seconds("<1> (只是点头)"), 1.0)
         self.assertEqual(cp.scene_clip_seconds(""), 0.0)
 
     def test_grok_gemini_choice(self):

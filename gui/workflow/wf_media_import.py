@@ -248,11 +248,32 @@ class MediaImportMixin:
         folder, _videos = self._channel_mp4_source()
         return folder, self._audio_names_in(folder)
 
+    def _sound_effect_audio_source(self) -> tuple[str, list]:
+        """t472u: 本场的 Suno 音效：项目 media 里的 soundeffect_<场景id>_<序号>.mp3，默认（sfx_music_audio）在最前。"""
+        from utility import sfx_music
+
+        wf = getattr(self, "workflow", None)
+        if wf is None:
+            return "", []
+        try:
+            scene = wf.get_scene_by_index(self.current_scene_index)
+            folder = config.get_media_path(wf.pid)
+        except Exception:
+            return "", []
+        if not isinstance(scene, dict) or not folder:
+            return "", []
+        return folder, sfx_music.scene_sound_effects(folder, scene)
+
     def _audio_source_specs(self) -> list:
         project_folder, project_files = self._project_audio_source()
         download_folder, download_files = self._download_audio_source()
         channel_folder, channel_files = self._channel_audio_source()
-        return [
+        specs = []
+        sfx_folder, sfx_files = self._sound_effect_audio_source()
+        if sfx_files:
+            # t472u: 本场有 Suno 音效时放第一个，「编辑片段」打开就停在这里，默认那个在最上面
+            specs.append({"key": "sfx", "label": "音效", "folder": sfx_folder, "choices": sfx_files})
+        return specs + [
             {"key": "project", "label": "项目", "folder": project_folder, "choices": project_files},
             {"key": "download", "label": "下载", "folder": download_folder, "choices": download_files},
             {"key": "channel", "label": "频道", "folder": channel_folder, "choices": channel_files},

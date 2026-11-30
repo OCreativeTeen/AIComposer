@@ -3903,7 +3903,8 @@ def sound_cue_line(cues) -> str:
     text = "; ".join(shown[:8])
     return ("Square brackets are the specific sound for this moment: environment, music, or a human sound such as "
             "a cough, a giggle or a sigh. Do not speak them, do not read them aloud, and do not show the brackets. "
-            "Play them with the action, and do not make the action longer because of them: " + text
+            "Play each one clearly audible at its own moment, together with its action; an action with a sound and no "
+            "spoken words is a real pause of its own, and the sound is heard during that pause: " + text
             + ". （方括号是写明的音效、音乐或人声，咳嗽、咯咯笑也算音效，不念出来，只配合动作。）")
 
 
@@ -4075,7 +4076,8 @@ def dialogue_script(scene: dict) -> list:
                 out.append(f"{who} does this while saying the line above; it is not spoken: {act}")
         elif act:
             out.append(f"{who} does not say this; it is only their action, mouth closed: {act}. "
-                       f"Pure action section: this action lasts {action_beat_seconds(act):g} s, "
+                       f"Pure action section: this action lasts {action_beat_seconds(act, has_sound=bool(_TURN_BRACKET_RE.search(turn.text))):g} s "
+                       f"as a real pause (nobody speaks), "
                        f"the sound is {_action_section_sound(turn.text)}")
     return out
 
@@ -4096,14 +4098,14 @@ def speak_beat_plan_line(scene: dict, scale: float = 1.0) -> str:
         else:
             name = f"Speaker {b.speaker}"
         who = name if name == f"Speaker {b.speaker}" else f"{name} (Speaker {b.speaker})"
-        if b.silent:  # 纯动作这一段：动作、秒数、方括号里的声音都写明
+        if b.silent:  # 纯动作这一段：动作、秒数、方括号里的声音都写明（t475u: 是真的停顿，音效要听得见）
             parts.append(f"{i}) {who} pure action section, silent action only, mouth closed: "
-                         f"the action is {b.action_text}, it lasts a full {_sec_text(b.seconds)} s, "
-                         f"the sound is {_action_section_sound(src)}")
+                         f"the action is {b.action_text}, it lasts a full {_sec_text(b.seconds)} s as a real pause "
+                         f"(nobody speaks), the sound is {_action_section_sound(src)}, clearly heard")
         else:
             secs = round(max(0.5, minimax_speech_seconds(b.speech) * scale), 1)
             how = " as self-talk" if b.monologue else ""
-            act = f", while {b.action_text}" if b.actions else ""
+            act = (f", while {b.action_text} (done while speaking, no extra pause)" if b.actions else "")  # t476u
             parts.append(f"{i}) {who} speaks{how}, about {secs:g} s{act}")
     return ("Beat plan: " + "; ".join(parts) + ".") if parts else ""
 
@@ -4223,9 +4225,20 @@ def h3_silent_beats(scene: dict, rows, said: list, *, scale: float = 1.0, second
 
     def act(b) -> str:
         sound = (getattr(b, "bare_sound", "") or "").strip() or _BARE_ACTION_SOUND
-        return (f"{who(b)} does {b.action_text} for a full {_sec_text(secs(b))} s, "
-                f"the sound is {sound}, with lips closed; "
-                f"only {nonverbal_hint(b.action_text)} and the room tone are heard")
+        # t475u: 以前写「只听到呼吸和环境声」，把方括号里的音效压掉了；现在写明这是停顿、音效听得见
+        return (f"{who(b)} does {b.action_text} for a full {_sec_text(secs(b))} s as a real pause: nobody speaks "
+                f"and all lips stay closed; the sound {sound} is clearly heard during this pause, "
+                f"over {nonverbal_hint(b.action_text)} and the room tone")
+
+    # t475u: 中间的动作拍也写大约从几秒到几秒：讲话按字数压进留给讲话的秒数
+    _sil_total = sum(secs(b) for b in beats if b.silent)
+    _sp_est = [minimax_speech_seconds(b.speech) if not b.silent else 0.0 for b in beats]
+    _sp_sum = sum(_sp_est)
+    _fit = ((D - _sil_total) / _sp_sum) if (D > _sil_total and _sp_sum > 0) else 0.0
+    starts, _t = {}, 0.0
+    for b, e in zip(beats, _sp_est):
+        starts[id(b)] = _t
+        _t += secs(b) if b.silent else e * _fit
 
     def alone(b, when: str) -> str:
         return ("Separate section: " + when + ", " + act(b)
@@ -4245,7 +4258,12 @@ def h3_silent_beats(scene: dict, rows, said: list, *, scale: float = 1.0, second
                 t += secs(p)
         elif pending:
             for p in pending:
-                out.append(alone(p, f"for its own full {_sec_text(secs(p))} s, after the previous section ends"))
+                if _fit > 0:
+                    t0 = starts[id(p)]
+                    out.append(alone(p, f"from about {t0:.1f} s to {t0 + secs(p):.1f} s (a full {_sec_text(secs(p))} s), "
+                                        "after the previous section ends"))
+                else:
+                    out.append(alone(p, f"for its own full {_sec_text(secs(p))} s, after the previous section ends"))
         pending = []
         out.append(said[k])
         k += 1
@@ -4262,26 +4280,36 @@ def h3_silent_beats(scene: dict, rows, said: list, *, scale: float = 1.0, second
         else:
             for p in pending:
                 out.append(alone(p, f"for its own full {_sec_text(secs(p))} s at the end of the clip"))
-    total = round(sum(secs(b) for b in beats if b.silent), 1)
-    o_s = round(sum(secs(b) for b in opening), 1)
-    c_s = round(sum(secs(b) for b in closing), 1)
+    total = round(sum(secs(b) for b in beats if b.silent), 2)
+    o_s = round(sum(secs(b) for b in opening), 2)
+    c_s = round(sum(secs(b) for b in closing), 2)
     speech_secs = round(D - total, 1) if D > total else 0.0
     bits = []
     if opening:
         bits.append(f"0.0–{_sec_text(o_s)} s is a silent action by " + " and ".join(dict.fromkeys(who(b) for b in opening))
                     + " before the first word")
-    middle = [b for b in beats if b.silent and b not in opening and b not in closing]
+    # t475u: 用 id 比，不用 ==（中间的「微笑拱手」和开头那拍内容一样，== 会把它当成开头那拍漏掉）
+    _edge = {id(b) for b in opening} | {id(b) for b in closing}
+    middle = [b for b in beats if b.silent and id(b) not in _edge]
     if middle:
-        bits.append(f"{len(middle)} silent action beat" + ("s" if len(middle) > 1 else "") + " between the lines")
+        if _fit > 0:
+            bits.extend(f"about {starts[id(b)]:.1f}–{starts[id(b)] + secs(b):.1f} s is a silent action by {who(b)} "
+                        "between the lines" for b in middle)
+        else:
+            bits.append(f"{len(middle)} silent action beat" + ("s" if len(middle) > 1 else "") + " between the lines")
     if closing:
         rng = f"{_sec_text(D - c_s)}–{_sec_text(D)} s" if D > c_s else f"the last {_sec_text(c_s)} s"
         bits.append(f"{rng} is a silent action by " + " and ".join(dict.fromkeys(who(b) for b in closing))
                     + " after the last word")
     room = (f"; all spoken lines are fitted into the remaining {speech_secs:.1f} s" if speech_secs else "")
-    summary = (f"Silent beats: every action-only beat keeps its own time, 0.75 to 2 seconds by how many phrases it has "
-               f"({total:.1f} s in total, never shortened, never spoken): " + ", ".join(bits) + room
-               + "; during these seconds lips stay closed, and [sound effect or a short phrase of music] "
-                 "goes with each bare action and is not spoken")
+    summary = (f"Silent beats: every action-only beat is a real pause that keeps its own time by how complex the "
+               f"action is (about 1 s for one simple action, 1.5 s for a compound action or several verbs, 2 s for "
+               f"three or more phrases; a written sound keeps it at least 1 s; {_sec_text(total)} s in total, never "
+               f"shortened, never spoken): " + ", ".join(bits) + room
+               + "; during these seconds nobody speaks and lips stay closed, and the sound written in square brackets "
+                 "(or, where none is written, a short sound effect or phrase of music) is clearly heard with each "
+                 "beat and is not spoken; a section that has spoken words is timed by its words only, its action is "
+                 "done while speaking and adds no pause")
     return out, {"opening": o_s, "closing": c_s, "total": total, "speech_seconds": speech_secs, "summary": summary}
 
 
@@ -6883,7 +6911,9 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
             sound += " " + ACTION_ONLY_SFX_RULE
         _cue_sound = sound_cue_line(speak_action_sound_cues(sc.get("speak_action") or ""))
         if _cue_sound:
-            sound = _cue_sound + " " + sound
+            # t475u: 写了音效时不说「安静的室内」，免得把方括号里的音效压掉
+            sound = _cue_sound + " " + sound.replace("Quiet indoor ambience with soft room tone",
+                                                     "Natural ambience of this place with soft room tone")
             music = "as written in the square brackets"
         if _silent and not speaking_as_story:  # 已有的纯圆括号动作：提示词里补音效或一小段音乐，不补语气词
             sound += (" During each silent action beat the action is not spoken; it keeps its own time, about 1 to 2 "
@@ -9396,24 +9426,24 @@ def minimax_speech_seconds(text: str) -> float:
 
 
 SCENE_EDGE_PAD = 0.0  # 头尾不再另加 0.5 秒。场扩展会写上动作和音效，时长只按讲话和这些动作算。
-ACTION_BEAT_SECONDS = 0.75  # 一行里只有括号、没有说出来的话：纯动作，一句短语 0.75 秒，两句 1.5 秒，三句或更多 2 秒
+ACTION_BEAT_SECONDS = 1.0  # t475u: 纯动作最短一档（数字在 utility.speak_beats 的 ACTION_BEAT_* 里改）
 
 
 def scene_timing_extra(text: str) -> tuple:
     """(单独动作的行数, 头尾垫时)。跟讲话写在同一行的括号是边说边做，不加时间。
-    一行只有圆括号时，按这段动作里的短语：一句 0.75 秒，两句 1.5 秒，三句或更多 2 秒。头尾不再另加时间。"""
+    一行只有圆括号时，按动作复杂度：简单 1 秒，复合 1.5 秒，三句或更多 2 秒，有音效至少 1 秒（t475u）。头尾不再另加时间。"""
     beats, _secs, pad = _scene_timing_parts(text)
     return beats, pad
 
 
 def scene_action_beat_seconds(text: str) -> float:
-    """单独动作（一段 / 一行只有圆括号）一共多给几秒：一句短语 0.75 秒，两句 1.5 秒，三句或更多 2 秒。"""
+    """单独动作（一段只有动作 / 音效、没有说出来的字）一共多给几秒：简单 1 秒，复合 1.5 秒，三句或更多 2 秒，有音效至少 1 秒。"""
     return _scene_timing_parts(text)[1]
 
 
 def _scene_timing_parts(text: str) -> tuple:
     """(单独动作个数, 单独动作秒数, 头尾垫时)。"""
-    from utility.speak_beats import action_beat_seconds, bracket_paired_action_seconds
+    from utility.speak_beats import action_beat_seconds
     import re as _re
 
     from utility.speaking_marks import parse_speaking_turns
@@ -9435,23 +9465,19 @@ def _scene_timing_parts(text: str) -> tuple:
             words = len(_re.findall(r"[A-Za-z0-9\u00c0-\u024f']+", speech))
             if cjk or words:
                 has_speech = True
-                # 同一段里圆括号动作紧挨着方括号，后面没有再说出来的字：按动作复杂度另加。方括号不另加。
-                extra = bracket_paired_action_seconds(line)
-                if extra:
-                    beats += 1
-                    beat_secs += extra
-            elif actions:
-                beats += 1
-                beat_secs += action_beat_seconds("，".join(actions))
+                # t476u: 有说出来的字的段只按说的字算；动作（连带方括号）边说边做，不另加停顿
+            elif actions or _re.search(r"\[[^\[\]]+\]", line):
+                beats += 1  # t475u: 纯动作 / 音效：按动作复杂度 1–2 秒，有音效至少 1 秒
+                beat_secs += action_beat_seconds("，".join(actions), has_sound=bool(_re.search(r"\[[^\[\]]+\]", line)))
     if not has_speech and beats == 0:
         return 0, 0.0, 0.0
     return beats, round(beat_secs, 2), SCENE_EDGE_PAD * 2
 
 
 def scene_clip_seconds(text: str) -> float:
-    """生视频和蓝色讲话估算用的这场长度。一段里有说出来的字，按字数；只有圆括号动作和方括号、没有说出来的字，按动作里的短语：一句 0.75 秒，两句 1.5 秒，三句或更多 2 秒。
-    有说出来的字，又有圆括号动作紧挨着方括号、后面没有再说出来的字，按这个动作另加同样的秒数。
-    方括号里的音效、感叹、音乐不另加秒数。头尾不再另加时间。"""
+    """生视频和蓝色讲话估算用的这场长度。一段里有说出来的字，只按字数（t476u：动作和方括号边说边做，不另加）；
+    只有圆括号动作 / 方括号、没有说出来的字，按动作复杂度：简单 1 秒，复合（两句短语或几个动词）1.5 秒，
+    三句或更多 2 秒，有音效至少 1 秒（t475u，见 utility.speak_beats.action_beat_seconds）。头尾不再另加时间。"""
     beats, beat_secs, pad = _scene_timing_parts(text)
     speech = minimax_speech_seconds(text)
     if beats == 0 and speech <= 0:

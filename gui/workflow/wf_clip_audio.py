@@ -249,6 +249,84 @@ class ClipAudioMixin:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _sfx_scene_duration(self, scene) -> tuple:
+        """t470u: 一场的长度 (秒, 来源)：先用已有的音频 / 视频（和讲话计时同一个 _clip_duration），
+        没有媒体就用讲话长度估算（和工具栏「讲话≈」同一个函数）。"""
+        secs = 0.0
+        try:
+            secs = float(self._clip_duration(scene) or 0.0)
+        except Exception:  # noqa: BLE001
+            secs = 0.0
+        if secs > 0:
+            return secs, "media"
+        try:
+            import config_prompt
+
+            text = str((scene or {}).get("speak_action") or "")
+            if config_prompt.scene_clip_seconds(text) > 0:
+                tl = config_prompt.h3_speaker_timeline(scene)
+                _l, _s, est, _w = config_prompt.auto_length_for_backend(text, True, tl[-1][1] if tl else None)
+                if est:
+                    return float(est), "estimate"
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 音效：讲话长度估算失败：{exc}")
+        return 0.0, ""
+
+    def open_sfx_music_dialog(self):
+        """t470u: 本场内容「音效」：从当前场起选 1–3 场，Strata 分析气氛，按配置表出 Suno 提示（纯器乐）。"""
+        if not self.workflow:
+            messagebox.showwarning("音效", "没有打开项目", parent=self.root)
+            return
+        try:
+            self.update_current_scene()
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 音效：保存当前场失败：{exc}")
+        scenes = self.workflow.scenes
+        idx = self.current_scene_index
+        if not scenes or not (0 <= idx < len(scenes)):
+            messagebox.showwarning("音效", "没有当前场景", parent=self.root)
+            return
+        from gui.sfx_music_dialog import open_sfx_music_dialog
+        from utility import story_stage
+
+        def get_place():
+            return ((self.setting_region.get() or "").strip(), (self.setting_era.get() or "").strip())
+
+        def audio_seconds(path):
+            return self.workflow.ffmpeg_audio_processor.get_duration(path)
+
+        open_sfx_music_dialog(
+            self.root, scenes, idx,
+            duration_of=self._sfx_scene_duration,
+            get_place=get_place,
+            get_stage=story_stage.project_info,
+            on_saved=self.workflow.save_scenes_to_json,
+            refresh_media=refresh_scene_media,
+            audio_seconds=audio_seconds,
+            suno_generate=self._sfx_suno_generate,  # t471u
+            media_dir=lambda: config.get_media_path(self.workflow.pid),  # t472u: soundeffect_<场景id>_<序号>.mp3
+        )
+
+    def _sfx_suno_generate(self, prompt, mode, status=None, download_only=False) -> list:
+        """t471u: 工作线程里调：打开 llm_api 手动窗口（cli_kind="suno"），CLI自动 在 9222 Chrome 的 Suno 里生成并下载到
+        Windows「下载」文件夹（t472u），之后 attach_audios 拷进项目 media 改名。download_only=True 不生成，只下载最上面 2 个。
+        返回「下载」里的 mp3 路径列表；窗口关了 / 失败返回 []。"""
+        from utility import llm_api
+        from utility.program_media import file_result_paths
+
+        media_dir = config.get_media_path(self.workflow.pid)
+        if callable(status):
+            status("Suno 窗口打开了：CLI自动 在 Chrome 里" + ("下载最新 2 个" if download_only else "生成并下载")
+                   + "，完成后自动挂到本场 …")
+        extra = {"suno_mode": mode}
+        if download_only:
+            extra["suno_download_only"] = True
+        _model, resp = llm_api.LLMApi()._show_model_dialog_from_thread(
+            prompt or "Suno：下载最新 2 个", "", title="Suno 音效 / 配乐", auto_cli=True, cli_kind=llm_api.SUNO_CLI_KIND,
+            file_dest_dir=media_dir, extra=extra,
+        )
+        return file_result_paths(resp) if isinstance(resp, llm_api.FileResult) else []
+
     def choose_clip_audio_scope(self):
         """生主轨 clip 音频：当前场景，或从这一场起的本集。后台线程执行。"""
         clip_choices = [
@@ -501,7 +579,7 @@ class ClipAudioMixin:
         bodies = [(row.get("body") or "").strip() for row in entries if (row.get("body") or "").strip()]
         if not bodies:
             return []
-        turns = []
+        kept = []
         last_voice = ""
         for n, text in pieces:
             if n < 1 or n > 3 or n > len(bodies):
@@ -516,12 +594,11 @@ class ClipAudioMixin:
                 _mono, text = strip_monologue_tag(text)
             except Exception:
                 pass
-            from utility.speak_beats import strip_actions_for_tts
-            text = strip_actions_for_tts(text)  # t454u: 括号里的动作不读出来；只有动作的段不送 TTS
-            if not (text or "").strip():
-                continue
-            turns.append((voice, text))
-        return turns
+            kept.append((voice, text))
+        # t454u: 括号里的动作不读出来。t475u: 只有动作 / 音效的段也不念，但不再丢掉：
+        # 换成静音（<1.50> 这种标记，按动作复杂度 1–2 秒）放在下一段说话前面，最后的接在最后一段后面
+        from utility.speak_beats import tts_texts_with_pauses
+        return [(kept[i][0], spoken) for i, spoken in tts_texts_with_pauses([t for _v, t in kept])]
 
     def _clip_wav_from_speaking_timing(self, scene):
         """按每段的时间生成。两段之间一定补静音：记录里的空档，小于 0.3 秒按 0.3 秒。
@@ -579,9 +656,9 @@ class ClipAudioMixin:
                 dur = float(ap.get_duration(wav) or 0.0)
                 if dur <= 0:
                     return False
-            else:  # 只有动作的段不念，按动作复杂程度留 1.5–3 秒
-                from utility.speak_beats import action_beat_seconds
-                dur = action_beat_seconds(body)
+            else:  # 只有动作 / 音效的段不念，按动作复杂程度留 1–2 秒（t475u，有音效至少 1 秒）
+                from utility.speak_beats import pause_seconds_for_tts
+                dur = pause_seconds_for_tts(body) or 1.0
                 wav = ap.make_silence(dur)
                 if not wav:
                     return False

@@ -60,8 +60,8 @@ class SilentBeatsHelperTest(unittest.TestCase):
         self.assertEqual(out[1], "A says: <d>[Chinese] x</d>")
         self.assertEqual(out[2], "B says: <d>[Chinese] y</d>")
         self.assertTrue(out[3].startswith("Separate section: from 12.17 s to 13.67 s (a full 1.5 s), "))
-        self.assertIn("封氏 (S2) does 坐在一旁，神色黯然 for a full 1.5 s, "
-                      "the sound is [sound effect or a short phrase of music], with lips closed", out[3])
+        self.assertIn("封氏 (S2) does 坐在一旁，神色黯然 for a full 1.5 s as a real pause: nobody speaks and all lips "
+                      "stay closed; the sound [sound effect or a short phrase of music] is clearly heard", out[3])  # t475u
         self.assertIn("The next section starts only after it ends.", out[3])
         self.assertEqual((info["opening"], info["closing"], info["total"], info["speech_seconds"]), (1.5, 1.5, 3.0, 10.7))
         self.assertIn("0.0–1.5 s is a silent action by 甄士隐 (S1) before the first word", info["summary"])
@@ -114,7 +114,7 @@ class SilentBeatsPromptTest(unittest.TestCase):
                       "the very first syllable of the first spoken line at 1.5 s", p)
         self.assertIn("except the silent action beats, which play on their own", p)
         self.assertIn("fit into the 10.7 seconds left after the silent action beats", p)
-        self.assertIn("Silent beats: every action-only beat keeps its own time, 0.75 to 2 seconds", p)
+        self.assertIn("Silent beats: every action-only beat is a real pause that keeps its own time by how complex", p)
         self.assertIn("the action is 坐在蓬車內，望著窗外遠山輕嘆, it lasts a full 1.5 s", p)
         i_open = d.find("Separate section: from 0.0 s to 1.5 s (a full 1.5 s), 甄士隐 (S1) does 坐在蓬車內")
         i_d1 = d.find("<d>[Chinese] 方才")
@@ -149,7 +149,7 @@ class SilentBeatsPromptTest(unittest.TestCase):
         polished = "[Shot 1] A man and a woman sit in a carriage. He says: <d>[Chinese] 方才</d> Then she replies."
         out = pp.restore_h3_locked_lines(body, pp.restore_h3_dialogue(body, polished))
         self.assertIn("Separate section: from 0.0 s to 1.5 s", out)
-        self.assertIn("Silent beats: every action-only beat keeps its own time, 0.75 to 2 seconds", out)
+        self.assertIn("Silent beats: every action-only beat is a real pause that keeps its own time by how complex", out)
         self.assertIn("<d>[Chinese] 也只能這樣了……唉..</d>", out)
 
     def test_same_speaker_action_and_sound_stay_their_own_section(self):
@@ -179,7 +179,7 @@ SCENE15 = ("<1>(坐在蓬車內，望著窗外遠山輕嘆)<1>方才还立在那
 
 class T454uTimingTest(unittest.TestCase):
     def test_action_only_is_exactly_one_second(self):
-        self.assertEqual(sb.action_beat_seconds("点头"), 0.75)
+        self.assertEqual(sb.action_beat_seconds("点头"), 1.0)  # t475u: 简单动作 1 秒
         self.assertEqual(sb.action_beat_seconds("坐在蓬車內，望著窗外遠山輕嘆"), 1.5)
         self.assertEqual(sb.action_beat_seconds("坐在蓬車內，望著窗外遠山輕嘆，久久不語，眼眶泛紅，又低頭看著手中的田契"), 2.0)
         self.assertEqual(sb.action_beat_seconds("摊开双手，神情激动"), 1.5)
@@ -192,7 +192,7 @@ class T454uTimingTest(unittest.TestCase):
         self.assertEqual(cp.minimax_speech_seconds(with_acts), cp.minimax_speech_seconds(plain))
         self.assertEqual(cp.speaking_seconds_estimate(with_acts)[0], cp.speaking_seconds_estimate(plain)[0])
         self.assertEqual(cp.scene_clip_seconds(with_acts), cp.scene_clip_seconds(plain))  # 边说边做不加时间
-        self.assertEqual(cp.scene_clip_seconds(plain + "<2>(神色黯然)"), round(cp.scene_clip_seconds(plain) + 0.75, 2))
+        self.assertEqual(cp.scene_clip_seconds(plain + "<2>(神色黯然)"), round(cp.scene_clip_seconds(plain) + 1.0, 2))
 
     def test_scene15_length(self):
         speech = cp.minimax_speech_seconds(SCENE15)
@@ -211,20 +211,20 @@ class T454uTimingTest(unittest.TestCase):
         self.assertAlmostEqual(scene_sfx_seconds("<1>你好 [虫鸣]"), 1.5)
         speech = cp.minimax_speech_seconds("<1>你好")
         self.assertEqual(cp.scene_clip_seconds("<1>你好 [虫鸣]"), speech)  # 方括号不另加秒
-        self.assertEqual(cp.scene_clip_seconds("<1>(点头)[嗯]"), 0.75)  # 只有一句动作和方括号，按动作
+        self.assertEqual(cp.scene_clip_seconds("<1>(点头)[嗯]"), 1.0)  # 只有一句动作和方括号，按动作（t475u: 1 秒）
         said = cp.minimax_speech_seconds("这事不能再拖了")
         self.assertEqual(cp.scene_clip_seconds("<1>(点头)[嗯]这事不能再拖了"), said)  # 动作后面还有话说，按字数
         trail = "<2>(伏案，垂目看着杯中酒)唉……进京赶考的事。(轻叹一声)[酒杯放下的闷响]"
         self.assertEqual(
             cp.scene_clip_seconds(trail),
-            round(cp.minimax_speech_seconds(trail) + 0.75, 2),
-        )  # 话说完后的动作配上方括号：按动作，音效不另加
+            cp.minimax_speech_seconds(trail),
+        )  # t476u: 这一段有对白，只按说话算；话说完后的动作配方括号也边说边做，不另加
         long_act = "坐在蓬車內，望著窗外遠山輕嘆"
         self.assertEqual(sb.action_beat_seconds(f"({long_act})[一段中国传统丝竹，笛声缓缓从远处传来]"), 1.5)
         self.assertEqual(
             cp.scene_clip_seconds(f"<1>你好({long_act})[一段中国传统丝竹，笛声缓缓从远处传来]"),
-            round(speech + 1.5, 2),
-        )
+            speech,
+        )  # t476u: 同一段有对白：按说话算
         only = parse_speaking_turns("<1>[庭院虫鸣]")[0]
         self.assertFalse(turn_is_action_only(only))
         self.assertEqual(speaking_segment_count("<1>你好 [庭院虫鸣]<2>(拱手)", True), 2)
@@ -232,7 +232,7 @@ class T454uTimingTest(unittest.TestCase):
 
     def test_still_preview_ignores_parentheses(self):
         from utility.still_preview import estimate_speaking_preview_seconds as est
-        self.assertEqual(est("<1>(坐在蓬車內，望著窗外遠山輕嘆)<1>方才说了许多话<2>(坐)"), est("<1>方才说了许多话") + 2.25)
+        self.assertEqual(est("<1>(坐在蓬車內，望著窗外遠山輕嘆)<1>方才说了许多话<2>(坐)"), est("<1>方才说了许多话") + 2.5)
         self.assertEqual(est("<1>(微笑，望著窗外遠山)方才说了许多话"), est("<1>方才说了许多话"))
 
     def test_tts_never_reads_parentheses(self):
@@ -240,7 +240,8 @@ class T454uTimingTest(unittest.TestCase):
         self.assertEqual(sb.strip_actions_for_tts("（微笑）你好<0.5>再见（点头）"), "你好<0.5>再见")
         with open(os.path.join(ROOT, "gui", "workflow", "wf_clip_audio.py"), encoding="utf-8") as fh:
             src = fh.read()
-        self.assertEqual(src.count("strip_actions_for_tts("), 2)  # 整段生成和按时间轴生成两条路都去掉括号
+        self.assertEqual(src.count("strip_actions_for_tts("), 1)  # 按时间轴生成：去掉括号
+        self.assertIn("tts_texts_with_pauses(", src)  # t475u: 整段生成也去掉括号，动作段换成静音
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

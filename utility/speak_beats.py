@@ -1,8 +1,9 @@
 """t452u: 讲话动作（speak_action）里每个 <N> 段都是单独的一拍（beat），按写的顺序一拍一拍来，不合并。
 
-  * 只有圆括号、没有说出来的话的一段 = 单独动作：这个人只做动作，不说话，嘴不动，单独占时间
-    （一句短语 0.75 秒，两句 1.5 秒，三句或更多 2 秒）。
-  * 有说出来的话的一段 = 说话（括号里的动作是边说边做的）。
+  * 只有圆括号（和方括号音效）、没有说出来的话的一段 = 单独动作：这个人只做动作，不说话，嘴不动，单独占时间，
+    是一个真的停顿。t475u：简单动作 1 秒；复合动作（两句短语，或一句里有几个动作 / 动词，≥5 个字）1.5 秒；
+    三句短语或更多（或 ≥16 个字）2 秒；有方括号音效至少 1 秒。数字在下面的常量里改。
+  * 有说出来的话的一段 = 说话：这一段的长度只按说的字算，括号里的动作是边说边做的，不另加停顿（t476u）。
   * 同一个人连着两段（``<1>(动作)<1>说话``）也是两拍，不能合成一段。
 
 还有加工（Strata 写回）用的清理：把模型返回的列表 / Python 列表写法（``['...']``）变回纯文字，
@@ -18,9 +19,16 @@ from dataclasses import dataclass, field
 
 from utility.speaking_marks import PAUSE_MARK_RE, parse_speaking_turns
 
-ACTION_BEAT_MIN_SECONDS = 0.75  # 一句短语
-ACTION_BEAT_MID_SECONDS = 1.5  # 两句短语
-ACTION_BEAT_MAX_SECONDS = 2.0  # 三句短语或更多
+# t475u: 纯动作（没有说出来的字）这一拍空多少秒。要调就改这几个数。
+ACTION_BEAT_SIMPLE_SECONDS = 1.0  # 简单动作：一句短语、≤4 个字（例「微笑拱手」）
+ACTION_BEAT_COMPOUND_SECONDS = 1.5  # 复合动作：两句短语，或一句里 ≥5 个字（几个动词，例「抬頭望向皇榜」）
+ACTION_BEAT_COMPLEX_SECONDS = 2.0  # 三句短语或更多，或 ≥16 个字
+ACTION_COMPOUND_UNITS = 5  # 一句里多少个字起算复合动作（英文一个词算两个字）
+ACTION_COMPLEX_UNITS = 16  # 多少个字起算 2 秒那一档
+ACTION_SFX_MIN_SECONDS = 1.0  # 有方括号音效（或只有音效）的停顿至少这么长
+ACTION_BEAT_MIN_SECONDS = ACTION_BEAT_SIMPLE_SECONDS  # 旧名字
+ACTION_BEAT_MID_SECONDS = ACTION_BEAT_COMPOUND_SECONDS
+ACTION_BEAT_MAX_SECONDS = ACTION_BEAT_COMPLEX_SECONDS
 ACTION_BEAT_SECONDS = ACTION_BEAT_MIN_SECONDS  # 旧名字：最短那一档
 _PHRASE_SPLIT_RE = re.compile(r"[，,、；;。！？!?]+")
 
@@ -37,7 +45,12 @@ SEPARATE_BEATS_RULE = (
     "mouth closed, no speech and no lip movement, for about the seconds given, and nobody talks over it. "
     "A section that is an action plus a sound in square brackets plays alone, and the same person's next spoken "
     "section starts only after that action and that sound have finished. "
-    "A spoken section is that person speaking with lips in sync, doing its own action (if any) while speaking."
+    "A spoken section is that person speaking with lips in sync, doing its own action (if any) while speaking. "
+    "Timing: a section that has spoken words is timed only by its words; its action is done while speaking and "
+    "adds no pause. Only a section with no spoken words (an action, with or without a sound in square brackets) is a "
+    "real pause of its own, timed by how complex the action is: about 1 s for one simple action, 1.5 s for a compound "
+    "action or several verbs, 2 s for three or more phrases; a written sound keeps the pause at least 1 s, "
+    "and that sound is clearly heard during the pause."
 )
 
 
@@ -47,6 +60,7 @@ class Beat:
     monologue: bool
     speech: str
     actions: list = field(default_factory=list)
+    sounds: list = field(default_factory=list)  # t475u: 这一段方括号里的音效（含方括号）
 
     @property
     def silent(self) -> bool:
@@ -59,7 +73,7 @@ class Beat:
     @property
     def seconds(self) -> float:
         """单独动作这一拍要多给的秒数（说话的拍按字数另算，这里是 0）。"""
-        return action_beat_seconds(self.action_text) if self.silent else 0.0
+        return action_beat_seconds(self.action_text, has_sound=bool(self.sounds)) if self.silent else 0.0
 
 
 def _units(text: str) -> int:
@@ -139,17 +153,79 @@ def _phrase_count(action: str) -> int:
     return n
 
 
-def action_beat_seconds(action: str) -> float:
-    """一段纯动作按里面有几句短语：一句 0.75 秒，两句 1.5 秒，三句或更多 2 秒。
-    方括号里的音效、感叹、咳嗽、笑声、叹气、音乐不另加秒数。"""
+def _action_units(action: str) -> int:
+    body = _SFX_RE.sub(" ", str(action or ""))
+    body = _PAREN_RE.sub(lambda m: " " + (m.group(1) or "") + " ", body)
+    return _units(body)
+
+
+def action_beat_seconds(action: str, has_sound=None) -> float:
+    """t475u: 一段纯动作（没有说出来的字）空几秒，按动作的复杂程度：
+    简单（一句短语、≤4 个字）1 秒；复合（两句短语，或一句 ≥5 个字 = 几个动词）1.5 秒；
+    三句短语或更多（或 ≥16 个字）2 秒。有方括号音效时至少 ACTION_SFX_MIN_SECONDS（1 秒）。
+    has_sound=None 时看 action 文字里有没有方括号。方括号里的字不算进动作。"""
+    if has_sound is None:
+        has_sound = bool(_SFX_RE.search(str(action or "")))
     n = _phrase_count(action)
     if n <= 0:
+        return float(ACTION_SFX_MIN_SECONDS) if has_sound else 0.0
+    u = _action_units(action)
+    if n >= 3 or u >= ACTION_COMPLEX_UNITS:
+        secs = ACTION_BEAT_COMPLEX_SECONDS
+    elif n == 2 or u >= ACTION_COMPOUND_UNITS:
+        secs = ACTION_BEAT_COMPOUND_SECONDS
+    else:
+        secs = ACTION_BEAT_SIMPLE_SECONDS
+    if has_sound:
+        secs = max(secs, ACTION_SFX_MIN_SECONDS)
+    return float(secs)
+
+
+def pause_seconds_for_tts(text: str) -> float:
+    """t475u: 一段讲话动作送 TTS 时要空几秒：有说出来的字 = 0（按说话算，动作边说边做，t476u）；
+    只有动作（可带方括号音效）= action_beat_seconds；只有方括号音效 = ACTION_SFX_MIN_SECONDS。"""
+    raw = str(text or "")
+    speech, actions = split_speech_actions(raw)
+    if speech:
         return 0.0
-    if n == 1:
-        return ACTION_BEAT_MIN_SECONDS
-    if n == 2:
-        return ACTION_BEAT_MID_SECONDS
-    return ACTION_BEAT_MAX_SECONDS
+    has_sound = bool(_SFX_RE.search(raw))
+    if actions:
+        return action_beat_seconds("，".join(actions), has_sound=has_sound)
+    return float(ACTION_SFX_MIN_SECONDS) if has_sound else 0.0
+
+
+def tts_pause_mark(seconds) -> str:
+    """Voicebox 的静音标记（必须带小数点）：1.5 → "<1.50>"。0 → ""。"""
+    try:
+        s = float(seconds or 0)
+    except (TypeError, ValueError):
+        return ""
+    return f"<{s:.2f}>" if s > 0 else ""
+
+
+def tts_texts_with_pauses(texts) -> list:
+    """t475u: 一段一段的讲话动作 → [(段序号, 送 TTS 的字)]。只有动作 / 音效的段不念，但不再丢掉：
+    换成静音标记放在下一段说话的前面（后面没有说话就接在最后一段说话后面）。没有一段说话返回 []。"""
+    out, pending = [], 0.0
+    for i, text in enumerate(texts or []):
+        spoken = strip_actions_for_tts(text)
+        if not spoken.strip():
+            pending += pause_seconds_for_tts(text)
+            continue
+        if pending > 0:
+            spoken = tts_pause_mark(pending) + spoken
+            pending = 0.0
+        out.append((i, spoken))
+    if pending > 0 and out:
+        i, last = out[-1]
+        out[-1] = (i, last + tts_pause_mark(pending))
+    return out
+
+
+def tts_turn_texts(text: str) -> list:
+    """t475u: speak_action → [(说话人, 送 TTS 的字)]（动作段 = 静音标记，见 tts_texts_with_pauses）。"""
+    turns = [t for t in parse_speaking_turns(str(text or "")) if t.text]
+    return [(turns[i].speaker, s) for i, s in tts_texts_with_pauses([t.text for t in turns])]
 
 
 _BRACKET_ACTION_RE = re.compile(r"[（(]([^（()）]*)[）)]\s*(?:\[[^\[\]]*\]\s*)+")
@@ -213,7 +289,7 @@ def speak_beats(text: str) -> list:
         speech, actions = split_speech_actions(turn.text)
         if not speech and not actions:
             continue
-        out.append(Beat(int(turn.speaker), bool(turn.monologue), speech, actions))
+        out.append(Beat(int(turn.speaker), bool(turn.monologue), speech, actions, _SFX_RE.findall(turn.text)))
     return out
 
 

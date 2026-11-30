@@ -646,6 +646,14 @@ class LayoutMixin:
             command=self.choose_clip_transcribe_scope,
         )
         self.btn_clip_transcribe.pack(side=tk.LEFT, padx=(4, 0))
+        # t470u: 音效 —— 当前场起 1–3 场的背景音效 / 配乐：Strata 分析 + 配置表 → Suno 提示（纯器乐）
+        self.btn_sfx_music = ttk.Button(
+            scene_prompt_row,
+            text="音效",
+            width=5,
+            command=self.open_sfx_music_dialog,
+        )
+        self.btn_sfx_music.pack(side=tk.LEFT, padx=(4, 0))
         ttk.Label(scene_prompt_row, text="延长").pack(side=tk.LEFT, padx=(10, 0))
         self.extension_combobox = ttk.Combobox(
             scene_prompt_row,
