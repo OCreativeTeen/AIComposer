@@ -2067,6 +2067,9 @@ class LLMApi:
                                 prompt, grok_imgs, dest_dir=file_dest_dir or "", status=_cli_set_status,
                                 resolution=str(extra_params.get("resolution") or "720p"),
                                 duration=str(extra_params.get("duration") or "10s"),  # t209u
+                                aspect=grok_cdp.aspect_for_size(  # t491u: 宽高比跟项目画面大小
+                                    str(extra_params.get("video_size") or ""),
+                                    str(extra_params.get("orientation") or "landscape")),
                             )
 
                         def _apply_file():

@@ -124,17 +124,13 @@ class VideoSpeakerOrderingTest(unittest.TestCase):
         self.assertIn("<2>(放下筷子)", result["speak_action"])
         self.assertEqual(original["speak_action"], text)
 
-    def test_video_dialog_reorders_before_strata(self):
+    def test_video_dialog_only_checks_order(self):
+        """t490u: 对调不在生视频时做（建项目 / 打开 / 切到这一场时已存进场景），生视频这里只检查。"""
         src = Path(ROOT, "gui/video_prompt_dialog.py").read_text(encoding="utf-8")
         go = src.split("    def on_go(", 1)[1].split("\n    def ", 1)[0]
-        self.assertLess(go.index("reorder_video_speakers"), go.index("refine_h3"))
+        self.assertNotIn("reorder_video_speakers", go)
+        self.assertLess(go.index("video_speaker_order_warnings"), go.index("refine_h3"))
         self.assertIn("if not performance:", go)
-        self.assertIn("scenes = [config_prompt.reorder_video_speakers(scene) for scene in scenes]", go)
-        self.assertNotIn(
-            'if use_sp and not performance and config_prompt.normalize_story_style(scene_mode) in ("story_speak", "podcast"):\n'
-            "            scenes = [config_prompt.reorder_video_speakers(scene) for scene in scenes]",
-            go,
-        )
 
 
 class StoryPerformanceVideoTest(unittest.TestCase):

@@ -193,6 +193,14 @@ def spoken_flat(text: str) -> str:
     return re.sub(r"\s+", "", speech)
 
 
+def scene_has_spoken_words(scene) -> bool:
+    """铺垫和延展的前提：这一场有说出来的话。只有动作和音效，或者没有讲话，都算没有。"""
+    if not isinstance(scene, dict):
+        return False
+    flat = spoken_flat(scene.get("speak_action") or "")
+    return bool(re.search(r"[0-9A-Za-z\u4e00-\u9fff]", flat))
+
+
 # t466u: 场扩展「细化本场」（不看图 / 只看首帧 / 看首尾帧）共用的讲话规则。
 # 以前的规则写着「不要改、不要删原来已经说出来的字」，模型就把原话照抄，只加单独动作。
 _KEEP_WORDS = "不要改、不要删原来已经说出来的字。"
@@ -218,6 +226,18 @@ REFINE_SPEECH_RULE = (
     "第一段只放一句短语的纯动作加方括号。最后一段放纯动作加方括号，可以稍长。\n"
     "方括号里是音效、语气词或音乐，不另占时间。例如 <1>(慢慢站起身，走到窗前)[衣料声]。不要用方括号写动作。\n"
     "用原来的语言来写。\n"
+)
+# 看图细化：图上的字先读出来。情节正文重写讲话；只有标题则影响很小。画面跟着动，但比讲话轻。
+IMAGE_TEXT_RULE = (
+    "先读这张图里面的字。这些字是画在图里的，不是旁边的说明，也不是现在这场已经写好的话。\n"
+    "读的时候分清两种：\n"
+    "正文：写了情节、人物、对话或事情经过。这种字对 speak_action 影响很大。"
+    "按图里写的谁、做了什么、说了什么来重写说出来的话，可以整段重做，不要只在原来的句子上添几个词。"
+    "图里的正文和原来的话冲突时，以图里的字为准。\n"
+    "只有标题、回目、题名，没有情节：影响不大。不要拿标题改成另一场戏，现有的话只略作贴合。\n"
+    "图上没有字，就只按看到的人和动作来改。\n"
+    "visual 也看这些字，但比讲话轻：正文里点到的地方、人和物件可以写进画面，不要把图上的句子抄进 visual。标题几乎不改画面。\n"
+    "说出来的仍是人物的话。不要把「图上写着」这类话念出来。\n"
 )
 
 
@@ -1051,6 +1071,8 @@ class SceneStructureMixin:
             text="头两项是在两场中间另加一场独立的新内容，第一场不能插到前面，最后一场不能插到后面。"
                  "接着两项是本场自己的延伸：前面是铺垫，后面是延展。没有说话，只有这一场的人做动作，"
                  "每个动作配音效，也可以加环境声、人物的声音或一小段音乐。不看上一场、下一场。"
+                 "前提是这一场里有说出来的话。只有动作和音效、没有说话时，这两项灰掉。"
+                 "加工本集逐场看：没有说话的场不加铺垫，也不加延展。"
                  "加在这一场不增加场次，只改讲话。"
                  "新场的首尾图：独立新场用前面那场的结束图和后面那场的起始图；铺垫和延展用这一场自己的图。"
                  "文字由本机模型写；独立新场会看那两张图。"
@@ -1065,9 +1087,13 @@ class SceneStructureMixin:
                         state=tk.NORMAL if has_prev else tk.DISABLED).pack(anchor=tk.W)
         ttk.Radiobutton(main, text="另加一场，插在这一场后面", value="after", variable=place_var,
                         state=tk.NORMAL if has_next else tk.DISABLED).pack(anchor=tk.W)
-        # 本场延伸：前面铺垫、后面延展。不依赖上一场 / 下一场，第一场、最后一场也能用。
-        ttk.Radiobutton(main, text="另加一场，本场前面铺垫", value="bridge_prev", variable=place_var).pack(anchor=tk.W)
-        ttk.Radiobutton(main, text="另加一场，本场后面延展", value="bridge_next", variable=place_var).pack(anchor=tk.W)
+        # 本场延伸：前面铺垫、后面延展。这一场要有说出来的话；只有动作和音效就灰掉。
+        can_bridge = scene_has_spoken_words(scene)
+        bridge_state = tk.NORMAL if can_bridge else tk.DISABLED
+        ttk.Radiobutton(main, text="另加一场，本场前面铺垫", value="bridge_prev", variable=place_var,
+                        state=bridge_state).pack(anchor=tk.W)
+        ttk.Radiobutton(main, text="另加一场，本场后面延展", value="bridge_next", variable=place_var,
+                        state=bridge_state).pack(anchor=tk.W)
         ttk.Radiobutton(main, text="加在这一场，承接上一场", value="here_prev", variable=place_var).pack(anchor=tk.W)
         ttk.Radiobutton(main, text="加在这一场，承接下一场", value="here_next", variable=place_var).pack(anchor=tk.W)
         ttk.Radiobutton(main, text="加在这一场，承接上一场和下一场", value="here_both", variable=place_var).pack(anchor=tk.W)
@@ -1144,11 +1170,11 @@ class SceneStructureMixin:
             elif place == "refine":
                 side = "不另加一场，不看图。主要把说话和动作写细、说得更顺。人物括号里的神情和画面跟着略改。上一场、下一场若有，会一起看。"
             elif place == "refine_first":
-                side = ("不另加一场。看首帧，把说话、动作、人物神情和画面改得跟这张图贴切。上一场、下一场若有，会一起看。"
+                side = ("不另加一场。看首帧。图里有情节文字就按那些字重写讲话；只是标题就少改。画面跟着略改。上一场、下一场若有，会一起看。"
                         if first_path else "这一场没有首帧（起始图或 Zero），不能看图细化。")
             else:
                 if first_path and last_path:
-                    side = "不另加一场。看首帧和尾帧。缺的前半段补在前面，说话、动作、人物神情和画面跟着两张图改。上一场、下一场若有，会一起看。"
+                    side = "不另加一场。看首帧和尾帧。图里有情节文字就按那些字重写讲话；只是标题就少改。缺的前半段补在前面，画面跟着略改。上一场、下一场若有，会一起看。"
                 else:
                     side = "看首尾帧需要这一场的首帧和尾帧都在。缺的那张补上再选。"
             if refine:
@@ -1205,6 +1231,9 @@ class SceneStructureMixin:
                 return
             if scope == "one" and place == "refine_ends" and not (first_path and last_path):
                 messagebox.showinfo("场扩展", "看首尾帧需要这一场的首帧和尾帧都在。缺的那张补上再试。", parent=dlg)
+                return
+            if scope == "one" and place in ("bridge_prev", "bridge_next") and not can_bridge:
+                messagebox.showinfo("场扩展", "这一场只有动作和音效，没有说出来的话，不能加铺垫或延展。", parent=dlg)
                 return
             dlg.destroy()
             if scope == "story":
@@ -1345,6 +1374,13 @@ class SceneStructureMixin:
         idx = index
         scene = self.workflow.get_scene_by_index(idx)
         if not isinstance(scene, dict):
+            return
+        if not scene_has_spoken_words(scene):
+            messagebox.showinfo(
+                "场扩展",
+                "这一场只有动作和音效，没有说出来的话，不能加铺垫或延展。",
+                parent=self.root,
+            )
             return
         fields = self._bridge_scene_fields(scene, toward_prev)
         if not fields:
@@ -1967,11 +2003,12 @@ class SceneStructureMixin:
             + task
             + "三处一起改，主要是 speak_action。\n"
             + REFINE_SPEECH_RULE  # t466u: 改写得更细腻、每句配表情、在场没话的人加话
+            + (IMAGE_TEXT_RULE if images else "")
             + "句子改得更口语、更顺、更好上口。可以补上缺的对话和动作。\n"
             "每个人物名字后面的括号是这一场的状态：表情、姿态、神情。跟着这一场改，不要换人，不要改名字和身份。"
             "返回完整 actor，顺序不变。\n"
             "visual 跟着动作和场面改：背景、光线、人和东西的状态要和讲话动作一致。返回完整 visual。\n"
-            + ("有图时以图为准，这三处都改得具体。\n" if images else "没有图，人物状态和画面只做相应的调整，不要写成只有看图才能确定的细节。\n")
+            + ("有图时以图为准。图里的正文优先改 speak_action，visual 只跟着略改。\n" if images else "没有图，人物状态和画面只做相应的调整，不要写成只有看图才能确定的细节。\n")
             + _REFINE_FORMAT_RULE + "\n" + _SECTION_RULE + "\n"  # t466u
             + "<N> 仍是人物名单里的第 N 位，从 1 数。不要新造名单里没有的人。\n"
             "只返回 JSON：{\"speak_action\": \"更顺、更细的讲话和动作\", \"actor\": \"括号已改的完整人物\", \"visual\": \"已调整的完整画面\"}。"
@@ -1981,9 +2018,9 @@ class SceneStructureMixin:
         next_scene = scenes[index + 1] if index + 1 < len(scenes) else None
         lead = ""
         if place == "refine_ends":
-            lead = "两张图在这段文字后面。先看首帧和尾帧差在哪，再看现有讲话。缺的前半段补在现有讲话前面。\n\n"
+            lead = "两张图在这段文字后面。先读图里面的字，分清是情节正文还是只有标题，再看首帧和尾帧差在哪。缺的前半段补在现有讲话前面。\n\n"
         elif place == "refine_first":
-            lead = "图在这段文字后面，是这一场的首帧。开头的动作、人物神情和画面要和这张图一致。\n\n"
+            lead = "图在这段文字后面，是这一场的首帧。先读图里面的字：是情节就按那些字重写讲话，只是标题就少改。开头的动作和人物神情要和这张图一致。\n\n"
         neighbor = ""
         if isinstance(prev_scene, dict):
             neighbor += "下面是上一场，帮助这一场往前接。不要把上一场整段重讲。\n" + self._scene_side_block(prev_scene, "上一场") + "\n\n"

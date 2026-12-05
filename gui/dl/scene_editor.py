@@ -4356,7 +4356,7 @@ class SceneEditorImpl:
                     if callable(on_save_story):
                         ttk.Frame(scene_ui["smart_slot"], width=28).pack(side=tk.LEFT)
                     if callable(on_save_story):
-                        # 第 2 行最右边：名称、保存、新建项目、打开项目。
+                        # 第 2 行最右边：名称、保存、打开项目。新建和打开已有项目都在「打开项目」那个窗口里。
                         _row2 = scene_ui.get("size_frm") or scene_ui["smart_slot"]
                         if callable(on_open_project):
                             _open_style = "StoryOpenProject.TButton"
@@ -4365,23 +4365,12 @@ class SceneEditorImpl:
                                 _row2, text="打开项目", style=_open_style, width=8, command=on_open_project,
                             )
                             scene_ui["open_project_btn"].pack(side=tk.RIGHT, padx=(0, 2))
-                        if callable(on_new_project):
-                            scene_ui["new_project_btn"] = ttk.Button(
-                                _row2, text="新建项目", width=8, command=on_new_project,
-                            )
-                            scene_ui["new_project_btn"].pack(side=tk.RIGHT, padx=(0, 4))
 
                         def refresh_project_button(_event=None):
                             button = scene_ui.get("open_project_btn")
                             if button is None:
                                 return
-                            from utility.story_projects import projects_for_story
-
-                            try:
-                                available = bool(projects_for_story(channel_path or self.channel_path, video_detail))
-                            except (OSError, ValueError):
-                                available = False
-                            button.state(["!disabled"] if available else ["disabled"])
+                            button.state(["!disabled"])
 
                         scene_ui["refresh_project_button"] = refresh_project_button
                         _size_ctx = getattr(dlg, "_summary_drop_ctx", None)

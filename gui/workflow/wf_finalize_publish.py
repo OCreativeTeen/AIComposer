@@ -278,6 +278,60 @@ class FinalizePublishMixin:
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("调整发布状态", str(exc), parent=self.root)
 
+    def _remember_previous_youtube(self, old_id: str, *, new_id: str = "") -> list:
+        """t492u: 「重新发布（保留旧视频）」上传成功后，把旧 id 追加到 previous_youtube_ids（不丢）。
+
+        配置里另记 previous_youtube_videos 明细（id / url / title / at / scheduled / replaced_at /
+        replaced_by）；列表行也写一份 previous_youtube_ids。返回新的 id 列表。"""
+        from utility.telegram_youtube_relay import AT_KEY, ID_KEY, TITLE_KEY, URL_KEY
+
+        old = str(old_id or "").strip()
+        new = str(new_id or "").strip()
+        pc = project_manager.PROJECT_CONFIG
+        if not old or not isinstance(pc, dict):
+            return []
+        hist = pc.get("previous_youtube_ids")
+        hist = [str(x).strip() for x in hist if str(x).strip()] if isinstance(hist, list) else []
+        if old == new:
+            return hist
+        try:
+            row = project_manager.load_video_detail_row_for_config(pc) or {}
+        except Exception:  # noqa: BLE001
+            row = {}
+        if isinstance(row.get("previous_youtube_ids"), list):
+            for x in row["previous_youtube_ids"]:
+                x = str(x).strip()
+                if x and x not in hist:
+                    hist.append(x)
+        if old not in hist:
+            hist.append(old)
+        pc["previous_youtube_ids"] = hist
+        details = pc.get("previous_youtube_videos")
+        details = [d for d in details if isinstance(d, dict)] if isinstance(details, list) else []
+        if not any(str(d.get("id") or "") == old for d in details):
+            same = str(row.get(ID_KEY) or "").strip() == old
+            details.append({
+                "id": old,
+                "url": (str(row.get(URL_KEY) or "") if same else "")
+                or f"https://www.youtube.com/watch?v={old}",
+                "title": str(row.get(TITLE_KEY) or "") if same else "",
+                "at": str(row.get(AT_KEY) or "") if same else "",
+                "scheduled_publish_at": str(pc.get("youtube_scheduled_publish_at") or ""),
+                "replaced_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "replaced_by": new,
+            })
+        pc["previous_youtube_videos"] = details
+        try:
+            save_project_config()
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ previous_youtube_ids 没有存进项目配置：{exc}")
+        try:
+            project_manager.save_list_row_fields_for_config(pc, {"previous_youtube_ids": list(hist)})
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ previous_youtube_ids 没有写回列表：{exc}")
+        print(f"已保留旧视频记录：{old} → previous_youtube_ids（新视频 {new or '?'}）")
+        return hist
+
     def _delete_published_youtube(self, video_id: str) -> bool:
         """t236u: 删除旧 YouTube 视频并清记录。成功 True。"""
         from gui.dl.youtube_dl import delete_youtube_video
@@ -293,7 +347,8 @@ class FinalizePublishMixin:
 
     def publish_video(self, send_telegram: bool = False):
         """t99u: 只发 YouTube,上传后立即 unlisted(不排期);send_telegram 已废弃,Telegram 请用 publish_telegram。
-        t236u: 若已发布过，可选「调整排期/隐私」或「删旧后重新上传」。"""
+        t236u: 若已发布过，可选「调整排期/隐私」或「删旧后重新上传」。
+        t492u: 也可「重新发布（保留旧视频）」：不删旧视频，传成新视频，旧 id 记进 previous_youtube_ids。"""
         if getattr(self, "_publish_upload_running", False):
             win = getattr(self, "_publish_progress_win", None)
             try:
@@ -305,6 +360,7 @@ class FinalizePublishMixin:
             return
         # t236u: 已有 YouTube 成片 → 调整排期/隐私，或删掉重传
         _existing = self._published_youtube_id()
+        _keep_old_id = ""  # t492u: 保留旧视频重新发布时的旧 id
         if _existing:
             from gui.choice_dialog import askchoice
 
@@ -313,6 +369,7 @@ class FinalizePublishMixin:
                 [
                     ("adjust", "调整排期 / 切换「不公开列出」与「定时公开」"),
                     ("republish", "重新发布（删除旧视频后重新上传）"),
+                    ("republish_keep", "重新发布（保留旧视频）"),
                 ],
                 parent=self.root,
             )
@@ -322,7 +379,18 @@ class FinalizePublishMixin:
             if _action == "adjust":
                 self._adjust_youtube_publish(_existing)
                 return
-            if _action == "republish":
+            elif _action == "republish_keep":
+                if not messagebox.askyesno(
+                    "重新发布（保留旧视频）",
+                    f"YouTube 上的旧视频会保留，不删除：\n{_existing}\n\n"
+                    "成片将作为一个新视频再上传一次（多用一次上传配额）。\n"
+                    "新视频会成为本项目当前的 YouTube 记录，旧 id 记进 previous_youtube_ids。确定吗？",
+                    parent=self.root,
+                    default=messagebox.NO,
+                ):
+                    return
+                _keep_old_id = _existing
+            elif _action == "republish":
                 if not messagebox.askyesno(
                     "重新发布",
                     f"将删除 YouTube 上的旧视频：\n{_existing}\n\n然后重新上传成片。确定吗？",
@@ -450,6 +518,8 @@ class FinalizePublishMixin:
                     parent=self.root,
                 )
                 return
+            if _keep_old_id:
+                self._remember_previous_youtube(_keep_old_id, new_id=str(up.get("video_id") or ""))
             tg_lines = workflow.finish_video_upload(
                 up, publish_at=None, telegram_title=conv, send_telegram=False
             )
@@ -1028,15 +1098,15 @@ class FinalizePublishMixin:
         scope = messagebox.askyesnocancel(
             "顶标范围",
             "请选择叠加左上角角标范围：\n\n"
-            "「是」本故事全部场景\n"
-            "「否」仅当前场景\n"
+            "「是」仅当前场景\n"
+            "「否」本故事全部场景\n"
             "「取消」不处理",
             parent=self.root,
         )
         if scope is None:
             return
 
-        target_scenes = self.workflow.scenes_in_story(current_scene) if scope else [current_scene]
+        target_scenes = [current_scene] if scope else self.workflow.scenes_in_story(current_scene)
 
         self._clip_overlay_ffmpeg_batch_async(
             target_scenes,
@@ -1069,15 +1139,15 @@ class FinalizePublishMixin:
         scope = messagebox.askyesnocancel(
             "水印范围",
             "请选择加水印范围：\n\n"
-            "「是」本故事全部场景\n"
-            "「否」仅当前场景\n"
+            "「是」仅当前场景\n"
+            "「否」本故事全部场景\n"
             "「取消」不处理",
             parent=self.root,
         )
         if scope is None:
             return
 
-        target_scenes = self.workflow.scenes_in_story(current_scene) if scope else [current_scene]
+        target_scenes = [current_scene] if scope else self.workflow.scenes_in_story(current_scene)
 
         self._clip_overlay_ffmpeg_batch_async(
             target_scenes,

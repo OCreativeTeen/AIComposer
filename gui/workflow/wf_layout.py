@@ -24,6 +24,13 @@ class LayoutMixin:
             open_youtube_download_dialog(self.root)
 
         ttk.Button(row, text="YT下载", command=_open_yt_download).pack(side=tk.RIGHT, padx=(4, 0))
+
+        def _open_sounds():
+            from gui.sound_library import open_sound_library
+
+            open_sound_library(self.root)
+
+        ttk.Button(row, text="音效管理", command=_open_sounds).pack(side=tk.RIGHT, padx=(4, 0))
         self.btn_clean = ttk.Button(row, text="清理", command=self._open_clean_menu)
         self.btn_clean.pack(side=tk.RIGHT, padx=(4, 0))
         self.btn_finalize = ttk.Button(row, text="成片", command=self._open_finalize_menu)

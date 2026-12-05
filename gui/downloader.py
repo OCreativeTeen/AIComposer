@@ -1654,6 +1654,12 @@ class MediaGUIManager:
                     project_manager.migrate_scene_actors(scenes)
                 except Exception as exc:  # noqa: BLE001
                     print(f"⚠️ actor 新写法没改：{exc}")
+                try:  # t490u: 生成场景时就把讲话第一个开口的人改成 <1>，人物名单跟着对调
+                    from utility.speaker_order import normalize_scenes
+
+                    normalize_scenes(scenes)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"⚠️ 人物对位没做：{exc}")
                 # t440u: 每一场都要有 shot（没拆过 = "1-1"，已有的不改）
                 from utility.scene_shot import ensure_scene_shots
 

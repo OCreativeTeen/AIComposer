@@ -415,6 +415,12 @@ def prepare_scenes(scenes: list, *, transcript_text: str = "", source_kind: str 
         final, _notes = align_story_speakers(final)
     except Exception as exc:  # noqa: BLE001
         log(f"⚠️ 整理场景：人物编号检查没做：{exc}")
+    try:  # t490u: 讲话第一个开口的人改成 <1>，人物名单跟着对调（存进场景，生视频时不再对调）
+        from utility.speaker_order import normalize_scenes
+
+        normalize_scenes(final, log=log)
+    except Exception as exc:  # noqa: BLE001
+        log(f"⚠️ 整理场景：人物对位没做：{exc}")
     return final, report
 
 

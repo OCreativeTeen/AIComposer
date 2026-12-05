@@ -28,9 +28,9 @@ def _load_sdp_timing():
         "math": math,
         "os": os,
         "config": SimpleNamespace(
-            MINIMAX_SIZE_6S="1312x736",
-            MINIMAX_SIZE_XLARGE="1280x704",
-            MINIMAX_SIZE_LARGE="1120x640",
+            MINIMAX_SIZE_6S="1344x768",  # t498u: 新的三档默认值（同 config.py）
+            MINIMAX_SIZE_XLARGE="1312x736",
+            MINIMAX_SIZE_LARGE="1184x672",
         ),
     }
     exec(compile(chunk, "sd_image_processor.py", "exec"), ns)
@@ -55,9 +55,9 @@ class MiniMaxFrameMathTest(unittest.TestCase):
         self.assertEqual(h3(12), 294)
         self.assertAlmostEqual(exact(12), 294 / 24)
         self.assertEqual(SDP["MINIMAX_MIN_FRAMES"], 124)
-        self.assertEqual(SDP["MINIMAX_MAX_FRAMES"], 311)
-        self.assertAlmostEqual(SDP["MINIMAX_MAX_SECONDS"], 311 / 24)
-        self.assertEqual((311 - 5) % 17, 0)
+        self.assertEqual(SDP["MINIMAX_MAX_FRAMES"], 277)  # t498u: 最长改成 277 帧（11.54 秒）
+        self.assertAlmostEqual(SDP["MINIMAX_MAX_SECONDS"], 277 / 24)
+        self.assertEqual((277 - 5) % 17, 0)
 
     def test_legal_frames_are_17n_plus_5_not_8n_plus_1(self):
         for frames in (124, 141, 158, 175, 192, 209, 226, 243, 260, 277, 294):
@@ -79,9 +79,10 @@ class MiniMaxFrameMathTest(unittest.TestCase):
         self.assertEqual(speech(0), 124)
         self.assertEqual(speech(1.0), 124)
         self.assertEqual(speech(4.9), 124)
-        self.assertEqual(speech(20.0), 311)
-        self.assertEqual(speech(12.25), 311)
-        self.assertEqual(speech(13.0), 311)
+        self.assertEqual(speech(20.0), 277)  # t498u: 最长改成 277 帧（11.54 秒）
+        self.assertEqual(speech(12.25), 277)
+        self.assertEqual(speech(13.0), 277)
+        self.assertEqual(speech(11.0), 277)  # 11*24+1 = 265 → 277
 
     def test_submit_seconds_does_not_snap_middle_to_bucket(self):
         sec = SDP["minimax_seconds_from_frames"]
@@ -92,7 +93,7 @@ class MiniMaxFrameMathTest(unittest.TestCase):
         self.assertEqual(snap(mid), 9)
         self.assertAlmostEqual(submit(f"{mid:.10g}s"), mid)
         self.assertEqual(h3(submit(f"{mid:.10g}s")), 209)
-        self.assertAlmostEqual(submit("12s"), 12.25)
+        self.assertAlmostEqual(submit("12s"), 277 / 24)  # t498u: 旧 12s（294 帧）夹到最长 277 帧
         self.assertAlmostEqual(submit("6s"), 158 / 24)
         self.assertAlmostEqual(submit("9s"), 226 / 24)
         self.assertAlmostEqual(submit("10s"), 226 / 24)
@@ -103,8 +104,8 @@ class MiniMaxFrameMathTest(unittest.TestCase):
     def test_audio_follows_same_alignment_keeps_4s_floor(self):
         audio = SDP["minimax_audio_video_seconds"]
         h3 = SDP["minimax_h3_frames"]
-        self.assertAlmostEqual(audio(0), 311 / 24)
-        self.assertAlmostEqual(audio(20), 311 / 24)
+        self.assertAlmostEqual(audio(0), 277 / 24)  # t498u: 最长改成 277 帧（11.54 秒）
+        self.assertAlmostEqual(audio(20), 277 / 24)
         self.assertEqual(h3(audio(4.0)), 107)
         self.assertGreaterEqual(audio(5.5) * 24, 107)
         self.assertEqual(h3(audio(5.5)), 141)
@@ -112,17 +113,19 @@ class MiniMaxFrameMathTest(unittest.TestCase):
 
     def test_resolution_tiers_use_actual_duration(self):
         size_for = SDP["minimax_size_for"]
+        # t498u: ≤192 帧 1344x768；209 帧 1312x736；210–277 帧 1184x672（原 1312x736 / 1280x704 / 1120x640）
         w, h, why = size_for("landscape", 6.0, False)
-        self.assertEqual((w, h), (1312, 736))
+        self.assertEqual((w, h), (1344, 768))
         self.assertIn("158", why)
         w, h, _ = size_for("landscape", 175 / 24, False)
-        self.assertEqual((w, h), (1280, 704))
+        self.assertEqual((w, h), (1344, 768))
         w, h, _ = size_for("landscape", 8.708333, False)
-        self.assertEqual((w, h), (1280, 704))
+        self.assertEqual((w, h), (1312, 736))
         w, h, _ = size_for("landscape", 12.25, False)
-        self.assertEqual((w, h), (1120, 640))
-        w, h, _ = size_for("landscape", 328 / 24, False)
-        self.assertEqual((w, h), (1120, 640))
+        self.assertEqual((w, h), (1184, 672))
+        w, h, why = size_for("landscape", 328 / 24, False)
+        self.assertEqual((w, h), (1184, 672))
+        self.assertIn("277", why)
 
 
 class MiniMaxDynamicChoiceTest(unittest.TestCase):

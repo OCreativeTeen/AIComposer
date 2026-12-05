@@ -38,7 +38,7 @@ NS = _module_fns()
 class FixedLengthLogicTest(unittest.TestCase):
     def test_choices_default_key(self):
         self.assertEqual([v for v, _l in NS["MINIMAX_FIXED_LENGTHS"]], ["6s", "9s", "12s"])
-        self.assertEqual([l for _v, l in NS["MINIMAX_FIXED_LENGTHS"]], ["6秒", "9秒", "12秒"])
+        self.assertEqual([l for _v, l in NS["MINIMAX_FIXED_LENGTHS"]], ["6秒", "9秒", "11.5秒"])  # t498u: 12s 夹到 11.54 秒
         self.assertEqual(NS["DEFAULT_MINIMAX_FIXED_LENGTH"], "6s")
         self.assertEqual(NS["MINIMAX_FIXED_LENGTH_KEY"], "minimax_fixed_duration")
         f = NS["minimax_fixed_length"]
@@ -62,7 +62,7 @@ class FixedLengthLogicTest(unittest.TestCase):
     def test_frames_for_choices(self):
         submit, h3 = SDP["minimax_submit_seconds"], SDP["minimax_h3_frames"]
         got = {v: h3(submit(v)) for v, _l in NS["MINIMAX_FIXED_LENGTHS"]}
-        self.assertEqual(got, {"6s": 158, "9s": 226, "12s": 294})
+        self.assertEqual(got, {"6s": 158, "9s": 226, "12s": 277})  # t498u: 最长 277 帧（原 294）
         for frames in got.values():
             self.assertEqual(frames % 17, 5)
 

@@ -389,7 +389,8 @@ def _fake_tk():
     tk.Text, tk.Entry = _Text, type("Entry", (_Widget,), {})
     ttk = types.ModuleType("tkinter.ttk")
     ttk.Frame = ttk.Label = type("W", (_Widget,), {})
-    ttk.Button, ttk.Combobox, ttk.Entry = _Button, _Combobox, tk.Entry
+    ttk.Button, ttk.Combobox, ttk.Entry, ttk.Radiobutton = _Button, _Combobox, tk.Entry, type("Radiobutton", (_Widget,), {})
+    ttk.Checkbutton = type("Checkbutton", (_Widget,), {})
     st = types.ModuleType("tkinter.scrolledtext")
     st.ScrolledText = _Text
     mb = types.ModuleType("tkinter.messagebox")
@@ -637,8 +638,8 @@ class DialogSmokeTest(unittest.TestCase):
 class SourceTest(unittest.TestCase):
     def test_removed_and_added(self):
         d = _src("gui/sfx_music_dialog.py")
-        for gone in ("按 −/+ 调整最后一场秒数", 'text="Strata 分析并出提示"', 'text="按分析重拼"', "mode_box", "Radiobutton",
-                     "Checkbutton", "place_row", "cov_row", "_show_lyrics", "地域 · 时代 · 舞台："):
+        for gone in ("按 −/+ 调整最后一场秒数", 'text="Strata 分析并出提示"', 'text="按分析重拼"', "mode_box",
+                     "place_row", "cov_row", "_show_lyrics", "地域 · 时代 · 舞台："):
             self.assertNotIn(gone, d)
         for frag in ('text="生成歌词"', "sm.write_lyrics(", 'ana_box.bind("<FocusOut>", _on_json_edit)',
                      "part_row.pack(side=tk.RIGHT, before=cover_lbl)", "sm.ALL_SCENES", "_labels = dict(so.FIELDS)",

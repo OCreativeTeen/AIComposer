@@ -994,6 +994,16 @@ class MagicWorkflow(EpisodeOpsMixin):
 
             if assign_scene_versions(self.scenes):
                 changed = True
+            try:  # t490u: 讲话第一个开口的人改成 <1>、人物名单跟着对调，存进场景（先备份 scenes.json）
+                from utility.speaker_order import backup_scenes_file, normalize_scenes
+
+                if normalize_scenes(self.scenes):
+                    _bak = backup_scenes_file(scenes_file)
+                    if _bak:
+                        print(f"人物对位：原 scenes.json 备份在 {_bak}")
+                    changed = True
+            except Exception as exc:  # noqa: BLE001
+                print(f"⚠️ 人物对位没做：{exc}")
             if changed:
                 self.save_scenes_to_json()
             return

@@ -129,6 +129,12 @@ class SceneDisplayMixin:
         if not scene_data:
             self._scene_form_scene = None
             return
+        try:  # t490u: 打开 / 切到这一场时整理讲话编号（第一个开口的人 = <1>，人物跟着对调），存好再显示
+            from utility.speaker_order import normalize_and_save
+
+            normalize_and_save(self.workflow, [scene_data])
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 人物对位没做：{exc}")
         self._scene_form_scene = scene_data
         self.story_style.set(config_prompt.story_style_label(config_prompt.scene_story_style(scene_data)))
 

@@ -96,6 +96,10 @@ def open_sfx_music_dialog(parent, scenes, start_index: int, *, duration_of, get_
     spec0 = cfg.music_spec(region, cfg.DEFAULT_MOOD, era, stage_region)
     kind = {"ancient": "古代", "modern": "近现代"}.get(spec0["era_kind"], "时代未选")
     dlg = tk.Toplevel(parent)
+    try:
+        dlg.withdraw()  # 先问做法；选了 Suno 才露出这个窗口
+    except (tk.TclError, AttributeError):
+        pass
     # t483u: 地域 · 时代 · 舞台和配乐表写在标题里（省一行）
     dlg.title(f"音效：第 {start_index + 1} 场起（{region or '地域未选'}·{era or '时代未选'}·{stage_txt}"
               f"｜配乐表：{cfg.REGION_LABELS.get(spec0['region'], spec0['region'])}·{kind}）")
@@ -112,7 +116,8 @@ def open_sfx_music_dialog(parent, scenes, start_index: int, *, duration_of, get_
     body.pack(fill=tk.BOTH, expand=True)
 
     state = {"plan": None, "analysis": None, "why": "", "source": "", "busy": False, "suno_busy": False,
-             "auto_prompt": "", "partial": {}, "analysis_cov": [], "lyrics": "", "ana_text": "", "cover_labels": []}
+             "auto_prompt": "", "partial": {}, "analysis_cov": [], "lyrics": "", "ana_text": "", "cover_labels": [],
+             "fade_in": 1.0, "fade_out": 1.0, "cover_locked": False}
     prev = start_scene.get(sm.SFX_META_KEY) if isinstance(start_scene.get(sm.SFX_META_KEY), dict) else {}
 
     _dur_cache = {}
@@ -301,6 +306,8 @@ def open_sfx_music_dialog(parent, scenes, start_index: int, *, duration_of, get_
             w = dlg.focus_get()
             if isinstance(w, (tk.Text, tk.Entry, ttk.Entry)) and not isinstance(w, ttk.Combobox):
                 return None  # 在 Suno 提示 / JSON 框里打字：不拦
+            if state.get("cover_locked"):
+                return "break"
             _step(delta)
             return "break"
         return handler
@@ -502,12 +509,19 @@ def open_sfx_music_dialog(parent, scenes, start_index: int, *, duration_of, get_
         _save(quiet=True)
         status.config(text=f"{why}：已写进提示并存到第 {start_index + 1} 场（提示 {len(_prompt())} 字）")
 
-    def _ask_buttons(title, text, buttons, default=None):
+    def _ask_buttons(title, text, buttons, default=None, master=None):
         """t481u: 小的模态问话框，返回点的按钮文字（关掉窗口 = None）。"""
-        win = tk.Toplevel(dlg)
+        owner = master or dlg
+        win = tk.Toplevel(owner)
         win.title(title)
-        win.transient(dlg)
-        win.resizable(False, False)
+        try:
+            win.transient(owner)  # 挂在看得见的主窗口上；挂在已藏起的 Suno 窗口上时，小窗口不出来，鼠标却被占住
+        except (tk.TclError, AttributeError):
+            pass
+        try:
+            win.resizable(False, False)
+        except (tk.TclError, AttributeError):
+            pass
         ttk.Label(win, text=text, padding=12, wraplength=420, justify=tk.LEFT).pack(anchor=tk.W)
         res = {"v": None}
         row_b = ttk.Frame(win, padding=(12, 0, 12, 12))
@@ -525,27 +539,397 @@ def open_sfx_music_dialog(parent, scenes, start_index: int, *, duration_of, get_
             if b == default:
                 btn.focus_set()
                 win.bind("<Return>", lambda _e, b=b: pick(b))
+        win.bind("<Escape>", lambda _e: win.destroy())
+        for name in ("update_idletasks", "deiconify", "lift", "focus_force"):
+            fn = getattr(win, name, None)
+            if not fn:
+                continue
+            try:
+                fn()
+            except (tk.TclError, AttributeError):
+                pass
+        mark = getattr(win, "attributes", None)
+        if mark:
+            try:
+                mark("-topmost", True)
+            except (tk.TclError, AttributeError):
+                pass
         try:
             win.grab_set()
-        except tk.TclError:
+        except (tk.TclError, AttributeError):
             pass
         dlg.wait_window(win)
         return res["v"]
+
+    def _ask_way(text, labels, default=None):
+        """上面只定覆盖和淡入淡出。点一下来源按钮是选定，双击才真正去做。"""
+        res = {"v": None, "library": False}
+        win = tk.Toplevel(parent)
+        win.title("音效")
+        try:
+            win.transient(parent)
+        except (tk.TclError, AttributeError):
+            pass
+        try:
+            win.resizable(False, False)
+        except (tk.TclError, AttributeError):
+            pass
+        try:
+            win.geometry("720x720")
+        except (tk.TclError, AttributeError):
+            pass
+        way = tk.StringVar(value="suno")
+        row_b = ttk.Frame(win, padding=(12, 12, 12, 4))
+        row_b.pack(fill=tk.X)
+        lib = {}
+        cover_btns = []
+        chosen = {"n": cover_keys[labels.index(default)] if default in labels else cover_keys[0]}
+        local_partial = dict(state.get("partial") or {})
+        fade_in_on = tk.BooleanVar(value=True)
+        fade_out_on = tk.BooleanVar(value=True)
+        fade_in_sec = {"v": 1.0}
+        fade_out_sec = {"v": 1.0}
+        len_name = tk.StringVar(value="")
+        len_val = tk.StringVar(value="")
+        fade_in_lbl = tk.StringVar(value="1 秒")
+        fade_out_lbl = tk.StringVar(value="1 秒")
+
+        def _fade_pair():
+            return (
+                float(fade_in_sec["v"] if fade_in_on.get() else 0.0),
+                float(fade_out_sec["v"] if fade_out_on.get() else 0.0),
+            )
+
+        def _stamp():
+            res["count"] = chosen["n"]
+            res["partial"] = dict(local_partial)
+            res["fade_in"], res["fade_out"] = _fade_pair()
+            res["library"] = way.get() == "lib"
+            if chosen["n"] in cover_keys:
+                res["v"] = labels[cover_keys.index(chosen["n"])]
+
+        def pick(b):
+            n = cover_keys[labels.index(b)] if b in labels else chosen["n"]
+            chosen["n"] = n
+            res["v"] = b
+            _stamp()
+            refresh_len()
+
+        def confirm_suno():
+            if way.get() == "lib":
+                heard.set("现在选定的是从库里面选。双击那个按钮，才把这条用到上面的场和秒数。")
+                return
+            _stamp()
+            res["library"] = False
+            if lib.get("ctl"):
+                lib["ctl"].disable()
+            win.destroy()
+
+        for b in labels:
+            btn = ttk.Button(row_b, text=b, command=lambda b=b: pick(b))
+            btn.pack(fill=tk.X, pady=2)
+            cover_btns.append(btn)
+            if b == default:
+                btn.focus_set()
+                win.bind("<Return>", lambda _e: confirm_suno())
+
+        gap_len = ttk.Frame(win, height=48)
+        gap_len.pack(fill=tk.X)
+        if getattr(gap_len, "pack_propagate", None):
+            gap_len.pack_propagate(False)
+        len_row = ttk.Frame(win, padding=(12, 0, 12, 0))
+        len_row.pack(fill=tk.X)
+        ttk.Label(len_row, text="长度").pack(side=tk.LEFT)
+        ttk.Label(len_row, textvariable=len_name).pack(side=tk.LEFT, padx=(8, 4))
+        len_minus = ttk.Button(len_row, text="−", width=3, command=lambda: step_len(-1))
+        len_minus.pack(side=tk.LEFT)
+        ttk.Label(len_row, textvariable=len_val).pack(side=tk.LEFT, padx=4)
+        len_plus = ttk.Button(len_row, text="+", width=3, command=lambda: step_len(1))
+        len_plus.pack(side=tk.LEFT)
+
+        fade_row = ttk.Frame(win, padding=(12, 6, 12, 0))
+        fade_row.pack(fill=tk.X)
+        ttk.Checkbutton(fade_row, text="淡入", variable=fade_in_on, command=lambda: on_fade()).pack(side=tk.LEFT)
+        fade_in_minus = ttk.Button(fade_row, text="−", width=3, command=lambda: step_fade("in", -1))
+        fade_in_minus.pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Label(fade_row, textvariable=fade_in_lbl, width=6).pack(side=tk.LEFT, padx=2)
+        fade_in_plus = ttk.Button(fade_row, text="+", width=3, command=lambda: step_fade("in", 1))
+        fade_in_plus.pack(side=tk.LEFT)
+        ttk.Checkbutton(fade_row, text="淡出", variable=fade_out_on, command=lambda: on_fade()).pack(side=tk.LEFT, padx=(16, 0))
+        fade_out_minus = ttk.Button(fade_row, text="−", width=3, command=lambda: step_fade("out", -1))
+        fade_out_minus.pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Label(fade_row, textvariable=fade_out_lbl, width=6).pack(side=tk.LEFT, padx=2)
+        fade_out_plus = ttk.Button(fade_row, text="+", width=3, command=lambda: step_fade("out", 1))
+        fade_out_plus.pack(side=tk.LEFT)
+
+        gap_cat = ttk.Frame(win, height=48)
+        gap_cat.pack(fill=tk.X)
+        if getattr(gap_cat, "pack_propagate", None):
+            gap_cat.pack_propagate(False)
+        cat = ttk.Frame(win, padding=(12, 0, 12, 0))
+        cat.pack(fill=tk.X)
+        ttk.Label(cat, text="大类").pack(side=tk.LEFT)
+        big_var = tk.StringVar()
+        small_var = tk.StringVar()
+        big_box = ttk.Combobox(cat, textvariable=big_var, state="disabled", width=16)
+        big_box.pack(side=tk.LEFT, padx=(4, 12))
+        ttk.Label(cat, text="小类").pack(side=tk.LEFT)
+        small_box = ttk.Combobox(cat, textvariable=small_var, state="disabled", width=16)
+        small_box.pack(side=tk.LEFT, padx=(4, 0))
+        now = tk.StringVar(value="大类和小类先灰着。点一下「从库里面选」才亮。")
+        heard = tk.StringVar(value="点一下选定来源。双击「Suno 生成」打开生成窗口；双击「从库里面选」把这条用到上面的场和秒数。")
+        ttk.Label(win, textvariable=now, padding=(12, 8, 12, 0), wraplength=640).pack(anchor=tk.W)
+        ttk.Label(
+            win, text="左右键换一条，并马上播放。Delete 删掉正在听的这一条，会先问一声，确认后从磁盘删掉。",
+            padding=(12, 4, 12, 0), wraplength=640,
+        ).pack(anchor=tk.W)
+        ttk.Label(win, textvariable=heard, padding=(12, 6, 12, 0), wraplength=640).pack(anchor=tk.W)
+
+        def _on(btn, on):
+            try:
+                btn.state(["!disabled"] if on else ["disabled"])
+            except (tk.TclError, AttributeError):
+                pass
+
+        def _plan_n(n):
+            return sm.plan_coverage(scenes, start_index, n, _duration, partial_seconds=local_partial.get(n))
+
+        def _tail(n):
+            if n == 1 or n == sm.ALL_SCENES:
+                return None
+            plan = _plan_n(n)
+            segs = plan.get("segments") or []
+            last = segs[-1] if segs else None
+            if last and last.get("adjustable"):
+                return plan, last
+            return None
+
+        def refresh_len():
+            n = chosen["n"]
+            hit = _tail(n)
+            if not hit:
+                plan = _plan_n(n)
+                if n == 1:
+                    len_name.set("本场")
+                    len_val.set(f"全场 {float(plan.get('total') or 0):.1f} 秒")
+                else:
+                    len_name.set("覆盖")
+                    len_val.set(sm.describe_coverage(plan))
+                _on(len_minus, False)
+                _on(len_plus, False)
+                return
+            _plan, last = hit
+            local_partial[n] = last["seconds"]
+            len_name.set(f"第 {last['index'] + 1} 场")
+            len_val.set("全场" if last.get("full") else f"前 {sm._fmt(last['seconds'])} 秒")
+            _on(len_minus, True)
+            _on(len_plus, True)
+            if n in cover_keys:
+                tail = (f"全部 {last['seconds']:.1f} 秒" if last.get("full") else f"前 {sm._fmt(last['seconds'])} 秒")
+                head = "本场 + 下一场" if n == 2 else "本场、下一场 + 第三场"
+                cover_btns[cover_keys.index(n)].config(text=head + tail)
+
+        def step_len(delta):
+            hit = _tail(chosen["n"])
+            if not hit:
+                return
+            _plan, last = hit
+            local_partial[chosen["n"]] = sm.step_partial(last["scene_seconds"], last["seconds"], delta)
+            refresh_len()
+
+        def _fade_text(value, on):
+            if not on:
+                return "关"
+            value = float(value)
+            return f"{int(value)} 秒" if abs(value - round(value)) < 0.01 else f"{value:.1f} 秒"
+
+        def on_fade():
+            _on(fade_in_minus, bool(fade_in_on.get()))
+            _on(fade_in_plus, bool(fade_in_on.get()))
+            _on(fade_out_minus, bool(fade_out_on.get()))
+            _on(fade_out_plus, bool(fade_out_on.get()))
+            fade_in_lbl.set(_fade_text(fade_in_sec["v"], fade_in_on.get()))
+            fade_out_lbl.set(_fade_text(fade_out_sec["v"], fade_out_on.get()))
+
+        def step_fade(which, delta):
+            hold = fade_in_sec if which == "in" else fade_out_sec
+            flag = fade_in_on if which == "in" else fade_out_on
+            if not flag.get():
+                return
+            hold["v"] = round(min(8.0, max(0.5, float(hold["v"]) + (0.5 if delta > 0 else -0.5))), 1)
+            on_fade()
+
+        def apply_library():
+            ctl = lib.get("ctl")
+            if not ctl:
+                heard.set("先点一下「从库里面选」，大类和小类亮了再双击。")
+                return
+            plan = _plan_n(chosen["n"])
+            fade_in, fade_out = _fade_pair()
+            ctl.use_current(plan=plan, fade_in=fade_in, fade_out=fade_out)
+
+        def paint_mode():
+            suno_btn.config(text=("● " if way.get() == "suno" else "") + "Suno 生成")
+            lib_mode_btn.config(text=("● " if way.get() == "lib" else "") + "从库里面选")
+
+        def set_mode(mode):
+            try:
+                if not win.winfo_exists():
+                    return
+            except (tk.TclError, AttributeError):
+                pass
+            way.set(mode)
+            res["library"] = mode == "lib"
+            use_lib = mode == "lib"
+            _on(stop_btn, use_lib)
+            paint_mode()
+            if use_lib:
+                if "ctl" not in lib:
+                    from gui.scene_sound_pick import LibraryBoard
+                    lib["ctl"] = LibraryBoard(
+                        win, start_scene, big_box, small_box, big_var, small_var, now, heard,
+                        media_dir=media_dir, on_saved=on_saved, audio_seconds=audio_seconds,
+                    )
+                lib["ctl"].enable()
+                heard.set("已选定从库里面选。大类和小类可以用。再双击这个按钮，就把这条用到上面的场和秒数。")
+            else:
+                if lib.get("ctl"):
+                    lib["ctl"].disable()
+                heard.set("已选定 Suno 生成。大类和小类先不用。再双击这个按钮，就按上面的长度打开生成窗口。")
+                now.set("大类和小类先灰着。")
+
+        def on_key(delta):
+            ctl = lib.get("ctl")
+            if ctl:
+                return ctl.step(delta)
+            return "break"
+
+        def on_del(_event=None):
+            ctl = lib.get("ctl")
+            if ctl:
+                return ctl.delete_current()
+            return "break"
+
+        def hook(widget):
+            widget.bind("<Left>", lambda _e: on_key(-1))
+            widget.bind("<Right>", lambda _e: on_key(1))
+            widget.bind("<Delete>", on_del)
+            kids = getattr(widget, "winfo_children", None)
+            if not kids:
+                return
+            try:
+                children = kids()
+            except (tk.TclError, AttributeError):
+                return
+            for child in children:
+                hook(child)
+
+        def close():
+            _stamp()
+            if lib.get("ctl"):
+                lib["ctl"].disable()
+            win.destroy()
+
+        gap_bar = ttk.Frame(win, height=24)
+        gap_bar.pack(fill=tk.X)
+        if getattr(gap_bar, "pack_propagate", None):
+            gap_bar.pack_propagate(False)
+        bar = ttk.Frame(win, padding=(12, 0, 12, 12))
+        bar.pack(fill=tk.X)
+        stop_btn = ttk.Button(bar, text="停止", command=lambda: lib["ctl"].stop_play() if lib.get("ctl") else None)
+        stop_btn.pack(side=tk.LEFT)
+        suno_btn = ttk.Button(bar, text="Suno 生成", command=lambda: set_mode("suno"))
+        suno_btn.pack(side=tk.LEFT, padx=(8, 0))
+        suno_btn.bind("<Double-Button-1>", lambda _e: confirm_suno())
+        lib_mode_btn = ttk.Button(bar, text="从库里面选", command=lambda: set_mode("lib"))
+        lib_mode_btn.pack(side=tk.LEFT, padx=(8, 0))
+        lib_mode_btn.bind("<Double-Button-1>", lambda _e: (set_mode("lib"), apply_library()))
+        ttk.Button(bar, text="关闭", command=close).pack(side=tk.RIGHT)
+        _on(stop_btn, False)
+        paint_mode()
+        refresh_len()
+        on_fade()
+        hook(win)
+        win.bind("<Escape>", lambda _e: close())
+        for name in ("update_idletasks", "deiconify", "lift", "focus_force"):
+            fn = getattr(win, name, None)
+            if not fn:
+                continue
+            try:
+                fn()
+            except (tk.TclError, AttributeError):
+                pass
+        mark = getattr(win, "attributes", None)
+        if mark:
+            try:
+                mark("-topmost", True)
+            except (tk.TclError, AttributeError):
+                pass
+        try:
+            win.grab_set()
+        except (tk.TclError, AttributeError):
+            pass
+        dlg.wait_window(win)
+        return res
 
     def _opening():
         """t481u: 每次打开：先问覆盖几场（默认上次的）→ 没有分析 / 分析是给别的场做的 → 自动 Strata 分析并出提示；
         同样的场已有分析 → 问要不要重新分析（沿用时确保提示不空、下拉框跟着 JSON）。"""
         try:
-            if len(cover_keys) > 1:
+            if not state.get("source_chosen"):
                 labels = [_cover_text(n) for n in cover_keys]
                 cur = count_var.get() if count_var.get() in cover_keys else cover_keys[0]
-                got = _ask_buttons("音效：覆盖", f"这次覆盖几场？（现在是「{labels[cover_keys.index(cur)]}」）", labels,
-                                   default=labels[cover_keys.index(cur)])
+                got = _ask_way(
+                    "覆盖和秒数在这个窗口定。本场默认全场；往后一场默认前几秒，用 − / + 改。\n"
+                    "淡入淡出默认开着，各 1 秒。这里定好以后，生成窗口里不能再改这段长度。\n"
+                    "从音效库挑的时候，覆盖按钮仍然可用，用在本场就按这里的长度跨场。\n\n"
+                    f"这次覆盖几场？（现在是「{labels[cover_keys.index(cur)]}」）",
+                    labels,
+                    default=labels[cover_keys.index(cur)],
+                )
+                if got.get("library"):
+                    try:
+                        dlg.destroy()
+                    except (tk.TclError, AttributeError):
+                        pass
+                    return
+                if got.get("partial"):
+                    state["partial"].update(got["partial"])
+                state["fade_in"] = float(got.get("fade_in") if got.get("fade_in") is not None else 1.0)
+                state["fade_out"] = float(got.get("fade_out") if got.get("fade_out") is not None else 1.0)
+                picked = got.get("count")
+                if picked in cover_keys and picked != count_var.get():
+                    old_total = float((state["plan"] or {}).get("total") or 0.0)
+                    count_var.set(picked)
+                    _replan()
+                    _refit_prompt(old_total)
+                elif got.get("partial"):
+                    _replan()
+                got = got.get("v")
                 if got in labels and cover_keys[labels.index(got)] != count_var.get():
                     old_total = float((state["plan"] or {}).get("total") or 0.0)
                     count_var.set(cover_keys[labels.index(got)])
                     _replan()
                     _refit_prompt(old_total)
+                state["source_chosen"] = True
+            try:
+                cover_box.config(state="disabled")
+            except (tk.TclError, AttributeError):
+                pass
+            for _w in (minus_btn, plus_btn):
+                try:
+                    _w.state(["disabled"])
+                except (tk.TclError, AttributeError):
+                    pass
+            try:
+                part_box.config(state="disabled")
+            except (tk.TclError, AttributeError):
+                pass
+            state["cover_locked"] = True
+            try:
+                dlg.deiconify()
+            except (tk.TclError, AttributeError):
+                pass
             if not state["analysis"] or sm.analysis_is_stale(state["analysis_cov"], state["plan"]):
                 why = "还没有分析" if not state["analysis"] else "已有的分析是给别的场做的"
                 _generate()
@@ -572,10 +956,13 @@ def open_sfx_music_dialog(parent, scenes, start_index: int, *, duration_of, get_
     def _record():
         if state["plan"] is None:
             _replan()
-        return sm.make_record(state["plan"], state["analysis"] or {}, _prompt(), region=region, era=era,
-                              stage=stage.get("stage") or "", source=state["source"] or "manual",
-                              analysis_coverage=state["analysis_cov"] if state["analysis"] else None,
-                              lyrics=_lyrics())
+        rec = sm.make_record(state["plan"], state["analysis"] or {}, _prompt(), region=region, era=era,
+                             stage=stage.get("stage") or "", source=state["source"] or "manual",
+                             analysis_coverage=state["analysis_cov"] if state["analysis"] else None,
+                             lyrics=_lyrics())
+        rec["fade_in"] = float(state.get("fade_in") if state.get("fade_in") is not None else 1.0)
+        rec["fade_out"] = float(state.get("fade_out") if state.get("fade_out") is not None else 1.0)
+        return rec
 
     def _save(quiet=False):
         if state["plan"] is not None:

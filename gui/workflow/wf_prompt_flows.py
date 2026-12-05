@@ -229,10 +229,17 @@ class PromptFlowsMixin:
         def build_pair() -> None:
             try:
                 start, end = default_video_range(path)
-                pair = self._build_volume_adjusted_mp4_wav_pair(path, 1.0, start=start, end=end, speed=spd)
+                _spd = spd
+                if not no_speech and _spd >= 0.999 and config_prompt.recorded_stretch_target(scene, path):
+                    # t493u: Grok / Gemini 固定长度比讲话短：按导入区间长度放慢拉到讲话长度（最多 2 倍）
+                    _spd, why = config_prompt.import_speed_for_video(scene, path, max(0.0, float(end) - float(start)))
+                    if why:
+                        print(f"🎚️ 导入速度：{why}")
+                pair = self._build_volume_adjusted_mp4_wav_pair(path, 1.0, start=start, end=end, speed=_spd)
                 err = ""
-                print(f"🎚️ 全集提交自动导入：区间 {start:.3f}–{end:.3f} 秒，速度 {spd:g}"
-                      + ("（生成时说快了，按语速档放慢）" if spd < 0.999 else "") + "，音量 1 倍"
+                print(f"🎚️ 全集提交自动导入：区间 {start:.3f}–{end:.3f} 秒，速度 {_spd:g}"
+                      + ("（生成时说快了，按语速档放慢）" if spd < 0.999 else "")
+                      + ("（固定长度比讲话短，放慢拉长）" if _spd < spd - 1e-6 else "") + "，音量 1 倍"
                       + ("；没有讲话：声音用本场原来的音频，视频变速对齐它（配声）" if no_speech else ""))
             except Exception as exc:  # noqa: BLE001
                 pair, err = None, f"裁剪失败：{exc}"

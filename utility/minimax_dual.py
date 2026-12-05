@@ -162,13 +162,13 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
     _dest = dest_dir or config.WORKING_DIR  # temp gen output goes to D:\AI_MEDIA\working, not Downloads
     _name = time.strftime("minimax_h3_%Y%m%d_%H%M%S") + "_" + key.replace("minimax_", "") + ".mp4"
     if _audio and _adur > _sdp.MINIMAX_MAX_SECONDS:
-        # 音频超过上限（12.96 秒）：同一台机器上分段依次生成、裁准、接起来、换原声，返回一个 mp4 给原来的导入
+        # 音频超过上限（11.54 秒，277 帧）：同一台机器上分段依次生成、裁准、接起来、换原声，返回一个 mp4 给原来的导入
         from utility import minimax_segments as _seg
 
         _orient = str(extra.get("orientation") or "landscape")
 
         def _one(img, p, secs, aud, last, out, st):
-            # t178u: 每段按自己的长度挑分辨率（≤ 6.583 秒 1312x736，≤ 9.417 秒 1280x704，更长 1120x640）
+            # t178u/t498u: 每段按自己的长度挑分辨率（≤ 192 帧 1344x768，209 帧 1312x736，210–277 帧 1184x672）
             sw, sh, swhy = _sdp.minimax_size_for(_orient, secs, True, secs)
             st(f"分段 {secs:.2f} 秒 → {sw}×{sh}（{swhy}）")
             return _generate_one(_sdp, img, p, secs, sw, sh, out, v, st, aud, last, refs=_refs)

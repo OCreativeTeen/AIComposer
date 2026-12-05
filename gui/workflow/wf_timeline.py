@@ -12,6 +12,35 @@ from utility.file_util import get_file_path, show_auto_close_popup
 from gui.workflow.wf_common import STANDARD_FPS
 
 
+def refit_audio_window(duration, play, keep_head, min_side: float = 0.2):
+    """播放点一侧的音频区间。(起点, 长度)。这一侧短于 min_side 就没有可配的声音。"""
+    try:
+        duration = float(duration)
+        play = float(play)
+    except (TypeError, ValueError):
+        return None
+    if duration <= min_side:
+        return None
+    play = max(0.0, min(duration, play))
+    if keep_head:
+        start, length = 0.0, play
+    else:
+        start, length = play, max(0.0, duration - play)
+    if length < min_side:
+        return None
+    return start, length
+
+
+def refit_fade_seconds(length: float) -> float:
+    """切出来的音频两头淡入淡出。太短的一段就不淡，免得把声音淡没。"""
+    try:
+        length = float(length)
+    except (TypeError, ValueError):
+        return 0.0
+    fade = min(0.35, length / 4.0)
+    return round(fade, 3) if fade >= 0.05 else 0.0
+
+
 class TimelineMixin:
     def _marker_number(self, key: str, count: int):
         pc = project_manager.PROJECT_CONFIG if isinstance(project_manager.PROJECT_CONFIG, dict) else {}
@@ -499,6 +528,24 @@ class TimelineMixin:
         if plan["play"] >= plan["duration"] - 0.08:
             drop_back.state(["disabled"])
 
+        def run_refit(keep_head: bool) -> None:
+            close()
+            self.refit_clip_to_audio_side(keep_head)
+
+        head_refit = ttk.Button(
+            dlg, text="用前面的音频配整段画面（加速，淡入）", command=lambda: run_refit(True),
+        )
+        head_refit.pack(fill=tk.X, padx=14, pady=3)
+        if refit_audio_window(plan["duration"], plan["play"], True) is None:
+            head_refit.state(["disabled"])
+
+        tail_refit = ttk.Button(
+            dlg, text="用后面的音频配整段画面（加速，淡入）", command=lambda: run_refit(False),
+        )
+        tail_refit.pack(fill=tk.X, padx=14, pady=3)
+        if refit_audio_window(plan["duration"], plan["play"], False) is None:
+            tail_refit.state(["disabled"])
+
         ttk.Button(dlg, text="取消", command=close).pack(fill=tk.X, padx=14, pady=(3, 12))
         self._place_progress_menu(dlg, click_x)
         dlg.grab_set()
@@ -901,6 +948,74 @@ class TimelineMixin:
         self.workflow.save_scenes_to_json()
         self.refresh_gui_scenes()
         show_auto_close_popup(self.root, title, "已去掉前面。" if drop_head else "已去掉后面。")
+
+    def refit_clip_to_audio_side(self, keep_head: bool) -> None:
+        """整段画面加速到所选这一侧音频的长度，再把这段音频淡入配上。画面不裁，只变速。"""
+        scene = self.workflow.get_scene_by_index(self.current_scene_index) if getattr(self, "workflow", None) else None
+        if not scene:
+            return
+        video = get_file_path(scene, "clip")
+        if not video or not os.path.isfile(video):
+            messagebox.showinfo("配画面", "这一场没有画面。", parent=self.root)
+            return
+        duration = self._clip_duration(scene)
+        play = max(0.0, min(duration, float(getattr(self, "_preview_playhead", 0) or 0)))
+        window = refit_audio_window(duration, play, keep_head)
+        title = "前面的音频" if keep_head else "后面的音频"
+        if window is None:
+            messagebox.showinfo(title, "这一侧的声音太短，配不了整段画面。", parent=self.root)
+            return
+        start, length = window
+        audio = get_file_path(scene, "clip_audio")
+        if not audio or not os.path.isfile(audio):
+            audio = video
+        fa = self.workflow.ffmpeg_audio_processor
+        fp = self.workflow.ffmpeg_processor
+        self._release_preview_lock()
+        try:
+            self.root.config(cursor="watch")
+            self.root.update_idletasks()
+        except tk.TclError:
+            pass
+        try:
+            fade = refit_fade_seconds(length)
+            if audio == video:
+                extracted = fa.extract_audio_from_video(video)
+                if not extracted or not os.path.isfile(extracted):
+                    messagebox.showinfo(title, "这一场没有声音，配不了。", parent=self.root)
+                    return
+                audio = extracted
+            new_audio = fa.audio_cut_fade(audio, start, length, fade, fade, 1.0)
+            if not new_audio or not os.path.isfile(new_audio):
+                messagebox.showerror(title, "声音没有切出来。", parent=self.root)
+                return
+            audio_len = float(fa.get_duration(new_audio) or 0.0) or length
+            sped = fp.adjust_video_to_duration(video, audio_len, when_longer="speed")
+            if not sped or not os.path.isfile(sped):
+                messagebox.showerror(title, "画面没有加速。", parent=self.root)
+                return
+            new_video = fp.add_audio_to_video(sped, new_audio, match_audio_length=True, when_longer="speed")
+        except Exception as exc:
+            messagebox.showerror(title, f"没有配上：{exc}", parent=self.root)
+            return
+        finally:
+            try:
+                self.root.config(cursor="")
+            except tk.TclError:
+                pass
+        if not new_video or not os.path.isfile(new_video):
+            messagebox.showerror(title, "没有配上。", parent=self.root)
+            return
+        self._backup_clip_to_scene_back(scene)
+        refresh_scene_media(scene, "clip", ".mp4", new_video, True)
+        refresh_scene_media(scene, "clip_audio", ".wav", new_audio, True)
+        self._retarget_spans_for_trim(play, drop_head=not keep_head)
+        self._preview_playhead = 0.0
+        self.video_pause_time = 0.0
+        self.workflow.save_scenes_to_json()
+        self.refresh_gui_scenes()
+        side = "前面" if keep_head else "后面"
+        show_auto_close_popup(self.root, title, f"已用{side}的音频配上整段画面。画面按这段声音加速，声音已淡入。")
 
     def _save_speech_spans(self) -> None:
         scene = self.workflow.get_scene_by_index(self.current_scene_index) if getattr(self, "workflow", None) else None

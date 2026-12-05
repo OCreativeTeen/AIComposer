@@ -59,6 +59,10 @@ class DialogOptionsTest(unittest.TestCase):
         src = _src(STRUCT)
         self.assertIn('text="另加一场，本场前面铺垫", value="bridge_prev"', src)
         self.assertIn('text="另加一场，本场后面延展", value="bridge_next"', src)
+        self.assertIn("can_bridge = scene_has_spoken_words(scene)", src)
+        self.assertEqual(src.count("state=bridge_state"), 2)
+        self.assertIn("只有动作和音效、没有说话时，这两项灰掉", src)
+        self.assertIn("没有说话的场不加铺垫，也不加延展", src)
         self.assertIn("originals = story[start:]", src)  # 加工本集只走点下去时已有的场
         self.assertIn("self._scene_index_of(scene_obj)", src)  # 新插入的场不在这份名单里
         self.assertNotIn("另加一场只加工这一场", src)
@@ -147,6 +151,7 @@ class InsertBridgeTest(unittest.TestCase):
         msgs, pops = [], []
         ns = {"copy": copy, "messagebox": SimpleNamespace(showinfo=lambda *a, **k: msgs.append(a[1])),
               "show_auto_close_popup": lambda *a, **k: pops.append(a[2])}
+        ns["scene_has_spoken_words"] = _scene_has_spoken_words()
         fn = _func(STRUCT, "_insert_bridge_scene", ns)
         wf = _WF(scenes)
         enhanced = []
@@ -222,6 +227,38 @@ class InsertBridgeTest(unittest.TestCase):
         self.assertEqual(msgs, [])
         self.assertEqual(len(scenes), 4)
         self.assertEqual(scenes[3][sc.BRIDGE_KEY], "next")
+
+    def test_action_only_scene_is_not_extended(self):
+        scenes = [{"id": 1, "speak_action": "<1>(低头理了理皂靴)[衣料摩擦声]"}]
+        wf, _me, msgs, pops, _sc = self._run(scenes, 0, True)
+        self.assertEqual(len(scenes), 1)
+        self.assertEqual(wf.calls, [])
+        self.assertEqual(wf.saved, 0)
+        self.assertEqual(pops, [])
+        self.assertTrue(msgs)
+        self.assertIn("没有说出来的话", msgs[0])
+
+
+def _scene_has_spoken_words():
+    import config_prompt
+    import re
+
+    mark = re.compile(r"[<＜]\s*\d+(?:\.\d+)?\s*s?\s*[>＞]")
+    ns = {"config_prompt": config_prompt, "re": re, "_SPEAK_MARK_RE": mark}
+    _func(STRUCT, "spoken_flat", ns)
+    return _func(STRUCT, "scene_has_spoken_words", ns)
+
+
+class SpokenGateTest(unittest.TestCase):
+    def test_speech_allows_action_and_sound_does_not(self):
+        has = _scene_has_spoken_words()
+        self.assertTrue(has({"speak_action": "<1>(点头)这事不能再拖了。"}))
+        self.assertTrue(has({"speak_action": "<1>(低头)[衣料声]<1>当年一介寒儒。"}))
+        self.assertFalse(has({"speak_action": "<1>(低头理了理皂靴)[衣料摩擦声]"}))
+        self.assertFalse(has({"speak_action": "<1>(望向门外)[一小段丝竹]"}))
+        self.assertFalse(has({"speak_action": ""}))
+        self.assertFalse(has({}))
+        self.assertFalse(has(None))
 
 
 class BridgeMediaCopyTest(unittest.TestCase):

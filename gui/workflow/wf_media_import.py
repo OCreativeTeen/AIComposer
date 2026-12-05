@@ -947,11 +947,30 @@ class MediaImportMixin:
         show_auto_close_popup(self.root, "导入音频", "已存进项目音频：" + "、".join(saved))
 
     def _recorded_speed_for_file(self, path: str):
-        """t151u: 当前场生成时记下的语速档（说快了），导入这个文件时预选同一档速度放慢还原。"""
+        """t151u: 当前场生成时记下的语速档（说快了），导入这个文件时预选同一档速度放慢还原。
+        t493u: Grok / Gemini 固定长度比讲话短 → 预选放慢到讲话长度的速度（最多 2 倍）。"""
         import config_prompt
 
         scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
-        return config_prompt.recorded_speech_speed(scene, path)
+        if not config_prompt.recorded_stretch_target(scene, path):
+            return config_prompt.recorded_speech_speed(scene, path)
+        try:  # t494u: 和导入窗口刚打开时的区间一样（终点吸到最后一帧起点），输出 = 区间 / 速度 ≈ 讲话长度
+            from gui.mp4_pick_preview_dialog import default_video_range
+
+            start, end = default_video_range(path)
+            secs = max(0.0, float(end) - float(start))
+        except Exception:  # noqa: BLE001
+            secs = 0.0
+        try:
+            if secs <= 0:
+                secs = float(self.workflow.ffmpeg_processor.get_duration(path) or 0.0)
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 读不出视频长度，不拉长：{exc}")
+            return config_prompt.recorded_speech_speed(scene, path)
+        spd, why = config_prompt.import_speed_for_video(scene, path, secs)
+        if why:
+            print(f"🎚️ 导入视频 {os.path.basename(path)}：{why}")
+        return spd
 
     def _edit_current_scene_clip(self) -> None:
         scene = self.workflow.get_scene_by_index(self.current_scene_index)

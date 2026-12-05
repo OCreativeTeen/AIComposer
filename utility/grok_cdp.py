@@ -167,11 +167,14 @@ IMAGINE_SUBMIT_ENABLE_S = 30  # t117u: wait this long for a disabled send arrow 
 #   "描述你的编辑内容，输入 @ 引用图片"
 # - submit: the round arrow button right of the editor; on a post page aria-label="编辑"
 #   (disabled while the editor is empty). Other builds: Submit / 提交 / Send / 发送.
-# - finished post: URL /imagine/post/<id>; canvas <img> inside [data-testid="drop-ui"]
-# - left filmstrip: button[aria-label="Thumbnail N"] (N=1 is the input; the highest N is
-#   the newest generation). Focus stays on Thumbnail 1 after generate until clicked.
+# - finished post: URL /imagine/post/<id>
+# - older UI: canvas <img> inside [data-testid="drop-ui"]; action row 复制图像 + 下载
+# - Dec 2026 UI: no drop-ui, no Thumbnail buttons, no 复制图像. The finished picture is
+#   the largest visible <img> whose src contains /generated/<uuid>/image.jpg.
+#   Side buttons are Download All / Regenerate / Share, not the old action row.
+# - left filmstrip (older UI): button[aria-label="Thumbnail N"] (N=1 is the input; the
+#   highest N is the newest generation). Focus stays on Thumbnail 1 until clicked.
 # - focused NEW result src: .../generated/<uuid>/image.jpg (not .../<postId>/content)
-# - action row: 赞 / 踩 / 点赞 / 在 X 上发布 / 复制图像 / 下载 / 更多选项
 IMAGINE_SUBMIT_LABELS = ("编辑", "Edit", "Submit", "提交", "Send", "发送", "生成", "Generate", "生成视频", "Generate video")
 
 # Video mode (read-only DOM check, Oct 2026), all next to the composer:
@@ -188,21 +191,41 @@ IMAGINE_VIDEO_ICON_ARIA_LABELS = ("video", "Video", "视频", "影片", "Create 
 IMAGINE_VIDEO_ICON_SVG_IDS = ("lucide-video", "heroicon-video", "video-camera", "videocam", "video")
 IMAGINE_VIDEO_RES_LABELS = ("视频分辨率", "Video resolution", "Resolution")
 IMAGINE_VIDEO_DUR_LABELS = ("视频时长", "Video duration", "Duration")
+# t491u: 宽高比按钮在 720p / 10s 右边，文字是当前比例（例如「2:3」，前面一个比例图标），点开才有比例菜单。
+# 先按 aria-label 找（宽高比 / Aspect ratio …，可能带当前值），找不到就找文字只有「数字:数字」的菜单按钮。
+IMAGINE_VIDEO_ASPECT_LABELS = ("宽高比", "画面比例", "比例", "Aspect ratio", "Aspect Ratio", "aspect ratio", "Aspect")
+_RATIO_RE = re.compile(r"(?<!\d)(\d{1,2})\s*[:：]\s*(\d{1,2})(?!\d)")
 IMAGINE_VIDEO_TIMEOUT_S = 15 * 60
 
 IMAGINE_VIDEO_STATE_JS = """() => {
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  const drop = document.querySelector('[data-testid="drop-ui"]') || document.body;
-  const vids = [...drop.querySelectorAll('video')].filter(vis).sort((a, b) => {
+  const drop = document.querySelector('[data-testid="drop-ui"]');
+  const root = drop || document;
+  // Dec 2026 post page has no drop-ui. The finished clip is a <video> whose src is
+  // .../generated/<id>/generated_video.mp4. A second empty <video> can be the same size.
+  const vids = [...root.querySelectorAll('video')].filter((node) => {
+    const r = node.getBoundingClientRect();
+    const s = node.currentSrc || node.src || '';
+    return (r.width > 40 && r.height > 40) || /generated_video|\\.mp4/.test(s);
+  }).sort((a, b) => {
     const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-    return rb.width * rb.height - ra.width * ra.height;
+    const ag = /generated_video/.test(a.currentSrc || a.src || '') ? 1 : 0;
+    const bg = /generated_video/.test(b.currentSrc || b.src || '') ? 1 : 0;
+    return (bg - ag) || (rb.width * rb.height - ra.width * ra.height);
   });
   const v = vids[0] || null;
   let src = v ? (v.currentSrc || v.src || '') : '';
   if (v && !src) { const s = v.querySelector('source'); src = s ? (s.src || '') : ''; }
   const m = location.pathname.match(/\\/imagine\\/post\\/([^/?#]+)/);
-  const progress = [...drop.querySelectorAll('[role="progressbar"], [aria-busy="true"], [class*="shimmer"], [class*="animate-pulse"], [class*="animate-spin"]')].some(vis)
-    || /正在生成|生成中|Generating|\\b\\d{1,2}%/i.test(drop.innerText || '');
+  // Do not scan the whole page. The prompt stays in the composer and often contains
+  // "5%" or "Generating", which used to keep progress true after the video was done.
+  const composer = document.querySelector('[data-testid="chat-input"]');
+  const inComposer = (el) => !!(composer && el && composer.contains(el));
+  const player = (v && v.parentElement) || drop;
+  const spin = !!(player && [...player.querySelectorAll('[role="progressbar"], [aria-busy="true"], [class*="shimmer"], [class*="animate-pulse"], [class*="animate-spin"]')].some((el) => vis(el) && !inComposer(el)));
+  let text = player ? (player.innerText || '') : '';
+  if (composer && player && player.contains(composer)) text = text.replace(composer.innerText || '', '');
+  const progress = spin || /正在生成|生成中|Generating|\\b\\d{1,2}%/i.test(text);
   const thumbs = [...document.querySelectorAll('button[aria-label^="Thumbnail"]')].filter(vis).length;
   const dl = [...document.querySelectorAll('button')].some((b) => vis(b) && ['下载', 'Download'].includes((b.getAttribute('aria-label') || '').trim()));
   return {url: location.href, postId: m ? m[1] : '', src, ready: !!(v && (v.readyState >= 2 || v.duration > 0) && !v.error),
@@ -283,17 +306,25 @@ IMAGINE_STATE_JS = """(args) => {
   const postId = m ? m[1] : '';
   const drop = document.querySelector('[data-testid="drop-ui"]');
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const byArea = (a, b) => {
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    return rb.width * rb.height - ra.width * ra.height;
+  };
   let img = null;
   if (drop) {
-    img = [...drop.querySelectorAll('img')].filter(vis).sort((a, b) => {
-      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-      return rb.width * rb.height - ra.width * ra.height;
-    })[0] || null;
+    img = [...drop.querySelectorAll('img')].filter(vis).sort(byArea)[0] || null;
+  }
+  // Dec 2026 post page has no drop-ui. Take the largest visible /generated/ image.
+  // Do not fall back to any other img: sidebar avatars are also <img>.
+  if (!img) {
+    img = [...document.querySelectorAll('img')].filter((im) => vis(im) && /\\/generated\\//.test(im.currentSrc || im.src || '')).sort(byArea)[0] || null;
   }
   const src = img ? (img.currentSrc || img.src || '') : '';
-  const area = drop || document.body;
-  const progress = [...area.querySelectorAll('[role="progressbar"], [aria-busy="true"], [class*="shimmer"], [class*="animate-pulse"], [class*="animate-spin"]')].some(vis)
-    || /正在生成|生成中|Generating|\\b\\d{1,2}%/i.test((drop && drop.innerText) || '');
+  const area = drop || (img && img.parentElement) || null;
+  const progress = !!(area && (
+    [...area.querySelectorAll('[role="progressbar"], [aria-busy="true"], [class*="shimmer"], [class*="animate-pulse"], [class*="animate-spin"]')].some(vis)
+    || /正在生成|生成中|Generating|\\b\\d{1,2}%/i.test(area.innerText || '')
+  ));
   const btn = (labels) => [...document.querySelectorAll('button')].find((b) => vis(b) && labels.includes((b.getAttribute('aria-label') || '').trim()));
   const copyBtn = btn(copyLabels), dlBtn = btn(downloadLabels);
   const rowOk = !!(copyBtn && dlBtn && copyBtn.parentElement === dlBtn.parentElement);
@@ -903,12 +934,30 @@ def _imagine_submit(page, status: Status) -> None:
     raise RuntimeError("点了提交，但 15 秒内没看到开始生成（提示词还在输入框里）")
 
 
-def _imagine_wait_done(page, old_srcs: set, status: Status, timeout_s: float = IMAGINE_DONE_TIMEOUT_S, *, min_thumbs: int = 0) -> dict:
-    """Done when generation finished: no progress, action row present, and either a new filmstrip
-    thumbnail appeared or the canvas shows a /generated/ image that was not there before submit.
+def _imagine_result_ready(st: dict, old_srcs: set, min_thumbs: int = 0) -> bool:
+    """True when the Imagine page is showing a finished new picture.
 
-    Note: after generate, focus often stays on Thumbnail 1 (the input). Its canvas src is
-    ``.../<postId>/content``, which is NOT the new result — do not treat that as ready.
+    Older UI still needs the 复制图像 + 下载 row, plus a new thumbnail or a new
+    ``/generated/`` src. The input canvas (``.../<postId>/content``) is not ready.
+
+    Newer UI (Dec 2026) has no drop-ui, no Thumbnail buttons, and no that row.
+    A fully loaded ``/generated/`` image that was not on the page before submit
+    is enough. A progress spinner on that image still means not done.
+    """
+    src = st.get("src") or ""
+    thumbs_ready = (st.get("thumbCount") or 0) > max(min_thumbs, 1)
+    gen_src = bool(src) and "/generated/" in src and src not in old_srcs and (st.get("nw") or 0) > 0
+    if st.get("progress"):
+        return False
+    if gen_src and st.get("complete"):
+        return True
+    return bool(st.get("actionRow") and st.get("complete") and (thumbs_ready or gen_src))
+
+
+def _imagine_wait_done(page, old_srcs: set, status: Status, timeout_s: float = IMAGINE_DONE_TIMEOUT_S, *, min_thumbs: int = 0) -> dict:
+    """Wait until :func:`_imagine_result_ready` stays true for two polls.
+
+    The input image is excluded via ``old_srcs``.
     """
     _say(status, "等待生成图片 …")
     started = time.monotonic()
@@ -917,15 +966,7 @@ def _imagine_wait_done(page, old_srcs: set, status: Status, timeout_s: float = I
     while time.monotonic() - started < timeout_s:
         st = _imagine_state(page)
         last = st
-        src = st.get("src") or ""
-        thumbs_ready = (st.get("thumbCount") or 0) > max(min_thumbs, 1)
-        gen_ready = bool(src) and "/generated/" in src and src not in old_srcs and (st.get("nw") or 0) > 0
-        ready = (
-            st.get("actionRow")
-            and not st.get("progress")
-            and st.get("complete")
-            and (thumbs_ready or gen_ready)
-        )
+        ready = _imagine_result_ready(st, old_srcs, min_thumbs)
         stable = stable + 1 if ready else 0
         if stable >= 2:
             return st
@@ -1556,7 +1597,148 @@ def _click_video_mode_button_scoped(page) -> bool:
         return False
 
 
-def _set_video_mode(page, resolution: str, duration: str, status: Status = None) -> None:
+def aspect_for_size(size: str = "", orientation: str = "") -> str:
+    """t491u: 项目画面大小 → Grok Imagine 要选的比例。1920x1080 → 16:9，1080x1920 → 9:16，其他按宽高约分
+    （选的时候再取页面上最接近的一项）。没有大小时按方向：portrait → 9:16，其他 → 16:9。"""
+    m = re.match(r"^\s*(\d+)\s*[x×X*]\s*(\d+)\s*$", str(size or ""))
+    if m and int(m.group(1)) > 0 and int(m.group(2)) > 0:
+        import math
+
+        w, h = int(m.group(1)), int(m.group(2))
+        g = math.gcd(w, h)
+        return f"{w // g}:{h // g}"
+    return "9:16" if str(orientation or "").strip().lower() == "portrait" else "16:9"
+
+
+def _ratio_of(text: str):
+    """'▯ 2:3' → (2, 3)；没有比例返回 None。"""
+    m = _RATIO_RE.search(str(text or ""))
+    return (int(m.group(1)), int(m.group(2))) if m and int(m.group(1)) and int(m.group(2)) else None
+
+
+def _ratio_text(r) -> str:
+    return f"{r[0]}:{r[1]}" if r else ""
+
+
+def nearest_aspect(target: str, options) -> str:
+    """t491u: 在页面给的比例里取和 target 最接近的（按 log(宽/高) 比较）；一样就是它。没有可选项返回 ''。"""
+    import math
+
+    t = _ratio_of(target)
+    opts = [o for o in (_ratio_of(x) for x in options or []) if o]
+    if not t or not opts:
+        return ""
+    want = math.log(t[0] / t[1])
+    best = min(opts, key=lambda o: (abs(math.log(o[0] / o[1]) - want), o))
+    return _ratio_text(best)
+
+
+def _aspect_button(page):
+    """宽高比菜单按钮：先 aria-label，再「文字只有 数字:数字」的菜单按钮。找不到返回 None。"""
+    def _visible(loc) -> bool:
+        try:
+            return bool(loc.is_visible())
+        except Exception:
+            return False
+
+    for lab in IMAGINE_VIDEO_ASPECT_LABELS:
+        for sel in (f'button[aria-label="{lab}"]', f'button[aria-label^="{lab}"]'):
+            try:
+                loc = page.locator(sel)
+                n = loc.count()
+            except Exception:
+                continue
+            for i in range(n):
+                if _visible(loc.nth(i)):
+                    return loc.nth(i)
+    for sel in ('button[aria-haspopup="menu"]', 'button'):
+        try:
+            loc = page.locator(sel)
+            n = loc.count()
+        except Exception:
+            continue
+        for i in range(n):
+            b = loc.nth(i)
+            try:
+                txt = (b.inner_text() or "").strip()
+            except Exception:
+                continue
+            if _visible(b) and _ratio_of(txt) and re.fullmatch(r"[^\w]*\d{1,2}\s*[:：]\s*\d{1,2}", txt):
+                return b
+    return None
+
+
+def _aspect_of_button(btn) -> str:
+    for get in (lambda: btn.inner_text(), lambda: btn.get_attribute("aria-label")):
+        try:
+            r = _ratio_of(get() or "")
+        except Exception:
+            r = None
+        if r:
+            return _ratio_text(r)
+    return ""
+
+
+def _set_aspect(page, aspect: str, status: Status = None) -> bool:
+    """t491u: 点宽高比按钮，在弹出的菜单里选 aspect（页面上没有就选最接近的），再读回按钮确认。
+    已经是这个比例就不点。找不到按钮 / 选不上只写警告，不让生成失败。返回是否确认是想要的比例。"""
+    if not _ratio_of(aspect):
+        return False
+    btn = _aspect_button(page)
+    if btn is None:
+        _say(status, f"⚠ 没找到 Grok 视频的宽高比按钮，比例按页面当前的继续（想要 {aspect}）")
+        return False
+    cur = _aspect_of_button(btn)
+    if cur == _ratio_text(_ratio_of(aspect)):
+        _say(status, f"宽高比已是 {cur}")
+        return True
+    try:
+        btn.click(timeout=5000)
+        time.sleep(0.5)
+        items = page.locator('[role="menuitemradio"], [role="menuitem"], [role="option"]')
+        found = []
+        for i in range(items.count()):
+            it = items.nth(i)
+            try:
+                if not it.is_visible():
+                    continue
+                r = _ratio_of(it.inner_text() or "") or _ratio_of(it.get_attribute("aria-label") or "")
+            except Exception:
+                continue
+            if r:
+                found.append((_ratio_text(r), it))
+        pick = nearest_aspect(aspect, [t for t, _it in found])
+        if not pick:
+            page.keyboard.press("Escape")
+            _say(status, f"⚠ Grok 宽高比菜单里没有比例选项，按页面当前的 {cur or '?'} 继续（想要 {aspect}）")
+            return False
+        if pick == cur:
+            page.keyboard.press("Escape")
+            _say(status, f"⚠ Grok 没有 {aspect}，最接近的就是当前的 {cur}")
+            return False
+        dict(found)[pick].click(timeout=5000)
+        time.sleep(0.4)
+        now = _aspect_of_button(_aspect_button(page) or btn)
+        if now != pick:
+            try:
+                page.keyboard.press("Escape")
+            except Exception:
+                pass
+            _say(status, f"⚠ Grok 宽高比没设上：想要 {pick}，按钮现在是 {now or '?'}")
+            return False
+        _say(status, f"宽高比：{cur or '?'} → {now}" + ("" if pick == _ratio_text(_ratio_of(aspect)) else f"（没有 {aspect}，取最接近的）"))
+        return pick == _ratio_text(_ratio_of(aspect))
+    except Exception as exc:  # noqa: BLE001
+        print(f"[grok_cdp] aspect {aspect} failed: {exc}")
+        try:
+            page.keyboard.press("Escape")
+        except Exception:
+            pass
+        _say(status, f"⚠ Grok 宽高比没设上（{exc}），按页面当前的继续")
+        return False
+
+
+def _set_video_mode(page, resolution: str, duration: str, status: Status = None, aspect: str = "") -> None:
     """t251u: Robust video mode selection with strict scoping and verification."""
     # Check if already in verified video mode
     if _video_mode_verified(page):
@@ -1577,7 +1759,9 @@ def _set_video_mode(page, resolution: str, duration: str, status: Status = None)
         raise RuntimeError(f"没能把视频分辨率设成 {resolution}")
     if not _menu_pick(page, IMAGINE_VIDEO_DUR_LABELS, duration, status):
         raise RuntimeError(f"没能把视频时长设成 {duration}")
-    _say(status, f"视频模式：{resolution} · {duration}")
+    if aspect:  # t491u: 宽高比跟项目画面大小（找不到只警告）
+        _set_aspect(page, aspect, status)
+    _say(status, f"视频模式：{resolution} · {duration}" + (f" · {aspect}" if aspect else ""))
 
 
 def _video_state(page) -> dict:
@@ -1588,8 +1772,25 @@ def _video_state(page) -> dict:
         return {}
 
 
+def _video_result_ready(st: dict, before: dict) -> bool:
+    """True when the Imagine page has a new playable video.
+
+    A finished ``generated_video.mp4`` counts even if the page text still matches
+    the old progress check. That check used to read the whole page, so "5%" inside
+    the prompt kept the wait going after the video could already be downloaded.
+    """
+    src = st.get("src") or ""
+    old = (before or {}).get("src") or ""
+    playable = bool(src) and src != old and st.get("ready") and (st.get("duration") or 0) > 1 and (st.get("vw") or 0) > 0
+    if not playable:
+        return False
+    if not st.get("progress"):
+        return True
+    return "/generated/" in src and "generated_video" in src
+
+
 def _wait_video_done(page, before: dict, status: Status, timeout_s: float = IMAGINE_VIDEO_TIMEOUT_S) -> dict:
-    """Done = new post / new thumbnail, newest thumbnail focused, a playable <video> with a new src, no progress."""
+    """Done when :func:`_video_result_ready` stays true for two polls."""
     _say(status, "等待生成视频（可能要几分钟）…")
     started = time.monotonic()
     stable = 0
@@ -1611,7 +1812,7 @@ def _wait_video_done(page, before: dict, status: Status, timeout_s: float = IMAG
             time.sleep(1.0)
             st = _video_state(page)
             last = st
-        ready = bool(st.get("src")) and st.get("src") != old_src and st.get("ready") and not st.get("progress")
+        ready = _video_result_ready(st, before)
         stable = stable + 1 if ready else 0
         if stable >= 2:
             return st
@@ -1671,8 +1872,9 @@ def _save_video(page, st: dict, dest_dir: str, status: Status = None) -> str:
 
 
 def run_imagine_video(prompt: str, dest_dir: str, status: Status = None, *,
-                      resolution: str = "720p", duration: str = "10s") -> str:
-    """Prepared Imagine tab (image attached): prompt, 视频 mode 720p/15s, submit, wait, save mp4 → path."""
+                      resolution: str = "720p", duration: str = "10s", aspect: str = "") -> str:
+    """Prepared Imagine tab (image attached): prompt, 视频 mode 720p/15s, submit, wait, save mp4 → path.
+    t491u: aspect = 宽高比（例如 16:9），'' = 不改页面上的。"""
     try:  # t244: 最重要的禁字幕行必须是第一行（发送前最后一道保障）
         from config_prompt import ensure_video_no_subtitle_first_line
         prompt = ensure_video_no_subtitle_first_line(prompt)
@@ -1695,7 +1897,7 @@ def run_imagine_video(prompt: str, dest_dir: str, status: Status = None, *,
         if page is None:
             raise RuntimeError("没找到已贴好图片的 Grok Imagine 标签")
         page.bring_to_front()
-        _set_video_mode(page, resolution, duration, status)
+        _set_video_mode(page, resolution, duration, status, aspect=aspect)
         _say(status, "粘贴提示词 …")
         bt._grok_paste_prompt_cdp(page, prompt, append=True)
         before = _video_state(page)
@@ -1707,8 +1909,9 @@ def run_imagine_video(prompt: str, dest_dir: str, status: Status = None, *,
 
 
 def make_video(prompt: str, image_path: str, dest_dir: str, status: Status = None, *,
-               resolution: str = "720p", duration: str = "10s") -> str:
-    """Grok Imagine image→video: attach ``image_path`` + ``prompt``; returns the saved mp4 path."""
+               resolution: str = "720p", duration: str = "10s", aspect: str = "16:9") -> str:
+    """Grok Imagine image→video: attach ``image_path`` + ``prompt``; returns the saved mp4 path.
+    t491u: ``aspect`` = 项目画面比例（aspect_for_size），'' = 不改页面上的。"""
     try:  # t244: 最重要的禁字幕行必须是第一行（发送前最后一道保障）
         from config_prompt import ensure_video_no_subtitle_first_line
         prompt = ensure_video_no_subtitle_first_line(prompt)
@@ -1716,7 +1919,7 @@ def make_video(prompt: str, image_path: str, dest_dir: str, status: Status = Non
         print(f"[Grok Video] 禁字幕第一行注入跳过：{_e}")
     prompt = _to_simplified(prompt)  # t210u: 送出前转简体
     prepare_imagine(image_path, status)
-    return run_imagine_video(prompt, dest_dir, status, resolution=resolution, duration=duration)
+    return run_imagine_video(prompt, dest_dir, status, resolution=resolution, duration=duration, aspect=aspect)
 
 
 def make_image(prompt: str, image_path, status: Status = None):

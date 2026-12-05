@@ -113,6 +113,7 @@ class AutoImportTest(unittest.TestCase):
             recorded_no_speech=CPNS["recorded_no_speech"],
             recorded_speech_speed=lambda sc, p: (rec or {}).get("speed"),
             attach_video_prompt_file=lambda sc, p: None,
+            recorded_stretch_target=lambda sc, p: 0.0,  # t493u: 这里的记录没有固定长度拉长
         )
         fake_dlg = types.ModuleType("gui.mp4_pick_preview_dialog")
         fake_dlg.default_video_range = lambda p: (0.0, 6.5)

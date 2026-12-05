@@ -222,8 +222,9 @@ def ask_video_submit_confirm(
 
 
 # t418u: MiniMax 没有讲话（勾了「讲话当故事内容」，或「讲话」没勾）时长度不能自动，要从 6 / 9 / 12 秒里选。
-# 帧数沿用 sd_image_processor.minimax_submit_seconds（24fps、17n+5 帧）：6秒=158帧，9秒=226帧，12秒=294帧。
-MINIMAX_FIXED_LENGTHS = (("6s", "6秒"), ("9s", "9秒"), ("12s", "12秒"))
+# 帧数沿用 sd_image_processor.minimax_submit_seconds（24fps、17n+5 帧）：6秒=158帧，9秒=226帧，
+# t498u: 「12s」夹到最长 277 帧 = 11.54 秒（存的值仍是 12s，按钮写 11.5秒）。
+MINIMAX_FIXED_LENGTHS = (("6s", "6秒"), ("9s", "9秒"), ("12s", "11.5秒"))
 DEFAULT_MINIMAX_FIXED_LENGTH = "6s"
 MINIMAX_FIXED_LENGTH_KEY = "minimax_fixed_duration"
 
@@ -611,16 +612,12 @@ def open_video_prompt_dialog(
             story_on = story_on or not performance_host
             use_sp = not story_on
             fyi_only = False
-        # 生视频、进 Strata 之前用程序对位：讲话或动作里第一个人永远是 <1>，人物名单跟着对调。
-        # 只改这一次生成用的副本，不写回这场。Strata 之后只把提示词写顺。
+        # t490u: 对位（第一个开口的人 = <1>，人物名单跟着对调）不在生视频时做了：建项目 / 打开项目 /
+        # 切到这一场时程序已经存进场景（utility/speaker_order.py）。这里只检查，不改编号。
         record_scenes = scenes
         if not performance:
-            scenes = [config_prompt.reorder_video_speakers(scene) for scene in scenes]
-            if any(
-                new is not old and str(new.get("speak_action") or "") != str(old.get("speak_action") or "")
-                for old, new in zip(record_scenes, scenes)
-            ):
-                print("人物对位：讲话或动作里第一个人改成 <1>，人物名单已跟着对调。这一场存档不变。")
+            for _warn in config_prompt.video_speaker_order_warnings(scenes):
+                print(_warn)
         speaker_bindings = []
         if use_sp and not performance and config_prompt.normalize_story_style(scene_mode) in ("story_speak", "podcast"):
             speaker_bindings = list(dict.fromkeys(
@@ -634,6 +631,17 @@ def open_video_prompt_dialog(
             _dur = minimax_fixed_length(selected(mm_fixed_var))
             print(f"⏱ MiniMax 没有讲话：长度用选定的 {_dur[:-1]} 秒")
         _speech_speed, _speech_normal = 1.0, 0.0  # t151u: 语速档（MiniMax 不加音频的「自动」才会 < 1）
+        # t494u: Grok / Gemini 长度没手动改过 → 按这一场的讲话估算选 6 / 10 / 15 秒（全集提交一场一场选）
+        _len_manual_now = (batch_settings.get("len_manual", _len_manual[0])
+                           if batch_settings is not None else _len_manual[0])
+        if (_dur in _LEN_STD and not _cfg_mm.is_minimax(backend) and use_sp and not story_on
+                and not performance and not _len_manual_now):
+            _sp_secs, _auto_len = config_prompt.scenes_std_length(scenes)
+            if _auto_len:
+                if _auto_len != _dur:
+                    print(f"⏱ 讲话≈{_sp_secs:.1f}秒 → 长度自动选 {_auto_len[:-1]} 秒（原来 {_dur[:-1]} 秒）")
+                _dur = _auto_len
+        _fixed_len = _dur if (_dur in _LEN_STD and not _cfg_mm.is_minimax(backend)) else ""  # t493u: 手选 6 / 10 / 15 秒
         if _dur == "auto":
             _opts = _LEN_STD
             _sp = " ".join(str(s.get("speak_action") or "") for s in scenes)
@@ -670,7 +678,15 @@ def open_video_prompt_dialog(
                 _speech_speed = 1.0
             _cap = str(scenes[0].get("caption") or scenes[0].get("title") or "").strip()
             print(f"⏱ 自动长度：{_cap[:20] or '这一场'} {_why}")
-        # 每一场都走上面的自动长度：最短约 5.17 秒（124 帧），最长约 12.96 秒（311 帧）。
+        # t493u: Grok / Gemini 手选固定长度而讲话更长：提示词说快，记下讲话秒数，导入时把视频放慢拉到讲话长度
+        _stretch_target, _pace_speed = 0.0, _speech_speed
+        if _fixed_len and use_sp and not story_on and not performance:
+            _tl1 = config_prompt.h3_speaker_timeline(scenes[0]) if len(scenes) == 1 else []
+            _stretch_target, _pace_speed, _why1 = config_prompt.fixed_length_speech_plan(
+                " ".join(str(s.get("speak_action") or "") for s in scenes), _fixed_len, _tl1[-1][1] if _tl1 else None)
+            if _why1:
+                print(f"⏱ 固定长度：{_why1}")
+        # 每一场都走上面的自动长度：最短约 5.17 秒（124 帧），最长约 11.54 秒（277 帧，t498u）。
         # 不再把单独动作压成 4.5 秒短片。
         style = (_look.get("visual_style") or get_style() or "").strip()  # t235u
         if not style:
@@ -751,8 +767,8 @@ def open_video_prompt_dialog(
             prompt = config_prompt.prepend_background_condition(
                 prompt, _reg, _era, _host, include=_bg_on, stage=bg_stage,
             )
-            if not _cfg_mm.is_minimax(backend) and config_prompt.speech_pace_line(_speech_speed):
-                prompt = prompt + "\n\n" + config_prompt.speech_pace_line(_speech_speed)  # t165u: Grok / Gemini 说快
+            if not _cfg_mm.is_minimax(backend) and config_prompt.speech_pace_line(_pace_speed):
+                prompt = prompt + "\n\n" + config_prompt.speech_pace_line(_pace_speed)  # t165u / t493u: Grok / Gemini 说快
         # 出图比例：16:9 / 9:16（项目画面大小），提示词里没有才加在最前面。
         from gui.picture_prompt_dialog import _project_video_size
 
@@ -1018,6 +1034,7 @@ def open_video_prompt_dialog(
             "portrait_refs": len(portrait_refs),
             "h3_workflow": selected(h3_wf_var) if _cfg_mm.is_minimax(backend) else "i2v",  # t216u
             "orientation": "portrait" if _size == "1080x1920" else "landscape",
+            "video_size": _size,  # t491u: Grok Imagine 的宽高比按它选
             "frames": frames,  # t155u: MiniMax 用：two 时第二张图是结束图
         }
         if _cfg_mm.is_minimax(backend):
@@ -1040,6 +1057,7 @@ def open_video_prompt_dialog(
                 "backend": backend, "at": round(_time.time(), 1),
                 # t419u/t420u: 提交时就记下没有讲话；导入时用本场音频（不看对话框现在的勾选）
                 config_prompt.NO_SPEECH_RECORD_KEY: config_prompt.video_no_speech_mode(story_on, use_sp, _amode),
+                config_prompt.STRETCH_TARGET_KEY: _stretch_target,  # t493u: 固定长度导入时拉到这么长（0 = 不拉）
             }
             if callable(on_scene_record):
                 on_scene_record()
@@ -1478,6 +1496,69 @@ def open_video_prompt_dialog(
     polish_var = tk.BooleanVar(master=dlg, value=bool(_sv.get("strata_polish", True)))
     ttk.Checkbutton(backend_box, text="Strata 精简提示词", variable=polish_var).pack(anchor=tk.W, pady=(4, 0))
 
+    # t494u: Grok / Gemini 按讲话估算自动选 6 / 10 / 15 秒；手动点了长度就不再自动改，
+    # 直到换生成后端或换场景。程序自己改长度时不算手动。
+    _len_manual = [False]
+    _len_quiet = [False]
+    _len_backend = [backend_var.get()]
+    _len_scene_key = [None]
+
+    def _set_len_quiet(value) -> None:
+        if duration_var.get() == value:
+            return
+        _len_quiet[0] = True
+        try:
+            duration_var.set(value)
+        finally:
+            _len_quiet[0] = False
+
+    def _on_len_write(*_a) -> None:
+        if not _len_quiet[0]:
+            _len_manual[0] = True
+
+    def _len_scene_now() -> tuple:
+        scs = [s for s in (get_scenes() or []) if isinstance(s, dict)]
+        return scs, tuple((id(s), str(s.get("speak_action") or "")) for s in scs)
+
+    def _auto_pick_std_length(reset: bool = False) -> None:
+        """t494u: 讲话 ≤7 秒 → 6 秒，≤12 秒 → 10 秒，更长 → 15 秒；没有讲话不动。"""
+        if reset:
+            _len_manual[0] = False
+        if _cfg_prefs.is_minimax(backend_var.get()):
+            return
+        try:
+            scs, _key = _len_scene_now()
+            secs, pick = config_prompt.scenes_std_length(scs)
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 按讲话自动选长度失败：{exc}")
+            return
+        no_sp = bool(story_var.get()) or not bool(speaking_var.get())
+        if not pick or no_sp:
+            auto_info_lbl.config(text="")
+            return
+        if not _len_manual[0]:
+            _set_len_quiet(pick)
+            auto_info_lbl.config(text=f"讲话≈{secs:.1f}秒 → 自动 {pick[:-1]}秒")
+        else:
+            auto_info_lbl.config(text=f"讲话≈{secs:.1f}秒（建议 {pick[:-1]}秒）")
+
+    def _watch_len_scene() -> None:
+        """t494u: 窗口开着时换了场景（或改了讲话）→ 重新按讲话自动选（手动选的作废）。"""
+        try:
+            if not dlg.winfo_exists():
+                return
+            _scs, key = _len_scene_now()
+            if _len_scene_key[0] is None:
+                _len_scene_key[0] = key
+            elif key != _len_scene_key[0]:
+                _len_scene_key[0] = key
+                _auto_pick_std_length(reset=True)
+            dlg.after(800, _watch_len_scene)
+        except tk.TclError:
+            pass
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 长度自动选（换场景）失败：{exc}")
+
     def _sync_backend(*_a) -> None:
         mm = _cfg_prefs.is_minimax(backend_var.get())
         fixed = minimax_fixed_length_mode(mm, bool(speaking_var.get()), bool(story_var.get()),
@@ -1502,7 +1583,7 @@ def open_video_prompt_dialog(
             if not length_radios[3].winfo_manager():
                 length_radios[3].pack(anchor=tk.W, before=auto_info_lbl)
             if duration_var.get() != "auto":
-                duration_var.set("auto")
+                _set_len_quiet("auto")
         else:
             length_radios[3].pack_forget()
             for rb, v in zip(length_radios[:3], _LEN_STD):
@@ -1513,7 +1594,7 @@ def open_video_prompt_dialog(
                 duration_var.get(), duration_var.get())
             if _cur not in _LEN_STD:
                 _cur = "10s"
-            duration_var.set(_cur)
+            _set_len_quiet(_cur)
         for rb in h3_wf_radios:  # t216u: 只有 MiniMax 能选工作流
             rb.state(["!disabled"] if mm else ["disabled"])
         _story = bool(story_var.get())  # t416u: 讲话当故事内容时场景音频灰掉（选的值照样记着，提交时不加）
@@ -1523,18 +1604,21 @@ def open_video_prompt_dialog(
         for rb in length_radios:  # 带音频时长度跟音频走
             rb.state(["disabled"] if with_audio else ["!disabled"])
         if fixed:  # t418u
-            auto_info_lbl.config(text="没有讲话，要选长度\n6秒 / 9秒 / 12秒")
+            auto_info_lbl.config(text="没有讲话，要选长度\n6秒 / 9秒 / 11.5秒")
             return
         if not mm:
-            auto_info_lbl.config(text="")
+            _changed = backend_var.get() != _len_backend[0]  # t494u: 换到 Grok / Gemini → 重新自动选
+            _len_backend[0] = backend_var.get()
+            _auto_pick_std_length(reset=_changed)
             return
+        _len_backend[0] = backend_var.get()
         _refresh_auto_info(mm, with_audio)
 
     def _refresh_auto_info(mm, with_audio) -> None:
         """「自动」现在会选什么（和提交、导入同一个函数）。"""
         try:
             if with_audio:
-                auto_info_lbl.config(text="跟场景音频\n4.46–12.96秒")
+                auto_info_lbl.config(text="跟场景音频\n4.46–11.54秒")
                 return
             scs = [s for s in (get_scenes() or []) if isinstance(s, dict)]
             sp = " ".join(str(s.get("speak_action") or "") for s in scs)
@@ -1551,6 +1635,8 @@ def open_video_prompt_dialog(
     story_var.trace_add("write", _sync_backend)  # t416u
     speaking_var.trace_add("write", _sync_backend)  # t418u: 讲话勾 / 不勾 → 长度自动 / 要选
     _sync_backend()
+    duration_var.trace_add("write", _on_len_write)  # t494u: 之后点长度 = 手动
+    _watch_len_scene()
     from gui.slide_prompt_dialog import big_submit_button
 
     def on_submit() -> None:
@@ -1654,6 +1740,7 @@ def open_video_prompt_dialog(
         batch_settings = {str(var): var.get() for var in controls}
         _chosen_now = list(actor_chosen())
         batch_settings.update(
+            len_manual=_len_manual[0],  # t494u: 提交时长度是不是手动选的（全集提交中途换场景也不变）
             fyi=get_fyi_text(), image=chosen_image(), first_frame=first_choice(), last_frame=last_choice(),
             actor_known=list(actor_known), actor_chosen=_chosen_now,
             actor_block=block_all_actors(actor_picks, _chosen_now),
@@ -2207,7 +2294,7 @@ def open_video_prompt_dialog(
         ep_btn.pack(side=tk.TOP, fill=tk.X, pady=(6, 0))
     audio_note = ttk.Label(
         advanced,
-        text="场景音频只有 MiniMax 能用。作为说话或作为唱歌时，长度跟音频；超过 12.96 秒会分段再接上。不加音频时按说出来的话算长度，一场一段。"
+        text="场景音频只有 MiniMax 能用。作为说话或作为唱歌时，长度跟音频；超过 11.54 秒会分段再接上。不加音频时按说出来的话算长度，一场一段。"
         "双机：不同场轮流分到两台，两台同时做。同一场拆开的几节留在分到的那一台，按顺序接末帧。"
         "分节时上一节的末帧按「尾帧增强」接到下一节。"
         "Grok / Gemini 不送场景音频。"

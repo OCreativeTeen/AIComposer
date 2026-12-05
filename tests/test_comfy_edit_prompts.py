@@ -134,7 +134,8 @@ def grok_gemini_cases() -> list:
 # (Before t281: a278196cbf3a83d95a9fe4b9afda9eb713abfad6c80e5e37fdd349630743dee6; t281 only renames the reference-portrait
 #  people: ``人物1 = 封氏`` / ``人物1 (封氏)`` -> ``woman/mature/chinese/封氏 (actor position 1)``, 讲员 -> ``H <look>``.)
 # The former keep/restyle/extract cases now use the four picture-content modes.
-GROK_GEMINI_DIGEST = "586a98ebf8ff1fb237e820e6aea4c62b751218556ec3b3107df0ec63fd4baa66"
+# Picture edit: a listed portrait matches one person by importance and does not delete the others.
+GROK_GEMINI_DIGEST = "0636108ae5dbe58e3902e6a22c4d339a85bcfad728e84c9d473d3b412ed3d0b0"
 
 
 def _body(prompt: str) -> str:

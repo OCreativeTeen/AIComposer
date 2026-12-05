@@ -2137,24 +2137,44 @@ class ChannelVideosDialogImpl:
                 except (OSError, ValueError) as exc:
                     messagebox.showerror("打开项目", str(exc), parent=summary_window)
                     return
-                if not projects:
-                    _refresh_project_button()
-                    return
                 win = tk.Toplevel(summary_window)
                 win.title("打开项目")
                 win.transient(summary_window)
                 win.resizable(True, True)
-                win.minsize(580, 320)
+                win.minsize(640, 360)
                 frm = ttk.Frame(win, padding=12)
                 frm.pack(fill=tk.BOTH, expand=True)
+                top = ttk.Frame(frm)
+                top.pack(fill=tk.X, pady=(0, 8))
+
+                def create_new():
+                    win.destroy()
+                    _new_project_from_summary()
+
+                ttk.Button(top, text="新建项目", command=create_new).pack(side=tk.LEFT)
+                ttk.Label(top, text="用预览里现在的场景新建一个项目").pack(side=tk.LEFT, padx=(8, 0))
+                ttk.Separator(frm, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 8))
+                ttk.Label(frm, text="已有项目").pack(anchor="w")
                 list_frame = ttk.Frame(frm)
-                list_frame.pack(fill=tk.BOTH, expand=True)
-                picker = tk.Listbox(list_frame, width=78, height=16, selectmode=tk.SINGLE,
+                list_frame.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
+                picker = tk.Listbox(list_frame, width=62, height=16, selectmode=tk.SINGLE,
                                     exportselection=False, activestyle="none")
                 scroll = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=picker.yview)
                 picker.configure(yscrollcommand=scroll.set)
+                side = ttk.Frame(list_frame)
+                side.pack(side=tk.RIGHT, fill=tk.Y, padx=(12, 0))
                 scroll.pack(side=tk.RIGHT, fill=tk.Y)
                 picker.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+                append_var = tk.BooleanVar(value=False)
+                append_chk = ttk.Checkbutton(side, text="接到结尾", variable=append_var)
+                append_chk.pack(anchor="nw")
+                ttk.Label(
+                    side,
+                    text="默认不勾：只打开。\n勾上再双击：把预览里的\n场景接到这个项目结尾。",
+                    justify=tk.LEFT,
+                ).pack(anchor="nw", pady=(8, 0))
+                if not projects:
+                    append_chk.state(["disabled"])
                 ttk.Label(frm, text="单击选中 · 双击打开 · Del 删除项目").pack(anchor="w", pady=(8, 0))
 
                 def refresh():
@@ -2162,8 +2182,49 @@ class ChannelVideosDialogImpl:
                     for project in projects:
                         picker.insert(tk.END, project["title"])
                     _refresh_project_button()
-                    if not projects:
-                        win.destroy()
+                    if projects:
+                        append_chk.state(["!disabled"])
+                    else:
+                        append_var.set(False)
+                        append_chk.state(["disabled"])
+
+                def _append_preview(project) -> bool:
+                    import copy as _copy
+
+                    from gui.dl.scene_prep_runner import run_scene_prep_modal, scene_list_of
+                    from utility.append_project_scenes import append_preview_scenes
+
+                    incoming = scene_list_of(video_detail.get("scene_content"))
+                    problem = story_scenes.create_problem(incoming)
+                    if problem:
+                        messagebox.showerror(
+                            "接到结尾",
+                            "预览里的场景还不能接到项目结尾。\n\n" + problem,
+                            parent=win,
+                        )
+                        return False
+                    fresh = _copy.deepcopy(incoming)
+                    lang = (video_detail.get("language") or getattr(self, "language", None) or "tw")
+                    prepped, prep_msg = run_scene_prep_modal(
+                        win, fresh, video_detail, lang, title="接到项目前整理场景",
+                    )
+                    print(f"整理场景：{prep_msg}")
+                    scenes = prepped or fresh
+                    if not prepped:
+                        from utility.scene_shot import ensure_scene_shots
+
+                        ensure_scene_shots(scenes)
+                    try:
+                        info = append_preview_scenes(
+                            project["pid"], scenes, video_detail=video_detail,
+                            project_row=project.get("row"),
+                            channel=os.path.basename(self.channel_path or ""),
+                        )
+                    except Exception as exc:
+                        messagebox.showerror("接到结尾", str(exc), parent=win)
+                        return False
+                    show_auto_close_popup(summary_window, "接到结尾", info.get("message") or "已接到项目结尾")
+                    return True
 
                 def open_selected(event=None):
                     if event is not None and event.type == tk.EventType.ButtonPress:
@@ -2177,6 +2238,8 @@ class ChannelVideosDialogImpl:
                             return "break"
                         index = selection[0]
                     project = projects[index]
+                    if append_var.get() and not _append_preview(project):
+                        return "break"
                     win.destroy()
                     _run_project_start_for_video_detail(
                         project["row"], summary_window, forced_action="open", bound_pid=project["pid"]

@@ -112,9 +112,11 @@ class SceneLengthTest(unittest.TestCase):
         self.assertEqual(cp.minimax_speech_seconds(SPEAK), 11.1)
         self.assertEqual(cp.scene_clip_seconds(SPEAK), 16.1)
         dur, speed, normal, why = cp.auto_minimax_dynamic_choice(SPEAK, None)
-        self.assertEqual(dur, "12.95833333s")
+        self.assertEqual(dur, "11.54166667s")  # t498u: 最长改成 277 帧（原 311 帧 12.958 秒）
         self.assertEqual(normal, 16.1)
-        self.assertAlmostEqual(speed, round((12.958333 - 5.0) / (16.1 - 5.0), 3), places=3)  # 只压缩讲话
+        # t498u: (11.54 - 5) / (16.1 - 5) = 0.589 低于说快下限 0.7 → 用 0.7（说明里会警告尾巴可能说不完）
+        self.assertAlmostEqual(speed, max(0.7, round((11.541667 - 5.0) / (16.1 - 5.0), 3)), places=3)  # 只压缩讲话
+        self.assertIn("⚠️", why)
 
     def test_t476u_speech_section_timed_by_words_only(self):
         cp = _cp()
@@ -148,7 +150,8 @@ class H3PromptTest(unittest.TestCase):
         self.assertRegex(p, r"Separate section: from 1\.5 s to 2\.5 s \(a full 1\.0 s\), .{1,80}?\(S2\) does 微笑拱手")
         self.assertRegex(p, r"Separate section: from about \d+\.\d s to \d+\.\d s \(a full 1\.0 s\), after the previous "
                             r"section ends, .{1,80}?\(S2\) does 微笑拱手")
-        self.assertRegex(p, r"Separate section: from 11\.46 s to 12\.96 s \(a full 1\.5 s\), .{1,80}?\(S1\) does 抬頭望向皇榜")
+        # t498u: 片子最长 11.54 秒（原 12.96），最后 1.5 秒那一拍跟着提前
+        self.assertRegex(p, r"Separate section: from 10\.04 s to 11\.54 s \(a full 1\.5 s\), .{1,80}?\(S1\) does 抬頭望向皇榜")
         self.assertIn("it lasts a full 1.5 s as a real pause (nobody speaks), the sound is [遠處鑼鼓聲], clearly heard", p)
         self.assertIn("while 雙手撫胸，仰面大笑 (done while speaking, no extra pause)", p)
         self.assertIn("5.0 s in total", p)

@@ -168,26 +168,50 @@ def portrait_reference_lines(rows: list, *, backend: str = "", comfy: bool = Fal
         return lines
     if not comfy:
         lines.append(f"人物肖像参考：{base_zh} 是这一场现在的画面，只修改{base_zh}；其余的图都是人物肖像，只用来认人。")
+        lines.append(
+            f"先数{base_zh}里有几个人，改完以后人数尽量一样。"
+            f"下面这些肖像只是其中一部分人，不是画面里的全部人。"
+            f"没有肖像的人仍然留在{base_zh}里，不要删掉。"
+            f"肖像按重要程度对上{base_zh}里已经有的人：第一张肖像是最主要的人，第二张是第二主要的人，依此类推。"
+            f"只改对上的那个人的脸、发型和衣服。"
+        )
+    lines.append(
+        f"Count the people already in {base_en} and keep about that many after the edit. "
+        f"The portraits are only some of those people, not the whole cast. "
+        f"People in {base_en} who have no portrait stay; do not delete them. "
+        f"Match each portrait to a person already in {base_en} by importance: "
+        f"the first portrait is the most important person, the second portrait is the second most important, and so on. "
+        f"Change only that matched person's face, hair and clothing."
+    )
     lines.append(f"PORTRAIT REFERENCES: {base_en} is the scene to edit. The other images are portraits used only for identity.")
+    _rank_zh = {1: "最主要的那个人", 2: "第二主要的那个人", 3: "第三主要的那个人", 4: "第四主要的那个人"}
     seen = set()
+    rank_i = 0
     for r in with_img:
         n = int(r["image_no"])
         who, desc = person_label(r), person_desc(r)
         if (n, who) in seen:
             continue
         seen.add((n, who))
+        rank_i += 1
+        rank_zh = _rank_zh.get(rank_i, f"第{rank_i}主要的那个人")
+        rank_en = ("the most important person already in the picture" if rank_i == 1
+                   else f"the {rank_i}th most important person already in the picture")
         ref_zh, ref_en = _ref_name(n, backend, True), _ref_name(n, backend, False)
         if not comfy:
             lines.append(
                 f"{ref_zh} 是{who}的肖像" + (f"（{desc}）" if desc else "") + "。"
+                f"这张肖像对应{base_zh}里{rank_zh}，不是{base_zh}里唯一的人。"
                 f"把{base_zh}里的{who}调整成这张肖像里的人：脸（最重要，五官、脸型要像肖像），然后发型和衣服，都要和肖像一致；"
                 f"{base_zh}的构图、镜头、这个人的姿势、动作和位置、场景、光线和其它内容都保持不变。"
+                f"{base_zh}里其余的人留下。"
             )
         lines.append(
             f"{ref_en} is the portrait of {who}" + (f" ({desc})" if desc else "") + ". "
+            f"It matches {rank_en}, not the only person in {base_en}. "
             f"Adjust {who} in {base_en} to match this portrait: the face first (most important), then hairstyle "
             f"and clothing. Keep the composition, camera, {who}'s pose, action and position, the setting, lighting "
-            f"and everything else in {base_en}."
+            f"and everything else in {base_en}. Leave the other people in {base_en}."
         )
     for r in dropped:
         who, desc = person_label(r), person_desc(r)
@@ -198,7 +222,21 @@ def portrait_reference_lines(rows: list, *, backend: str = "", comfy: bool = Fal
                      + f"; keep this person in {base_en} as they are.")
     # 勾了「人物 (actor)」时，缺的人照 ACTOR 规则补进去；没勾时人数不变
     if not comfy:
-        lines.append("不要把肖像的背景、光线或画风带进画面" + ("。" if use_actor else "；不要增加或去掉人物。"))
-    lines.append("Never copy a portrait's background, lighting or art style."
-                 + ("" if use_actor else " Do not add or remove people."))
+        if use_actor:
+            lines.append(
+                "不要把肖像的背景、光线或画风带进画面。"
+                "名单里缺的人可以补上。"
+                f"图里原来就有、这次没有肖像的人不要删，人数尽量和{base_zh}一样。"
+            )
+        else:
+            lines.append("不要把肖像的背景、光线或画风带进画面；不要增加或去掉人物。")
+    if use_actor:
+        lines.append(
+            "Never copy a portrait's background, lighting or art style. "
+            "A listed person who is missing may be added. "
+            f"Do not delete people already in {base_en} who have no portrait. "
+            f"Keep about the same number of people as {base_en}."
+        )
+    else:
+        lines.append("Never copy a portrait's background, lighting or art style. Do not add or remove people.")
     return lines

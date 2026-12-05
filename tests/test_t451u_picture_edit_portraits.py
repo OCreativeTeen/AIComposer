@@ -80,6 +80,9 @@ class PromptLinesTest(unittest.TestCase):
         self.assertIn("姿势", text)
         self.assertIn("Image 2 is the portrait of 林芳（妻子）", text)
         self.assertIn("Do not add or remove people", text)
+        self.assertIn("最主要的那个人", text)
+        self.assertIn("第二主要的那个人", text)
+        self.assertIn("先数图1里有几个人", text)
         self.assertNotIn("讲员", text)
 
     def test_no_portraits_no_lines(self):
@@ -109,6 +112,8 @@ class PromptLinesTest(unittest.TestCase):
     def test_actor_checked_allows_adding(self):
         text = "\n".join(pr.portrait_reference_lines(self._rows(), backend="grok", use_actor=True))
         self.assertNotIn("Do not add or remove people", text)
+        self.assertIn("没有肖像的人不要删", text)
+        self.assertIn("keep about that many", text.lower())
 
 
 class SceneLookupTest(unittest.TestCase):

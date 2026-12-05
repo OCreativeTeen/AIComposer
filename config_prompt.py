@@ -3184,21 +3184,109 @@ def voice_choices_for_actor(body: str) -> tuple:
     return ACTOR_VOICE_NAMES.get((gender, age, race), ())
 
 
-def chosen_actor_voice(body: str, role: str) -> str:
-    """用户在预览里选定的声音。还没选过时用这一档的第一个。"""
+def _saved_actor_voice(body: str, role: str) -> str:
+    """t489u: 项目里给这个人定过的声音（在这一档里才算）；没定过返回 ""。"""
     import project_manager
 
     options = voice_choices_for_actor(body)
-    if not options:
-        return ""
     pc = project_manager.PROJECT_CONFIG if isinstance(project_manager.PROJECT_CONFIG, dict) else {}
     table = pc.get("actor_voices") if isinstance(pc, dict) else {}
     if not isinstance(table, dict):
         table = {}
     saved = str(table.get(actor_voice_storage_key(body, role)) or "").strip()
-    if saved in options:
-        return saved
-    return options[0]
+    return saved if saved in options else ""
+
+
+def chosen_actor_voice(body: str, role: str) -> str:
+    """用户在预览里选定的声音。还没选过时用这一档的第一个。"""
+    options = voice_choices_for_actor(body)
+    if not options:
+        return ""
+    return _saved_actor_voice(body, role) or options[0]
+
+
+# t489u: 生成副本对调过说话人时，记下这些人在原 actor 里的顺序（scene_voice_map 按它分声音，跟对调无关）
+_CAST_ORDER: dict = {}
+_VOICE_WARNED: set = set()
+
+
+def _row_voice_key(row: dict) -> str:
+    import project_manager
+
+    body, _m = project_manager.split_actor_motion((row or {}).get("body") or "")
+    return actor_voice_storage_key(body, (row or {}).get("role") or "person") or body
+
+
+def remember_cast_order(rows) -> None:
+    keys = [_row_voice_key(r) for r in rows or [] if isinstance(r, dict)]
+    if len(keys) > 1:
+        _CAST_ORDER[frozenset(keys)] = keys
+
+
+def scene_voice_map(rows) -> dict:
+    """t489u: {第 N 个人: 声音}。同一场里两个不同的人不用同一个声音：以前同一档（例如两个中年中国男人）
+    都没单独定声音时都拿到这一档的第一个（Sal），MiniMax 用同一个声音念两人的台词，听起来像一个人连着说。
+    项目里定过的声音优先；其余按原 actor 顺序（对调前）依次拿这一档还没被用掉的声音；这一档用完了才重复。"""
+    import project_manager
+
+    rows = [r for r in rows or [] if isinstance(r, dict)]
+    info = []
+    for i, row in enumerate(rows, 1):
+        body, _m = project_manager.split_actor_motion(row.get("body") or "")
+        role = row.get("role") or "person"
+        opts = tuple(voice_choices_for_actor(body))
+        info.append((i, body, role, opts, _row_voice_key(row), _saved_actor_voice(body, role) if opts else ""))
+    order_keys = _CAST_ORDER.get(frozenset(x[4] for x in info)) or [x[4] for x in info]
+    rank = {k: j for j, k in enumerate(order_keys)}
+    out, taken = {}, set()
+    for i, body, role, opts, key, saved in sorted(info, key=lambda x: (0 if x[5] else 1, rank.get(x[4], 99), x[0])):
+        if not opts:
+            out[i] = ""
+            continue
+        pick = saved if saved and saved not in taken else next((v for v in opts if v not in taken), saved or opts[0])
+        default = saved or opts[0]
+        if pick != default:
+            name = _speaker_identity(rows[i - 1])[0]
+            warn = (key, pick)
+            if warn not in _VOICE_WARNED:
+                _VOICE_WARNED.add(warn)
+                print(f"⚠️ {name} 的声音 {default} 这一场已经给了别人，这次用 {pick}（可以在人物里给他单独定一个声音）")
+        out[i] = pick
+        taken.add(pick)
+    return out
+
+
+# t490u: MiniMax H3 不认 Sal / Atlas 这些声音名（那是 Grok 的商业声音名），只按文字描述配音。
+# 同一场两个人的声音描述一样（都是 a mature male voice）时，MiniMax 容易用一个声音把两人的台词连着念。
+# 所以同一场里声音描述撞了的人，再写一段各不相同的音色。
+VOICE_TIMBRE = {
+    "Sal": "deep, low and steady", "Atlas": "brighter, higher and quicker",
+    "Zagan": "low, husky and slow", "Rex": "rough, firm and loud",
+    "Leo": "clear, light and lively", "Carina": "bright, soft and light",
+    "Celeste": "warm, calm and smooth", "Ara": "soft, slow and slightly hoarse",
+    "Helix": "clear and quick", "Eve": "light and soft", "Lux": "bright and energetic", "Lumen": "calm and gentle",
+    "Castor": "deep and resonant", "Cosmo": "warm and casual", "Kepler": "measured and precise",
+    "Sirius": "bright and confident", "Hellios": "deep and gravelly", "Perseus": "steady and warm",
+    "Iris": "bright and clear", "Ursa": "warm and low", "Luna": "soft and slow",
+}
+
+
+def voice_timbre(voice: str) -> str:
+    return VOICE_TIMBRE.get(str(voice or "").strip(), "")
+
+
+def scene_voice_timbres(rows, voices: dict | None = None) -> dict:
+    """t490u: {第 N 个人: 音色}，只给这一场里声音描述（性别 + 年龄段）和别人一样的人；不撞的不写（提示词不变）。"""
+    rows = [r for r in rows or [] if isinstance(r, dict)]
+    voices = scene_voice_map(rows) if voices is None else voices
+    tones = {k: (_speaker_identity(r)[2].split(",")[0].strip()) for k, r in enumerate(rows, 1)}
+    out = {}
+    for k, tone in tones.items():
+        if tone and any(j != k and t == tone for j, t in tones.items()):
+            tim = voice_timbre(voices.get(k, ""))
+            if tim:
+                out[k] = tim
+    return out
 
 
 def speaking_voice_lines(scenes: list) -> str:
@@ -3689,6 +3777,8 @@ def reorder_video_speakers(scene: dict) -> dict:
     import project_manager
     from utility.speaking_marks import SPEAKER_TOKEN_RE, parse_speaking_turns, speaker_ids_in_text
 
+    if isinstance(scene, dict) and scene.get("speakers_reordered"):
+        return scene  # t489u: 只对调一次（已经是对调过的副本）
     rows = _scene_speakers(scene)
     text = scene_speaking_source(scene)
     turns = parse_speaking_turns(text)
@@ -3701,6 +3791,7 @@ def reorder_video_speakers(scene: dict) -> dict:
         return scene
 
     result = dict(scene, actor=project_manager.format_actor_entries([rows[n - 1] for n in order]))
+    remember_cast_order(rows)  # t489u: 分声音按原来的顺序，不随对调变
     for key in ("speak_action",):
         value = scene.get(key)
         if not isinstance(value, str) or not value.strip():
@@ -3715,7 +3806,98 @@ def reorder_video_speakers(scene: dict) -> dict:
         if mapping[1] != 1 and strip_speaker_marks(prefix).strip():
             remapped = f"<{mapping[1]}> " + remapped
         result[key] = remapped
+    # t489u: 对调要一次做完：跟讲话编号有关的字段一起改，不留一半旧编号
+    tm = scene.get("speaking_timing")
+    if isinstance(tm, dict) and isinstance(tm.get("sections"), list):
+        old_text = " ".join(str(tm.get("text") or "").split())
+        if old_text and old_text == " ".join(str(scene.get("speak_action") or "").split()):
+            secs = []
+            for sec in tm["sections"]:
+                sec = dict(sec) if isinstance(sec, dict) else sec
+                if isinstance(sec, dict):
+                    try:
+                        sec["speaker"] = mapping.get(int(sec.get("speaker") or 0), sec.get("speaker"))
+                    except (TypeError, ValueError):
+                        pass
+                secs.append(sec)
+            result["speaking_timing"] = dict(tm, text=result.get("speak_action") or "", sections=secs)
+        else:
+            result.pop("speaking_timing", None)
+    result.pop("speaker_presence", None)  # 按旧编号算的缓存：对调后重新算
+    result["speakers_reordered"] = {str(old): new for old, new in mapping.items()}
     return result
+
+
+def normalize_scene_speaker_order(scene: dict) -> dict:
+    """t490u（Tom）：讲话里第一个开口的人不是 <1> 时，由程序把编号改成从 1 开始，人物名单跟着对调，
+    直接改这一场（讲话、人物、speaking_timing、actor_before_remix 一起改；按旧编号算的 speaker_presence 去掉）。
+    幂等：已经从 <1> 开始的不动。返回 {旧编号: 新编号}，没改返回 {}。
+    在建项目 / 生成场景、打开项目、打开 / 切到某一场时调用（utility/speaker_order.py）；生视频时不再对调。"""
+    import project_manager
+
+    if not isinstance(scene, dict):
+        return {}
+    actor = str(scene.get("actor") or "")
+    if not actor.strip() or not str(scene.get("speak_action") or "").strip():
+        return {}
+    try:
+        all_rows = project_manager.actor_entries(actor)
+        if " ".join(project_manager.format_actor_entries(all_rows).split()) != " ".join(
+                str(project_manager.normalize_actor_text(actor) or "").split()):
+            return {}  # 人物写法没法原样写回（旧写法 / 超过人数上限）：不动
+    except Exception:  # noqa: BLE001
+        return {}
+    probe = {k: v for k, v in scene.items() if k != "speakers_reordered"}
+    _order_before = dict(_CAST_ORDER)
+    try:
+        out = reorder_video_speakers(probe)
+    finally:  # 存进场景以后，新顺序就是这一场的人物顺序（分声音按它，重启前后一样）
+        _CAST_ORDER.clear()
+        _CAST_ORDER.update(_order_before)
+    if out is probe or not isinstance(out.get("speakers_reordered"), dict):
+        return {}
+    mapping = {int(k): int(v) for k, v in out["speakers_reordered"].items()}
+    active = _scene_speakers(scene)
+    order = [old for old, _new in sorted(mapping.items(), key=lambda kv: kv[1])]
+    if sorted(order) != list(range(1, len(active) + 1)):
+        return {}
+    absent = [r for r in all_rows if project_manager.actor_is_absent(r.get("body") or "")]
+    scene["actor"] = project_manager.format_actor_entries([active[k - 1] for k in order] + absent)
+    scene["speak_action"] = out.get("speak_action") or scene.get("speak_action")
+    if isinstance(out.get("speaking_timing"), dict):
+        scene["speaking_timing"] = out["speaking_timing"]
+    else:
+        scene.pop("speaking_timing", None)
+    scene.pop("speaker_presence", None)
+    scene.pop("speakers_reordered", None)
+    old = scene.get("actor_before_remix")
+    if isinstance(old, str) and old.strip():
+        try:
+            old_rows = _scene_speakers({"actor": old})
+            if len(old_rows) == len(active) and len(project_manager.actor_entries(old)) == len(old_rows):
+                scene["actor_before_remix"] = project_manager.format_actor_entries([old_rows[k - 1] for k in order])
+        except Exception:  # noqa: BLE001
+            pass
+    print(f"人物对位：场 {scene.get('id')} 讲话第一个开口的是 <{order[0]}>，已改成 <1>，人物名单跟着对调（"
+          + "，".join(f"<{a}>→<{b}>" for a, b in sorted(mapping.items()) if a != b) + "）")
+    return mapping
+
+
+def video_speaker_order_warnings(scenes) -> list:
+    """t490u: 生视频时只检查、不对调：还没整理成从 <1> 开始的场，返回提醒（按原编号生成，编号和人物仍一一对应）。"""
+    out = []
+    for sc in scenes or []:
+        if not isinstance(sc, dict):
+            continue
+        probe = {k: v for k, v in sc.items() if k != "speakers_reordered"}
+        try:
+            changed = reorder_video_speakers(probe) is not probe
+        except Exception:  # noqa: BLE001
+            changed = False
+        if changed:
+            out.append(f"⚠️ 场 {sc.get('id')}：讲话第一个开口的不是 <1>，还没整理（切到这一场会自动整理并存好）；"
+                       "这次按原编号生成，不在这里对调。")
+    return out
 
 
 def video_speaker_image_binding(scene: dict) -> str:
@@ -3861,13 +4043,14 @@ def _speaker_place_hint(scene: dict, name: str) -> str:
     return frag[:24]
 
 
-def speaker_tag(row: dict, n: int, scene: dict | None = None) -> str:
+def speaker_tag(row: dict, n: int, scene: dict | None = None, voice: str | None = None) -> str:
     """'Speaker 1 = 陳偉: MALE, middle-aged man, 40s-50s, voice Sal (in picture: 陳偉坐駕駛座)'。"""
     import project_manager
 
     name, ident, tone = _speaker_identity(row)
     body, _m = project_manager.split_actor_motion(row.get("body") or "")
-    voice = chosen_actor_voice(body, row.get("role") or "person")
+    if voice is None:
+        voice = chosen_actor_voice(body, row.get("role") or "person")
     sex = _speaker_sex_word(row) or "gender as seen in the picture"
     bits = [sex, ident, tone.split(", ")[-1] if ", " in tone else ""]
     out = f"Speaker {n} = {name}: " + ", ".join(b for b in bits if b)
@@ -4336,6 +4519,7 @@ def _speaker_voice_line(scenes: list) -> str:
         if not isinstance(sc, dict):
             continue
         rows = _scene_speakers(sc)
+        voices = scene_voice_map(rows)  # t489u: 同一场两个人不用同一个声音
         for n in _speaker_slots([sc]):
             if not (1 <= n <= len(rows)):
                 continue
@@ -4345,7 +4529,7 @@ def _speaker_voice_line(scenes: list) -> str:
             if key in seen:
                 continue
             seen.add(key)
-            bits.append(speaker_tag(row, n, sc))
+            bits.append(speaker_tag(row, n, sc, voice=voices.get(n)))
     if not bits:
         return ""
     return ("Speakers (``<N>`` / ``<Ns>`` / Speaker N = the Nth person in ``actor``; ``<Ns>`` is the same person as ``<N>``):\n  " + "\n  ".join(bits)
@@ -4670,13 +4854,11 @@ def _video_speech_rules_core(story_style: str, narrative: str, cast: list, scene
         return lines, "dialogue"
     slots = _speaker_slots(scenes)
     voice_bits = []
+    cast_voices = scene_voice_map(cast)  # t489u
     for n in slots:
         if 1 <= n <= min(3, len(cast)):
             row = cast[n - 1]
-            import project_manager
-
-            body, _m = project_manager.split_actor_motion(row.get("body") or "")
-            name = chosen_actor_voice(body, row.get("role") or "person")
+            name = cast_voices.get(n, "")
             voice_bits.append(f"<{n}> {_who(row)}" + (f" = voice {name}" if name else ""))
     if voice_bits:
         lines.append("Voices: " + "; ".join(voice_bits) + ". Use exactly these voices.")
@@ -5061,15 +5243,19 @@ def _h3_style(style: str) -> str:
     return f"{video_art_style_en(st)[0]}, in the style of {st}"
 
 
-def _h3_speaker_phrase(row: dict) -> str:
-    """'the middle-aged woman 蘇敏 with a mature female voice' (声音名有就加上)。"""
+def _h3_speaker_phrase(row: dict, voice: str | None = None, timbre: str = "") -> str:
+    """'the middle-aged woman 蘇敏 with a mature female voice' (声音名有就加上)。t489u: voice 由 scene_voice_map 给。
+    t490u: timbre = 同一场里声音描述撞了时的音色（scene_voice_timbres）。"""
     import project_manager
 
     name, ident, tone = _speaker_identity(row)
     body, _m = project_manager.split_actor_motion(row.get("body") or "")
-    voice = chosen_actor_voice(body, row.get("role") or "person")
+    if voice is None:
+        voice = chosen_actor_voice(body, row.get("role") or "person")
     who = f"the {ident} {name}".strip() if ident else name
     tone0 = tone.split(",")[0].strip()
+    if tone0 and timbre:
+        tone0 = f"{tone0}, {timbre}"
     return who + (f" with {tone0}" if tone0 else "") + (f" (voice {voice})" if voice else "")
 
 
@@ -5500,11 +5686,99 @@ def _h3_speech_pace_line(speed: float, seconds: float) -> str:
             "each line is said only once and the lip movements stay exactly in sync with this faster speech.")
 
 
+_CLOTHES_RE = re.compile(r"穿|袍|衣|衫|裙|服|褂|戴|冠|巾|帽|robe|dress|shirt|coat|gown|hat|cap", re.I)
+
+
+def h3_speaker_cue(row: dict, note: str = "") -> str:
+    """t489u: 每句台词前认人的短提示：'on the right, 穿團花錦緞長袍戴方巾'。
+    位置只从 Speaker map 里这个人的描述（note）和 actor 括号里找（t223u：actor 才是位置的依据）；衣着用 actor 括号里写衣服的那一小句。"""
+    import project_manager
+
+    body, motion = project_manager.split_actor_motion((row or {}).get("body") or "")
+    side = ""
+    for src in (note, motion):
+        tok = speaker_side_token(src)  # t222u 的左 / 右读法
+        if tok:
+            side = "on the left" if tok == "L" else "on the right"
+            break
+    clothes = ""
+    for clause in re.split(r"[，,；;。]+", str(motion or "")):
+        clause = clause.strip(" （）()")
+        if clause and _CLOTHES_RE.search(clause):
+            clothes = clause[:40]
+            break
+    return ", ".join(x for x in (side, clothes) if x)
+
+
+LINE_CHECK_PREFIX = "Line check "
+_WEARING_RE = re.compile(r"\b(wearing|dressed in|in a) ([^,;.()]{3,60})", re.I)
+
+
+def _note_wearing(note: str) -> str:
+    """Strata 看图写的描述里讲衣服的那一小段：'wearing a blue robe and a tall black scholar's cap'。"""
+    m = _WEARING_RE.search(str(note or ""))
+    return (m.group(1).lower() + " " + m.group(2).strip()) if m else ""
+
+
+def speaker_line_checklist(rows, turns, notes: dict | None = None, pictures: dict | None = None, *,
+                           voices: dict | None = None, timbres: dict | None = None) -> list:
+    """t490u（Tom）：逐句定位说话人。每一句先在画面里通过肖像 / 位置 / 衣着找到说这句的人，只有他说，别人闭嘴；
+    下一句重新找人；相邻两句是不同的 (S#) 时绝不并给同一个人。
+    返回几句英文（每句以 'Line check ' 开头、只有结尾一个句号，Strata 打磨后按原文换回）。
+    台词本身不再抄一遍（抄了模型会念两遍），只写第几句、(S#)。一个人说的场景不写。"""
+    rows = [r for r in rows or [] if isinstance(r, dict)]
+    turns = list(turns or [])
+    ids = [tr[0] for tr in turns]
+    if not rows or len(turns) < 2 or len(set(ids)) < 2 or any(not (1 <= n <= len(rows)) for n in ids):
+        return []
+    voices = scene_voice_map(rows) if voices is None else voices
+    timbres = scene_voice_timbres(rows, voices) if timbres is None else timbres
+    total = len(turns)
+    names = {k: _speaker_identity(r)[0] for k, r in enumerate(rows, 1)}
+
+    def clean(text: str) -> str:
+        return re.sub(r"\.(\s)", r",\1", str(text or "")).strip().rstrip(".")
+
+    out = []
+    for i, tr in enumerate(turns, 1):
+        n = tr[0]
+        mono = bool(tr[4]) if len(tr) > 4 else False
+        row = rows[n - 1]
+        sex = _speaker_sex_word(row)
+        he, his = ("she", "her") if sex == "FEMALE" else ("he", "his") if sex == "MALE" else ("they", "their")
+        note = (notes or {}).get(n, "")
+        look = "; ".join(x for x in (h3_speaker_cue(row, note), _note_wearing(note)) if x)
+        pic = (pictures or {}).get(n)
+        match = (f"matched by face and clothes to {his} portrait <Picture {pic}>" if pic
+                 else f"matched by face, clothes and place to {his} entry in the actor list")
+        voice = f"in {his} own voice" + (f", {timbres[n]}" if timbres.get(n) else "") + (
+            f" (voice {voices[n]})" if voices.get(n) else "")
+        quiet = [f"{names[k]} (S{k})" for k in range(1, len(rows) + 1) if k != n]
+        silent = (" and ".join(quiet) + (" keeps" if len(quiet) == 1 else " keep")
+                  + " the mouth closed and stays silent") if quiet else ""
+        says = (f"only {he} says line {i} as an inner voice with the mouth closed" if mono
+                else f"only {he} speaks line {i}, with {his} own lips moving")
+        sent = (f"{LINE_CHECK_PREFIX}{i} of {total}: before line {i}, find {names[n]} (S{n}) in the frame"
+                + (f" ({clean(look)})" if look else "") + f", {match}; {says}, {voice}"
+                + (f"; {silent}" if silent else "") + "; then look for the speaker again for the next line.")
+        out.append(sent)
+    seq = " → ".join(f"line {i} {names[tr[0]]} (S{tr[0]})" for i, tr in enumerate(turns, 1))
+    out.append(f"{LINE_CHECK_PREFIX}rule: every line is spoken only by the person found for it; two neighbouring "
+               "lines with different (S) ids are two different people with two different voices and are never "
+               "merged into one person's speech, and the next speaker starts only after the previous line ends: "
+               f"{seq}.")
+    return out
+
+
 def _h3_dialogue_sentences(rows, turns, *, lang: str, audio_mode: str, notes: dict, timeline: list,
                            single_inner: bool = False) -> list:
-    """t150u / t241u: 每句台词写清楚谁在说、谁闭嘴；自言自语句无口型。(S#) = actor 第 # 个人。"""
+    """t150u / t241u: 每句台词写清楚谁在说、谁闭嘴；自言自语句无口型。(S#) = actor 第 # 个人。
+    t489u: 同一场两人声音不同（scene_voice_map）；后面每一句也带上认人的位置 / 衣着（h3_speaker_cue）。"""
     verb = "sings" if audio_mode == "sing" else "says"
     seen, out = set(), []
+    voices = scene_voice_map(rows)
+    timbres = scene_voice_timbres(rows, voices)  # t490u
+    cues = {k: h3_speaker_cue(r, (notes or {}).get(k, "")) for k, r in enumerate(rows, 1)}
     for i, tr in enumerate(turns):
         n, _name, _ident, text = tr[0], tr[1], tr[2], tr[3]
         mono = bool(tr[4]) if len(tr) > 4 else False
@@ -5515,7 +5789,7 @@ def _h3_dialogue_sentences(rows, turns, *, lang: str, audio_mode: str, notes: di
         gender = (_speaker_identity(rows[n - 1])[1] or "").lower() if ok else ""
         self_pronoun = "herself" if ("woman" in gender or "female" in gender or "girl" in gender) else "himself"
         if n not in seen and ok:
-            who = _h3_speaker_phrase(rows[n - 1])
+            who = _h3_speaker_phrase(rows[n - 1], voices.get(n), timbres.get(n, ""))
             note = clean_speaker_note((notes or {}).get(n, ""))
             if note:
                 nm_at = who.find(nm)
@@ -5534,7 +5808,10 @@ def _h3_dialogue_sentences(rows, turns, *, lang: str, audio_mode: str, notes: di
                          f"(inner monologue; mouth closed, NO lip sync)")
             else:
                 nxt = "answers" if i and turns[i - 1][0] != n else "says"
-                who_s = f"{nm} {sid} {nxt} in the next separate section"
+                cue = cues.get(n, "") if ok else ""
+                if ok and timbres.get(n):  # t490u: 后面每一句也写这个人自己的音色
+                    cue = "; ".join(x for x in (cue, f"own {timbres[n]} voice") if x)
+                who_s = f"{nm}" + (f" ({cue})" if cue else "") + f" {sid} {nxt} in the next separate section"
         seen.add(n)
         when = ""
         if timeline and i < len(timeline) and audio_mode in ("talk", "none"):
@@ -6859,6 +7136,8 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     if said:
         if _silent:
             shot.append(_silent["summary"])  # t453u
+        if not _single_inner and audio_mode != "sing":  # t490u: 逐句定位说话人（Strata 不许删）
+            shot.extend(speaker_line_checklist(rows, turns, notes, portrait_pictures))
         shot.append(H3_SPOKEN_LEAD)  # t336u: 讲话 = 音轨 + 一字不多不少，一次，紧挨在台词前
         shot.append(" ".join(said))
         if audio_mode == "sing":
@@ -7136,6 +7415,13 @@ def build_video_flow_prompt(
         )
     instruction.append(_video_form_line(narrative, mode, host_case))
     instruction += speech
+    if use_speaking and len(scenes) == 1 and content_key in ("speaking", "dialogue") \
+            and not _speech_scene_flags(scenes)["single"]:  # t490u: 逐句定位说话人
+        try:
+            _ck_rows, _ck_turns, _r = h3_speaker_map(scenes[0])
+            instruction += speaker_line_checklist(_ck_rows, _ck_turns)
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 逐句定位清单没写进提示词：{exc}")
     instruction += _video_people_lines(vis_cast, frames, host_narrator, (actor_override or "").strip(), narrative)
     instruction += _video_direction_lines(dir_scenes, use_visual)  # t181u
     instruction.append(_video_text_line(text, background, narrative))
@@ -9534,16 +9820,20 @@ def _minimax_align_frames(n: int) -> int:
 
 
 def _minimax_real_seconds(n: float) -> float:
-    """t166u: MiniMax 名义秒数 → 实际秒数（17k+5 帧 / 24fps，和 sd_image_processor.minimax_h3_frames 一致）。"""
-    return _minimax_align_frames(max(5, int(round(float(n) * 24)))) / 24
+    """t166u: MiniMax 名义秒数 → 实际秒数（17k+5 帧 / 24fps，和 sd_image_processor.minimax_h3_frames 一致）。
+    t498u: 最长 277 帧（11.54 秒），旧的 12 秒（294 帧）也夹到这里。"""
+    return min(MINIMAX_MAX_FRAMES_PROMPT, _minimax_align_frames(max(5, int(round(float(n) * 24))))) / 24
+
+
+MINIMAX_MAX_FRAMES_PROMPT = 277  # t498u: 与 sd_image_processor.MINIMAX_MAX_FRAMES 同一格（17*16+5 = 11.54 秒）
 
 
 def _minimax_frames_for_speech(speech_seconds: float) -> int:
-    """ceil(s×24)+1 then 17n+5, clamped to 124–311 frames (5.17–12.96s)."""
+    """ceil(s×24)+1 then 17n+5, clamped to 124–277 frames (5.17–11.54s)."""
     import math
 
     lo = _minimax_align_frames(max(5, int(round(5 * 24))))
-    hi = 311  # 与 sd_image_processor.MINIMAX_MAX_FRAMES 同一格（17*18+5）
+    hi = MINIMAX_MAX_FRAMES_PROMPT
     s = float(speech_seconds or 0)
     if s <= 0:
         return lo
@@ -9561,7 +9851,7 @@ def _len_real(o, opts) -> float:
 
 
 def _len_cap(o, opts) -> float:
-    """放得下的上限：名义 + 0.5 秒容差；MiniMax 实际帧长更长时用实际长度（12 秒档 = 12.25）。"""
+    """放得下的上限：名义 + 0.5 秒容差；MiniMax 实际帧长更长时用实际长度（12 秒档现在夹到 11.54）。"""
     return max(float(str(o)[:-1]) + AUTO_LENGTH_SLACK, _len_real(o, opts))
 
 
@@ -9638,10 +9928,10 @@ def _resolved_speech_seconds(text: str, normal_secs=None) -> tuple:
 
 
 def auto_minimax_dynamic_choice(text: str, normal_secs=None) -> tuple:
-    """MiniMax 自动：ceil(台词秒×24)+1，向上对齐 17n+5，夹在 124–311 帧（5.17–12.96 秒）。
+    """MiniMax 自动：ceil(台词秒×24)+1，向上对齐 17n+5，夹在 124–277 帧（5.17–11.54 秒）。
 
     返回 (长度如 '7.291666667s', 语速档 s, 正常语速秒数, 说明)。
-    太短用最短；超过最长用 12.96 秒并沿用现有说快 / 导入放慢。分辨率仍是 12 秒那一档。
+    太短用最短；超过最长用 11.54 秒（277 帧，1184x672）并沿用现有说快 / 导入放慢（t498u）。
     """
     secs, src, _ = _resolved_speech_seconds(text, normal_secs)
     if secs <= 0:
@@ -9687,7 +9977,7 @@ AUTO_LEN_STD = ("6s", "10s", "15s")  # Grok / Gemini 的长度选项（和生场
 
 def auto_length_for_backend(text: str, minimax: bool, normal_secs=None) -> tuple:
     """生场视频「自动」和本场内容里的讲话估算共用：(长度, 语速档, 正常语速秒数, 说明)。
-    MiniMax：动态帧数（5.17–12.96 秒 / 124–311 帧）；Grok / Gemini 仍是 6/10/15。"""
+    MiniMax：动态帧数（5.17–11.54 秒 / 124–277 帧）；Grok / Gemini 仍是 6/10/15。"""
     if minimax:
         return auto_minimax_dynamic_choice(text, normal_secs)
     return auto_length_speed_choice(text, AUTO_LEN_STD, normal_secs)
@@ -9703,15 +9993,137 @@ def speech_pace_line(speed: float) -> str:
             "finish before the clip ends.")
 
 
-def scene_speech_label(scene) -> str:
-    """t165u: 本场内容工具栏的讲话长度估算（和「自动」用的同一个数、同一个函数）。"""
+def scene_speech_seconds(scene) -> float:
+    """t493u: 工具栏「讲话≈X秒」的那个数（没有讲话 0）。"""
     text = str((scene or {}).get("speak_action") or "") if isinstance(scene, dict) else ""
     if scene_clip_seconds(text) <= 0:
-        return "讲话 —"
+        return 0.0
     tl = h3_speaker_timeline(scene) if isinstance(scene, dict) else []
     norm = tl[-1][1] if tl else None
     _l, _s, secs, _w = auto_length_for_backend(text, True, norm)
+    return float(secs or 0.0)
+
+
+def scene_speech_label(scene) -> str:
+    """t165u: 本场内容工具栏的讲话长度估算（和「自动」用的同一个数、同一个函数）。"""
+    secs = scene_speech_seconds(scene)
+    if secs <= 0:
+        return "讲话 —"
     return f"讲话≈{secs:.1f}秒"  # t169u: 只显示讲话长度
+
+
+# ---- t493u: Grok / Gemini 固定长度（6 / 10 / 15 秒）而讲话更长：生成时说快，导入时把视频放慢拉长到讲话长度 ----
+STRETCH_MAX_FACTOR = 2.0  # 最多放慢 2 倍（导入裁剪变速 trim_video 的下限也是速度 0.5）
+STRETCH_TOLERANCE = 0.1  # 相差 0.1 秒以内不变速
+STRETCH_TARGET_KEY = "target_seconds"  # 记在 scene["video_speech_speed"] 里
+
+
+STD_LENGTH_6_MAX = 7.0  # t494u: 讲话 ≤ 7 秒 → 6 秒
+STD_LENGTH_10_MAX = 12.0  # t494u: 7 < 讲话 ≤ 12 秒 → 10 秒；再长 → 15 秒
+
+
+def std_length_for_speech(secs) -> str:
+    """t494u: Grok / Gemini 按讲话估算（工具栏「讲话≈X秒」）自动选长度：≤7 → 6s，≤12 → 10s，更长 → 15s。
+    没有讲话（≤ 0）返回 ""（不动现在选的）。比视频长的讲话导入时再放慢拉长（t493u）。"""
+    try:
+        s = float(secs or 0)
+    except (TypeError, ValueError):
+        return ""
+    if s <= 0:
+        return ""
+    if s <= STD_LENGTH_6_MAX + 1e-9:
+        return "6s"
+    if s <= STD_LENGTH_10_MAX + 1e-9:
+        return "10s"
+    return "15s"
+
+
+def scenes_std_length(scenes) -> tuple:
+    """t494u: 这些场（通常一场）的讲话秒数合计和自动选的长度 (秒, "6s"/"10s"/"15s"/"")。"""
+    secs = sum(scene_speech_seconds(s) for s in (scenes or []) if isinstance(s, dict))
+    return secs, std_length_for_speech(secs)
+
+
+def fixed_length_speech_plan(text: str, length: str, normal_secs=None) -> tuple:
+    """t493u: Grok / Gemini 手选固定长度时：(导入要拉到的讲话秒数, 提示词说快的语速档, 说明)。
+    讲话放得下（≤ 长度 + 0.1 秒）→ (0.0, 1.0, 说明)：不说快，导入不变速。
+    讲话秒数和工具栏「讲话≈」同一个算法（_resolved_speech_seconds，配音时间轴可信时用它）。"""
+    try:
+        D = float(str(length or "").rstrip("sS"))
+    except (TypeError, ValueError):
+        return 0.0, 1.0, ""
+    secs, src, _ = _resolved_speech_seconds(text or "", normal_secs)
+    if D <= 0 or secs <= 0:
+        return 0.0, 1.0, ""
+    if secs <= D + STRETCH_TOLERANCE:
+        return 0.0, 1.0, f"讲话约 {secs:.1f} 秒（{src}）放得进 {D:g} 秒，不变速"
+    pace = round(max(AUTO_SPEED_FLOOR, D / secs), 3)
+    factor = secs / D
+    over = (f"（⚠️ 超过最多放慢 {STRETCH_MAX_FACTOR:g} 倍，导入后只到约 {D * STRETCH_MAX_FACTOR:.1f} 秒）"
+            if factor > STRETCH_MAX_FACTOR + 1e-9 else "")
+    return round(secs, 2), pace, (f"讲话约 {secs:.1f} 秒（{src}）> 固定 {D:g} 秒：说快 {1 / pace:.2f} 倍，"
+                                  f"导入时放慢约 {min(factor, STRETCH_MAX_FACTOR):.2f} 倍拉到讲话长度{over}")
+
+
+def stretch_speed_for(video_secs, target_secs, max_factor: float = STRETCH_MAX_FACTOR,
+                      tol: float = STRETCH_TOLERANCE) -> tuple:
+    """t493u: 视频比讲话短 → (速度 s, 放慢倍数 factor, 警告)。输出时长 = 视频 / s = 视频 × factor。
+    相差 ≤ tol 或视频更长 → (1.0, 1.0, "")（更长的不加速，照旧）。超过 max_factor 按 max_factor 并警告。"""
+    try:
+        v = float(video_secs or 0)
+        t = float(target_secs or 0)
+    except (TypeError, ValueError):
+        return 1.0, 1.0, ""
+    if v <= 0 or t <= 0 or t <= v + tol:
+        return 1.0, 1.0, ""
+    factor = t / v
+    warn = ""
+    if factor > max_factor + 1e-9:
+        warn = (f"⚠️ 讲话 {t:.2f} 秒是视频 {v:.2f} 秒的 {factor:.2f} 倍，超过最多放慢 {max_factor:g} 倍；"
+                f"只放慢到 {max_factor:g} 倍（约 {v * max_factor:.2f} 秒）")
+        factor = float(max_factor)
+    return round(1.0 / factor, 4), factor, warn
+
+
+def recorded_stretch_target(scene, path: str) -> float:
+    """t493u: 这一场提交时记下的讲话秒数（Grok / Gemini 固定长度且讲话更长才有），只认这个文件（规则同语速档）。
+    MiniMax、没有讲话、或已经按「自动」说快的 → 0。"""
+    rec = scene.get("video_speech_speed") if isinstance(scene, dict) else None
+    if not isinstance(rec, dict) or recorded_speech_speed(scene, path) is None:
+        return 0.0
+    if recorded_no_speech(scene, path):
+        return 0.0
+    if "minimax" in str(rec.get("backend") or "").lower():
+        return 0.0
+    try:
+        t = float(rec.get(STRETCH_TARGET_KEY) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return t if t > 0 else 0.0
+
+
+def import_speed_for_video(scene, path: str, video_secs) -> tuple:
+    """t493u: 导入生成的视频时用的速度（输出 = 区间 / 速度）和说明。
+    没有讲话 → 1.0（照旧配声对齐本场音频）；「自动」记了语速档 < 1 → 用它（照旧）；
+    Grok / Gemini 固定长度记了讲话秒数且视频更短 → 放慢拉到讲话长度（最多 2 倍）；其余 1.0。"""
+    if not isinstance(scene, dict) or not path:
+        return 1.0, ""
+    if recorded_no_speech(scene, path):
+        return 1.0, ""
+    s = recorded_speech_speed(scene, path)
+    if s is None:
+        return 1.0, ""
+    if s < 0.999:
+        return s, f"生成时说快了，按语速档 {s:g} 放慢"
+    target = recorded_stretch_target(scene, path)
+    if not target:
+        return 1.0, ""
+    speed, factor, warn = stretch_speed_for(video_secs, target)
+    if speed >= 0.9999:
+        return 1.0, f"视频 {float(video_secs or 0):.2f} 秒不短于讲话 {target:.2f} 秒，不变速"
+    note = (f"固定长度视频 {float(video_secs):.2f} 秒 < 讲话 {target:.2f} 秒：放慢 ×{factor:.3f}"
+            f"（速度 {speed:g}，约 {float(video_secs) * factor:.2f} 秒）")
+    return speed, note + (f"；{warn}" if warn else "")
 
 
 def recorded_speech_speed(scene, path: str):
@@ -10142,9 +10554,12 @@ def _picture_actor_lines(actor_rows: list, backend: str, *, fresh: bool = False)
         ]
     else:
         lines = [
-            "ACTOR: these are the people of this scene. Match each person by the clothes, hair and features "
-            "in the parentheses, never by an action. If a listed person is missing from the picture, add them "
-            "at the opening moment. Do not remove people who are already in the picture.",
+            "ACTOR: this list is not everyone in the picture. Count the people already in the base picture "
+            "and keep about that many. People already there who are not listed stay; do not delete them. "
+            "Match a listed person onto someone already in the picture by importance: the first listed person "
+            "is the most important person in the picture, the second listed person is the second most important, "
+            "and so on. Match them by the clothes, hair and features in the parentheses, never by an action. "
+            "If a listed person is missing from the picture, add them at the opening moment.",
         ]
     rows = [row for row in actor_rows if row.get("role") != "host" or row.get("image_no")]
     host = any(row.get("role") == "host" for row in rows)
@@ -10171,8 +10586,10 @@ def _picture_actor_lines(actor_rows: list, backend: str, *, fresh: bool = False)
                 lines.append(f"{ref} is the portrait of {person}, not a scene to edit. In the new picture, match "
                              "their face, hair and clothing. Do not copy the portrait's background, lighting or art style.")
             else:
-                lines.append(f"{ref} is the portrait of {person}. Match their face, hair and clothing, "
-                             "using the project style and the lighting of the base picture.")
+                lines.append(f"{ref} is the portrait of {person}, one person already in the picture, "
+                             "matched by the importance order above. Match their face, hair and clothing, "
+                             "using the project style and the lighting of the base picture. "
+                             "Do not remove the other people.")
         elif fresh:
             lines.append(f"{person} has no portrait attached. Draw them from this description only.")
         else:
@@ -10327,7 +10744,9 @@ def build_picture_content_edit_prompt(
         lines.append(
             "The final image must be a full-color photorealistic scene with three-dimensional depth, "
             "natural material colors and photographic detail. When the source is a drawing or printed page, "
-            "use the depicted scene as a layout guide and rebuild it as a real place. Fill the frame with the scene; "
+            "use the depicted scene as a layout guide and rebuild it as a real place. "
+            "Keep every person shown in that layout, including people who have no portrait. "
+            "Fill the frame with the scene; "
             "omit paper texture, page margins and pencil or ink strokes. Do not simply lighten or tint the drawing."
         )
     if fyi:
@@ -10361,7 +10780,8 @@ def build_picture_content_edit_prompt(
             lines.append("Keep any narration off-screen. Do not add or show a host without a portrait.")
         if rows:
             lines.append("Add a listed person when missing or correct their identity when wrong. "
-                         "Keep people who already match in their original positions. No unlisted new people.")
+                         "Keep people who already match in their original positions. "
+                         "People already in the picture who are not listed stay. Do not delete them.")
             for row in rows:
                 parts = str(row.get("name") or "").split("/")
                 person = _comfy_person(row)

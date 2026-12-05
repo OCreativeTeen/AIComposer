@@ -6,7 +6,8 @@ polish_video_prompt(prompt, backend) -> (新提示词, 说明)。任何失败（
 import re
 import time
 
-POLISH_TIMEOUT_S = 60.0
+# 本机 Strata 改写整段 H3 提示词经常超过 60 秒，读超时就整段退回原文。和 LLMApi 里的 Strata 客户端一样给 180 秒。
+POLISH_TIMEOUT_S = 180.0
 
 _SYS_GENERAL = """You are an expert prompt editor for AI video generation (Grok Imagine / Google Veo).
 Rewrite the user's video prompt into ONE concise, precise video-generation prompt in English.
@@ -62,6 +63,7 @@ Rules:
 - Faithful animation / No new people (t422u/t424u): if the prompt has the sentence starting "Faithful animation:" or "No new people:", copy each verbatim, once. Only what is already in the start picture moves: never add a person, protagonist, crowd, passer-by or any figure that is not already in it, and never write any region, country, era, period, culture or stage description that the prompt does not already contain. With "Faithful animation:" the clip only brings the picture itself (its people, background, scene content and keyword lettering) to life.
 - Cast lock: copy the sentences starting "Exactly ... in the whole video" and "Any change of pose or place" verbatim. Never add a person. When the description really changes someone's pose or place (sits down, stands up, walks to...), write it as that same person moving there from where they are, never as a second copy; a person already sitting or standing in <Picture 1> simply stays there, so never invent a move. Do not describe the same move a second time in other words.
 - Copy every sentence that contains a <d> block exactly as given, together with the speaker description in front of it (for example "The young man 林浩 with a young male voice (voice Leo) (S2) says:"), including the bracketed description of each person, the times, the "while ... listens with closed lips" part and the "lip movement switches to ..." part. Rewrite only the sentences without <d>.
+- Speaker ids and order (t489u): never renumber the speakers and never change which (S1)/(S2) id says which <d> line; keep every <d> line with the same (S#) id in front of it, in the same order, and never reorder the people. Any renumbering was already done by the program before you; it is final.
 - Lip sync and speaker mapping are the most important facts of this prompt. Copy the sentence starting "Speaker map:" and the sentence starting "Lip sync:" verbatim, with every bracketed person description. Never drop, shorten, swap or soften the lip-sync emphasis, who speaks, who stays silent with closed lips, the switch of the moving mouth when the speaker changes, or each speaker's seat/side (left/right) and clothing in the brackets. Every (S1)/(S2) id always means the same person as in the Speaker map; never move a speaker to the other person's seat or outfit.
 - Self-talk (t241/t250/t283/t284/t285/t286): if the prompt contains the sentence starting "Self-talk:" or "Entire-scene self-talk:" or "Speaker marks:" or "Spoken words:" or "Audible voices:" or "Single audible voice:" or "Speak once:", copy each verbatim. Copy BEGIN_SPOKEN_TRANSCRIPT ... END_SPOKEN_TRANSCRIPT verbatim. Never drop them. <N> and <Ns> are the identical actor N (lowercase s is speech mode, not another person). Self-talk lines marked <Ns> have NO lip sync (mouth closed) and are that actor's exact speaking text, not picture narration; only interactive dialogue has lip sync. Visual / "Silent picture direction" text is never spoken. Cast count is not speaker count: a visible person with no speaking turn never speaks or repeats the line. If the same words appear in a <d> tag and in the transcript, speak them once only.
 - Actor-is-truth for positioning (t223): each speaker's left/right/seat comes ONLY from the Speaker map brackets (which come from the actor parenthesis). If "What happens while they talk" (or any action sentence) puts a named person on the opposite side or in the other person's seat, ignore that positioning — do not rewrite, swap, or merge seats from the action text; keep the Speaker map seats. You may keep story actions, gestures and props from the action text.
@@ -82,6 +84,15 @@ _BEATS_BULLET = (
 )
 _SYS_GENERAL = _SYS_GENERAL.replace("\nOutput only the final prompt", "\n" + _BEATS_BULLET + "Output only the final prompt", 1)
 _SYS_H3 = _SYS_H3.replace("\nOutput only the final prompt", "\n" + _BEATS_BULLET + "Output only the final prompt", 1)
+_LINE_CHECK_BULLET = (  # t490u（Tom）：逐句定位说话人的清单，Strata 不许删、不许改
+    "- Line-by-line speaker check (t490u): copy every sentence starting \"Line check \" verbatim, once each, in the "
+    "same order and place. Each one tells the video model to find the speaker of that line in the frame (position, "
+    "clothes, face / portrait) before the line, to let only that person speak it while the others keep their mouths "
+    "closed, and to look for the speaker again for the next line; neighbouring lines of different (S) ids are never "
+    "merged into one person's speech. Never renumber the speakers and never change the person order.\n"
+)
+_SYS_GENERAL = _SYS_GENERAL.replace("\nOutput only the final prompt", "\n" + _LINE_CHECK_BULLET + "Output only the final prompt", 1)
+_SYS_H3 = _SYS_H3.replace("\nOutput only the final prompt", "\n" + _LINE_CHECK_BULLET + "Output only the final prompt", 1)
 
 
 def _clean(text: str) -> str:
@@ -242,6 +253,25 @@ def _restore_all_prefixed(original: str, polished: str, prefix: str) -> str:
     return (out[:k].rstrip() + " " + add + out[k:]) if k >= 0 else (out.rstrip() + " " + add)
 
 
+def restore_line_checks(original: str, polished: str) -> str:
+    """t490u: 「Line check …」逐句定位说话人的句子：按原文逐句换回，丢了的补在对话前；多出来的（Strata 自己编的）删掉。"""
+    from config_prompt import LINE_CHECK_PREFIX
+
+    wants = _sentences_with_prefix(original or "", LINE_CHECK_PREFIX)
+    if not wants:
+        return polished or ""
+    out = _restore_all_prefixed(original, polished or "", LINE_CHECK_PREFIX)
+    have = _sentences_with_prefix(out, LINE_CHECK_PREFIX)
+    while len(have) > len(wants):
+        extra = have[-1]
+        k = out.rfind(extra)
+        if k < 0:
+            break
+        out = out[:k].rstrip(" ") + " " + out[k + len(extra):].lstrip(" ")
+        have = _sentences_with_prefix(out, LINE_CHECK_PREFIX)
+    return out
+
+
 def restore_h3_locked_lines(original: str, polished: str) -> str:
     """t150u: 「Speaker map:」「Lip sync:」两句：Strata 改了就换回原句，丢了就补在对话前。"""
     out = _restore_all_prefixed(original, polished or "", "Separate section: ")
@@ -309,6 +339,20 @@ def split_reference_block(prompt: str) -> tuple:
     return "", text
 
 
+_D_BLOCK = re.compile(r"<d>(.*?)</d>", re.S)
+_SID = re.compile(r"\(S(\d+)\)")
+
+
+def dialogue_speakers(text: str) -> list:
+    """t489u: [(说话人编号, 台词)]：每个 <d> 块前面（从上一个 </d> 起）最后出现的 (S#)。"""
+    out, prev = [], 0
+    for m in _D_BLOCK.finditer(text or ""):
+        ids = _SID.findall((text or "")[prev:m.start()])
+        out.append((int(ids[-1]) if ids else 0, " ".join(m.group(1).split())))
+        prev = m.end()
+    return out
+
+
 def validate(original: str, polished: str, backend: str) -> str:
     """返回 '' 表示通过，否则是原因。"""
     h3 = str(backend or "").startswith("minimax")  # t188u/t194u: minimax_5070ti / minimax_5060 / minimax_dual
@@ -373,6 +417,10 @@ def validate(original: str, polished: str, backend: str) -> str:
     for line in _dialogue_lines(original, h3):
         if line not in polished:
             return f"台词没有原样保留：{line[:40]}"
+    if h3:  # t489u: 每句台词前面的说话人编号不许变（Strata 只改描述，不动谁说哪句）
+        want, got = dialogue_speakers(original), dialogue_speakers(polished)
+        if want and got != want:
+            return "Strata 改了说话人（哪句台词由谁说）"
     if h3:
         first = original.strip().splitlines()[0].strip()
         if polished.strip().splitlines()[0].strip() != first:
@@ -445,9 +493,11 @@ def polish_video_prompt(prompt: str, backend: str, timeout_s: float = POLISH_TIM
         resp = client.chat.completions.create(**req)
         out = _clean(resp.choices[0].message.content if resp and resp.choices else "")
     except Exception as exc:  # noqa: BLE001
-        import traceback
+        timed_out = type(exc).__name__ in ("APITimeoutError", "ReadTimeout", "TimeoutException") or "timed out" in str(exc).lower()
+        if not timed_out:
+            import traceback
 
-        traceback.print_exc()
+            traceback.print_exc()
         why = f"Strata 调用失败（{type(exc).__name__}: {str(exc)[:120]}），用原提示词"
         print(f"[Strata 精简] {why}")
         return prompt, why
@@ -459,6 +509,7 @@ def polish_video_prompt(prompt: str, backend: str, timeout_s: float = POLISH_TIM
         print(f"[Strata 精简] 禁字幕第一行恢复跳过：{_e}")
     out = restore_direction_lines(prompt, out)  # t181u
     out = restore_h3_locked_lines(prompt, out)  # t150u / t283u: locked speaker/lip-sync/identity sentences
+    out = restore_line_checks(prompt, out)  # t490u: 逐句定位说话人（Grok / Gemini / H3 都一样）
     from config_prompt import (  # t241u / t283u / t284u / t321u
         ensure_h3_monologue_no_lipsync_rules,
         ensure_speaker_semantics_rules,
@@ -478,6 +529,7 @@ def polish_video_prompt(prompt: str, backend: str, timeout_s: float = POLISH_TIM
     if str(backend or "").startswith("minimax"):
         out = restore_h3_dialogue(prompt, out)  # t172u: 对话部分一律用原文
         out = restore_h3_locked_lines(prompt, out)  # after dialogue restore
+        out = restore_line_checks(prompt, out)  # t490u
         out = ensure_h3_monologue_no_lipsync_rules(out, has_monologue=_has_mono)  # t241u
         out = ensure_speaker_semantics_rules(
             out, has_speaking=_has_speaking, has_monologue=_has_mono, single_inner=_single_inner,
@@ -520,6 +572,7 @@ def polish_video_prompt(prompt: str, backend: str, timeout_s: float = POLISH_TIM
 
     out = restore_portrait_reference_rule(prompt, out)  # t340u: 「Single scene shot:」恰好一句
     out = restore_video_locked_rules(prompt, out)  # t369u: 最后再核对关键字句 + 画风锁定句
+    out = restore_line_checks(prompt, out)  # t490u: 最后再核对一次逐句定位
     why = f"Strata 精简完成：{len(prompt)} → {len(out)} 字（{secs:.1f} 秒）"
     print(f"[Strata 精简] {why}")
     return out, why

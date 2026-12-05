@@ -1,4 +1,4 @@
-"""t201u: MiniMax 带场景音频（作为说话 / 作为唱歌）时，音频超过上限（311 帧 = 12.958… 秒）就分段生成再接起来。
+"""t201u: MiniMax 带场景音频（作为说话 / 作为唱歌）时，音频超过上限（277 帧 = 11.541… 秒，t498u）就分段生成再接起来。
 
 每段不超过这个上限、≥ 4 秒，切点尽量平均、并挪到附近的静音（ffmpeg silencedetect）里，不切断字；切点对齐到 1/24 秒。
 第 1 段用场景起始图，第 k 段用第 k-1 段（裁好后）的最后一帧当起始图；所有段在同一台机器上依次跑。
@@ -11,7 +11,7 @@ import subprocess
 import threading
 
 FPS = 24
-SEG_MAX = 311 / 24  # 与 sd_image_processor.MINIMAX_MAX_FRAMES 同一格。分辨率仍用 12 秒档。
+SEG_MAX = 277 / 24  # t498u: 与 sd_image_processor.MINIMAX_MAX_FRAMES 同一格（11.54 秒，1184x672）。
 SEG_MIN = 4.0
 SNAP_WINDOW = 2.5  # 理想切点前后多少秒内找静音
 
