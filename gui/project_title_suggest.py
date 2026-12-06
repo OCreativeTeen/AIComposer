@@ -1,7 +1,8 @@
-"""项目名称建议：按场景内容用本机 Strata 生成 3 个项目名，再在一个小窗里选（当前名称在最前）。
+"""名称建议：本机 Strata 出 3 个名字，再在一个小窗里选。
 
-STORY 窗（智能生成之后）和魔法工作流（双击「标题」）共用这里的 ``suggest_project_titles`` 和
-``ask_project_title``。改名本身由调用方按各自原有的保存路径完成。
+生成场景之后，这是下一次新建项目用的名字，不改故事名，也不改已有项目。
+故事还没有名称时，另一次只读分析报告，写进故事名称。
+魔法工作流里双击标题，仍是手工改当前项目的名字。
 """
 from __future__ import annotations
 
@@ -14,7 +15,8 @@ import tkinter.ttk as ttk
 from typing import Callable
 
 SCENE_TEXT_FIELDS = (
-    "caption", "visual", "speaking", "voiceover", "scene_narration", "narration_content", "narration", "content",
+    "caption", "visual", "speak_action", "speaking", "voiceover", "scene_narration",
+    "narration_content", "narration", "content",
 )
 SCENE_TEXT_MAX_CHARS = 6000
 TITLE_MAX_CHARS = 60
@@ -110,15 +112,25 @@ def content_is_traditional(text: str) -> bool:
     return t > s
 
 
-def _title_prompt(chinese: bool, traditional: bool = False) -> str:
+def _title_prompt(chinese: bool, traditional: bool = False, *, from_scenes: bool = True) -> str:
     # t168u: 整个故事的总名字，不是某一场的标题；文字跟内容同一种字体（繁/简）
     if chinese:
         lang = "Traditional Chinese (繁體中文)" if traditional else "Simplified Chinese (简体中文)"
     else:
         lang = "the same language as the content"
     limit = "at most 16 Chinese characters" if chinese else "at most 8 words"
+    if from_scenes:
+        source = (
+            "Below is the story's scene content, scene by scene (caption, what is shown, what is said). "
+            "Name the whole story from these scenes only. Do not use a theme that these scenes do not contain."
+        )
+    else:
+        source = (
+            "There is no scene content yet. Below is the story summary or the analysis report. "
+            "Name the whole story from this text."
+        )
     return (
-        "You name a whole story. Below is the complete story: an optional summary, then every scene in order. "
+        "You name a whole story. " + source + " "
         "Read all of it and propose exactly 3 overall titles for the WHOLE story: its theme, its central relationship "
         "or its turning point. A title names the story as a whole; it is never just the caption of one scene. "
         f"Write them in {lang}. Each title is {limit}. "
@@ -128,14 +140,17 @@ def _title_prompt(chinese: bool, traditional: bool = False) -> str:
 
 
 def story_text_for_titles(scenes, summary: str = "", max_chars: int = SCENE_TEXT_MAX_CHARS) -> str:
-    """t168u: 摘要 + 每场一行（场景号、caption、speaking、visual 摘要），给起总名字用。"""
+    """每场一行（场景号、caption、speak_action / speaking、visual）。
+
+    ``summary`` 只在调用方明确要带摘要时才写在前面。有场景内容时起名不传摘要。
+    """
     head = f"摘要 / Summary: {summary.strip()}\n\n" if (summary or "").strip() else ""
     rows: list[str] = []
     for i, scene in enumerate(scenes or [], 1):
         if not isinstance(scene, dict):
             continue
         bits = []
-        for key in ("caption", "speaking", "visual"):
+        for key in ("caption", "speak_action", "speaking", "visual"):
             val = re.sub(r"<\s*\d+(?:\.\d+)?\s*>", " ", str(scene.get(key) or ""))
             val = re.sub(r"\s+", " ", val).strip()
             if val:
@@ -145,24 +160,41 @@ def story_text_for_titles(scenes, summary: str = "", max_chars: int = SCENE_TEXT
     return (head + "\n".join(rows))[:max_chars].rstrip()
 
 
+def title_material(scenes, summary: str = "", source_text: str = "") -> tuple[str, str]:
+    """起名用哪一段文字。
+
+    已经有场景 JSON（caption / 画面 / 讲话）就只用场景，不用摘要，也不用分析报告。
+    没有场景内容时，才用摘要和分析报告。
+    返回 (文字, "scenes" 或 "fallback")。都没有则文字为空。
+    """
+    scene_text = (story_text_for_titles(scenes) or scenes_text_for_titles(scenes) or "").strip()
+    if scene_text:
+        return scene_text[:SCENE_TEXT_MAX_CHARS].rstrip(), "scenes"
+    parts = []
+    if (summary or "").strip():
+        parts.append("摘要 / Summary:\n" + summary.strip())
+    if (source_text or "").strip():
+        parts.append("分析报告:\n" + source_text.strip())
+    text = "\n\n".join(parts).strip()
+    if not text:
+        return "", ""
+    return text[:SCENE_TEXT_MAX_CHARS].rstrip(), "fallback"
+
+
 def suggest_project_titles(scenes, current: str = "", n: int = 3, source_text: str = "", summary: str = "",
                            avoid=()) -> list[str]:
     """本机 Strata（llm_api.MODEL_SIMPLE）出 n 个项目名。失败或没内容就抛 RuntimeError。不开手动窗口。
 
-    给了 ``source_text``（分析报告）就用它，否则用场景内容。
+    有场景内容就从场景 JSON 起名。没有场景才用摘要或分析报告（``source_text``）。
     """
-    text = (source_text or "").strip()
-    if text:
-        text = text[:SCENE_TEXT_MAX_CHARS].rstrip()
-    else:
-        text = story_text_for_titles(scenes, summary) or scenes_text_for_titles(scenes)
+    text, kind = title_material(scenes, summary, source_text)
     if not text:
-        raise RuntimeError("没有场景内容，不能生成项目名称。")
+        raise RuntimeError("没有场景内容，也没有摘要或分析报告，不能生成项目名称。")
     import utility.llm_api as llm_api
 
     api = llm_api.LLMApi(llm_api.MODEL_SIMPLE)
     api.manual_fallback = False
-    prompt = _title_prompt(content_is_chinese(text), content_is_traditional(text))
+    prompt = _title_prompt(content_is_chinese(text), content_is_traditional(text), from_scenes=(kind == "scenes"))
     avoid = [a for a in (avoid or []) if str(a or "").strip()]
     if avoid:  # t208u: 重新生成：不要重复已经被否掉的名字
         prompt += ("\nThe user rejected these titles; do NOT repeat them or close variants of them, "
@@ -187,8 +219,9 @@ def ask_project_title(
     source_text: str = "",
     summary: str = "",
     on_titles: Callable[[list], None] | None = None,
+    heading: str = "",
 ) -> tk.Toplevel:
-    """选项目名称的小窗：当前名称在最前（默认选中），后面是 3 个建议；可以直接改写。
+    """选名称的小窗：当前名称在最前（默认选中），后面是 3 个建议；可以直接改写。
 
     建议在后台线程生成，界面不卡；失败时只留当前名称并显示原因。选了和当前不同的名称才调用 ``on_chosen(name)``。
     """
@@ -199,7 +232,7 @@ def ask_project_title(
     dlg.resizable(True, False)
     main = ttk.Frame(dlg, padding=12)
     main.pack(fill=tk.BOTH, expand=True)
-    ttk.Label(main, text="选一个项目名称，或者直接改写：").pack(anchor=tk.W)
+    ttk.Label(main, text=heading or "选一个项目名称，或者直接改写：", wraplength=460, justify=tk.LEFT).pack(anchor=tk.W)
     # t105u: 列表和输入框字体放大约 1/3(从默认字体派生,跟随 DPI)
     import tkinter.font as tkfont
 
@@ -214,8 +247,12 @@ def ask_project_title(
     name_var = tk.StringVar(value=current)
     entry = ttk.Entry(main, textvariable=name_var, width=58, font=_big)
     entry.pack(fill=tk.X)
-    _from_report = bool((source_text or "").strip())
-    _loading_text = "正在根据分析报告生成建议…" if _from_report else "正在根据场景内容生成建议…"
+    _, _kind = title_material(scenes, summary, source_text)
+    _loading_text = (
+        "正在根据场景内容生成建议…" if _kind == "scenes"
+        else "还没有场景内容，正在根据摘要或分析报告生成建议…"
+    )
+    _done_note = "按场景内容" if _kind == "scenes" else "还没有场景，按摘要或分析报告"
     status = tk.Label(main, text=_loading_text, fg="#1a4fa0", anchor="w", justify=tk.LEFT)
     status.pack(fill=tk.X, pady=(6, 0))
     bar = ttk.Frame(main)
@@ -305,7 +342,10 @@ def ask_project_title(
         listbox.selection_clear(0, tk.END)
         _now = (name_var.get() or "").strip()
         listbox.selection_set(choices.index(_now) if _now in choices[1:] else 0)
-        status.config(text=f"已{'重新' if regen else ''}生成 {len(payload)} 个建议（本机 Strata）。", fg="#0a6b0a")
+        status.config(
+            text=f"已{'重新' if regen else ''}生成 {len(payload)} 个建议（本机 Strata，{_done_note}）。",
+            fg="#0a6b0a",
+        )
 
     def _poll(gen: int, regen: bool):
         if done[0] or gen != st["gen"]:

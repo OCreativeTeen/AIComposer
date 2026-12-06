@@ -20,7 +20,7 @@ def projects_for_story(channel_path, story):
             if str(row.get("story_id") or row.get("id") or "") != identity or not profile.get("pid"):
                 continue
             pid = profile["pid"]
-            found[pid] = {"pid": pid, "title": str(profile.get("video_title") or row.get("title") or "未命名项目"),
+            found[pid] = {"pid": pid, "title": str(profile.get("video_title") or "未命名项目"),
                           "path": str(path), "index": index, "row": row}
     return list(found.values())
 

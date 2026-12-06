@@ -1340,9 +1340,11 @@ class ChannelVideosDialogImpl:
                         ).strip()
                         or None
                     ),
-                    # t110u: 项目名 = 选定/手改的名称;没有才用首场 caption
+                    # 新建项目用「生成场景」时记下的名称；没有才用首场 caption。用过就删掉，避免以后保存改掉已有项目。
                     title=(title or vd.get(project_manager.PENDING_PROJECT_TITLE_KEY) or "").strip() or None,
                 )
+                if result == "new" and selected_config and (vd.get(project_manager.PENDING_PROJECT_TITLE_KEY) or "").strip():
+                    vd.pop(project_manager.PENDING_PROJECT_TITLE_KEY, None)
                 if result == "new" and selected_config:
                     _after_new_project_created(
                         selected_config,
@@ -1857,14 +1859,6 @@ class ChannelVideosDialogImpl:
                                 video_detail["analyzed_content"] = text
                             else:
                                 video_detail.pop("analyzed_content", None)
-                _typed = (source_title_var.get() or "").strip()
-                if (
-                    _typed
-                    and _typed != _youtube_row_source_title(video_detail)
-                    and not project_manager.list_json_row_has_project_profile(video_detail)
-                ):
-                    # t110u: 还没项目时手改了名称栏,创建项目时用它作项目名
-                    video_detail[project_manager.PENDING_PROJECT_TITLE_KEY] = _typed
                 _apply_video_detail_titles_from_ui(
                     video_detail,
                     source_title=source_title_var.get(),

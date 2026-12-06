@@ -1597,10 +1597,9 @@ class SceneEditorImpl:
                 return out
 
             def _offer_rename_now(path: str) -> None:
-                """问一次：把这一条的名称改成文件名吗？任何文件类型都问；同名或自动起的文件名不问。
+                """问一次：把故事名称改成文件名吗？任何文件类型都问；同名或自动起的文件名不问。
 
-                有名称栏（STORY 窗）：写名称栏，走「保存」按钮的路径。没有名称栏 / 还没有项目：
-                直接写列表行（外层 title；有项目时 project_profile.video_title，没有时记下来供新建项目用）并保存。
+                只改故事的 title。已有项目的 video_title 不动。
                 """
                 from gui.dl.materials_panel import rename_offer_stem
 
@@ -1613,12 +1612,13 @@ class SceneEditorImpl:
                 if not stem:
                     return
                 if not messagebox.askyesno(
-                    "项目名称",
-                    f"要把项目名称改成「{stem}」吗？\n\n现在的名称：{current or '（空）'}",
+                    "故事名称",
+                    f"要把故事名称改成「{stem}」吗？\n\n现在的名称：{current or '（空）'}\n已有项目的名称不会改。",
                     parent=dlg,
                 ):
                     return
-                project_manager.apply_project_name_to_row(video_detail, stem)
+                video_detail["title"] = stem
+                video_detail.pop("video_title", None)
                 if field:
                     field[0].set(stem)
                     field[1]()
@@ -2027,9 +2027,9 @@ class SceneEditorImpl:
                     material_var.set("analyzed")
                 _fill_material_preview()
                 if analyzed_ok:
-                    offer = scene_ui.get("offer_title_suggest")
+                    offer = scene_ui.get("offer_story_name")
                     if callable(offer):
-                        offer(source_text=_story_analysis_text(video_detail, scene_ui))
+                        offer()
 
             def _material_analyze(entry: dict) -> None:
                 kind = entry.get("kind") or ""
@@ -4312,46 +4312,77 @@ class SceneEditorImpl:
                         # 拖进文件改名时用这个名称栏和「保存」按钮的保存
                         scene_ui["name_field"] = (title_var, on_save_story)
 
+                        def _remember_project_title(name: str) -> None:
+                            """生成场景时 Strata 起的名字：只留给下一次新建项目。不改故事名，不改已有项目。"""
+                            name = (name or "").strip()
+                            if not name:
+                                return
+                            video_detail[project_manager.PENDING_PROJECT_TITLE_KEY] = name
+                            on_save_story()
+                            print(f"新项目的名称记为「{name}」。故事名称和已有项目都不改。创建新项目时用这个名字。")
+
+                        def _apply_story_name(name: str) -> None:
+                            """只改故事名称栏。已有项目的名字不动。"""
+                            name = (name or "").strip()
+                            if not name:
+                                return
+                            video_detail["title"] = name
+                            video_detail.pop("video_title", None)
+                            title_var.set(name)
+                            on_save_story()
+
                         def _offer_title_suggestions(_var=title_var, source_text: str = "") -> None:
-                            """出 3 个项目名建议。有 source_text（分析报告）就用它，否则用场景内容。
-                            选了新名称就走「保存」按钮的路径改名。第一项永远是现在的名称。"""
+                            """生成场景之后：按场景 JSON 起一个新项目的名字。不改故事名称栏。"""
                             from gui.project_title_suggest import ask_project_title
 
                             sc = video_detail.get("scene_content")
                             scenes_now = [x for x in sc if isinstance(x, dict)] if isinstance(sc, list) else []
-                            text = (source_text or "").strip()
-                            if not scenes_now and not text:
+                            if not scenes_now:
                                 return
-
-                            def _chosen(name: str) -> None:
-                                _apply_title(name, _var)
 
                             def _record_titles(names: list) -> None:
                                 from gui.dl import gen_history
-                                gen_history.record(video_detail, "titles", "Strata", names)  # 名称建议固定走本机 Strata
+                                gen_history.record(video_detail, "titles", "Strata", names)
 
+                            pending = str(video_detail.get(project_manager.PENDING_PROJECT_TITLE_KEY) or "").strip()
                             ask_project_title(
-                                dlg, current=(_var.get() or "").strip(), scenes=scenes_now,
-                                on_chosen=_chosen, source_text=text,
-                                summary=str(video_detail.get("summary") or ""),
+                                dlg, current=pending, scenes=scenes_now,
+                                on_chosen=_remember_project_title,
+                                title="新项目名称",
+                                heading="这是新建项目时用的名称。不会改上面的故事名称，也不会改已经有的项目。",
                                 on_titles=_record_titles,
                             )
 
-                        def _apply_title(name: str, _var=title_var) -> None:
-                            # 名称栏 → 外层 title；有项目时也改 project_profile.video_title（标题栏显示的就是它）
-                            # t110u: 记下选定的名称(没项目时存 project_title,创建项目时就用它)
-                            project_manager.apply_project_name_to_row(video_detail, name)
-                            _var.set(name)
-                            on_save_story()
-                            cfg = project_manager.PROJECT_CONFIG
-                            if isinstance(cfg, dict) and (cfg.get("pid") or "") and (
-                                cfg.get("pid") == project_manager.list_json_row_workflow_pid(video_detail)
-                            ):
-                                cfg["video_title"] = name  # 同一项目开着时，以后保存项目配置不会改回旧名
+                        def _offer_story_name() -> None:
+                            """故事还没有名称时，按分析报告起一次。已有名称就不再自动改。"""
+                            if (title_var.get() or "").strip():
+                                return
+                            report = str(video_detail.get("analyzed_content") or "").strip()
+                            if not report:
+                                return
+                            sid = str(video_detail.get("story_id") or video_detail.get("id") or "")
+                            seen = getattr(dlg, "_story_name_offered", None)
+                            if not isinstance(seen, set):
+                                seen = set()
+                                dlg._story_name_offered = seen
+                            if sid in seen:
+                                return
+                            seen.add(sid)
+                            from gui.project_title_suggest import ask_project_title
+
+                            ask_project_title(
+                                dlg, current="", scenes=[],
+                                on_chosen=_apply_story_name,
+                                title="故事名称",
+                                source_text=report,
+                                heading="故事还没有名称。按分析报告起一个。有了名称以后，只能在上面的名称栏里手工改。",
+                            )
 
                         scene_ui["offer_title_suggest"] = _offer_title_suggestions
-                        scene_ui["title_apply"] = _apply_title
+                        scene_ui["offer_story_name"] = _offer_story_name
+                        scene_ui["title_apply"] = _remember_project_title
                         scene_ui["title_var"] = title_var
+                        dlg.after(400, _offer_story_name)
                     # 第 3 行：生成摘要 → 空一段 → 重新生成项目 → 保存（保存放最后）。
                     if callable(on_save_story):
                         ttk.Frame(scene_ui["smart_slot"], width=28).pack(side=tk.LEFT)

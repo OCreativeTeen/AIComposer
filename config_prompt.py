@@ -3828,25 +3828,58 @@ def reorder_video_speakers(scene: dict) -> dict:
     return result
 
 
+def ensure_opening_speaker_mark(text: str) -> str:
+    """讲话开头没有 ``<N>`` 时补上 ``<1>``。已经以人物符号开头的原样返回。"""
+    from utility.speaking_marks import SPEAKER_TOKEN_RE
+
+    raw = str(text or "")
+    body = raw.lstrip()
+    if not body or SPEAKER_TOKEN_RE.match(body):
+        return raw
+    return raw[:len(raw) - len(body)] + "<1>" + body
+
+
+def _write_opening_speaker_mark(scene: dict) -> bool:
+    """开头缺人物符号就写成 ``<1>``。计时文本如果就是这段讲话，一起改。"""
+    text = str(scene.get("speak_action") or "")
+    fixed = ensure_opening_speaker_mark(text)
+    if fixed == text:
+        return False
+    scene["speak_action"] = fixed
+    tm = scene.get("speaking_timing")
+    if isinstance(tm, dict):
+        old = " ".join(str(tm.get("text") or "").split())
+        if old and old == " ".join(text.split()):
+            scene["speaking_timing"] = dict(tm, text=fixed)
+        else:
+            scene.pop("speaking_timing", None)
+    print(f"人物对位：场 {scene.get('id')} 开头没有人物符号，已补上 <1>")
+    return True
+
+
 def normalize_scene_speaker_order(scene: dict) -> dict:
     """t490u（Tom）：讲话里第一个开口的人不是 <1> 时，由程序把编号改成从 1 开始，人物名单跟着对调，
     直接改这一场（讲话、人物、speaking_timing、actor_before_remix 一起改；按旧编号算的 speaker_presence 去掉）。
+    开头根本没有 ``<N>`` 时，先补上 ``<1>``（不改人物名单）。
     幂等：已经从 <1> 开始的不动。返回 {旧编号: 新编号}，没改返回 {}。
     在建项目 / 生成场景、打开项目、打开 / 切到某一场时调用（utility/speaker_order.py）；生视频时不再对调。"""
     import project_manager
 
     if not isinstance(scene, dict):
         return {}
-    actor = str(scene.get("actor") or "")
-    if not actor.strip() or not str(scene.get("speak_action") or "").strip():
+    if not str(scene.get("speak_action") or "").strip():
         return {}
+    prefixed = _write_opening_speaker_mark(scene)
+    actor = str(scene.get("actor") or "")
+    if not actor.strip():
+        return {1: 1} if prefixed else {}
     try:
         all_rows = project_manager.actor_entries(actor)
         if " ".join(project_manager.format_actor_entries(all_rows).split()) != " ".join(
                 str(project_manager.normalize_actor_text(actor) or "").split()):
-            return {}  # 人物写法没法原样写回（旧写法 / 超过人数上限）：不动
+            return {1: 1} if prefixed else {}  # 人物写法没法原样写回：编号不对调，开头缺的 <1> 已经补上
     except Exception:  # noqa: BLE001
-        return {}
+        return {1: 1} if prefixed else {}
     probe = {k: v for k, v in scene.items() if k != "speakers_reordered"}
     _order_before = dict(_CAST_ORDER)
     try:
@@ -3855,12 +3888,12 @@ def normalize_scene_speaker_order(scene: dict) -> dict:
         _CAST_ORDER.clear()
         _CAST_ORDER.update(_order_before)
     if out is probe or not isinstance(out.get("speakers_reordered"), dict):
-        return {}
+        return {1: 1} if prefixed else {}
     mapping = {int(k): int(v) for k, v in out["speakers_reordered"].items()}
     active = _scene_speakers(scene)
     order = [old for old, _new in sorted(mapping.items(), key=lambda kv: kv[1])]
     if sorted(order) != list(range(1, len(active) + 1)):
-        return {}
+        return {1: 1} if prefixed else {}
     absent = [r for r in all_rows if project_manager.actor_is_absent(r.get("body") or "")]
     scene["actor"] = project_manager.format_actor_entries([active[k - 1] for k in order] + absent)
     scene["speak_action"] = out.get("speak_action") or scene.get("speak_action")

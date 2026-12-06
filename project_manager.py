@@ -218,7 +218,8 @@ def save_list_row_summary_for_config(cfg: dict, summary: str) -> tuple[bool, str
     return save_list_row_fields_for_config(cfg, {"summary": text})
 
 
-# 还没有项目时用户选定的名称：新建项目时 ``_sync_project_video_title_on_list_row`` 用它作 video_title（用后删掉）
+# 下一次「新建项目」要用的名称。不改故事的 title，也不改已经有的项目。
+# 创建成功后由新建流程用掉并删掉。
 PENDING_PROJECT_TITLE_KEY = "project_title"
 
 
@@ -227,12 +228,14 @@ def save_list_row_fields_for_config(cfg: dict, updates: dict) -> tuple[bool, str
 
 
 def apply_project_name_to_row(row: dict, name: str) -> None:
-    """项目改名写进列表行：外层 ``title``（STORY 窗名称栏用的那个）；有 ``project_profile`` 时也写它的 ``video_title``，
-    还没有项目时记在 ``project_title``，以后新建项目时用作成片名。"""
+    """只改项目名，不改故事名（外层 ``title``）。
+
+    这一行已经有项目时，改 ``project_profile.video_title``（魔法工作流里手工改名）。
+    还没有项目时，记在 ``project_title``，等新建项目再用。
+    """
     name = (name or "").strip()
     if not isinstance(row, dict) or not name:
         return
-    row["title"] = name
     row.pop("video_title", None)
     prof = row.get(PROJECT_PROFILE_KEY)
     if isinstance(prof, dict) and prof:
@@ -243,7 +246,7 @@ def apply_project_name_to_row(row: dict, name: str) -> None:
 
 
 def save_list_row_project_name_for_config(cfg: dict, name: str) -> tuple[bool, str, str]:
-    """把项目名称写回本项目在主题分表里那一行（``title`` + ``project_profile.video_title``）并保存。
+    """把项目名称写回本项目在主题分表里那一行（``project_profile.video_title``）并保存。不改故事的 ``title``。
 
     同时把 ``cfg["video_title"]``（通常是 ``PROJECT_CONFIG``）改成新名称，以后 ``save_project_config``
     同步 ``project_profile`` 时不会改回旧名。返回 ``(ok, list_path, error)``。

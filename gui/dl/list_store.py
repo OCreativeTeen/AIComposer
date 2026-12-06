@@ -119,9 +119,12 @@ def _sync_project_video_title_on_list_row(
     if not isinstance(prof, dict) or not prof:
         return
     cfg = selected_config if isinstance(selected_config, dict) else {}
+    vt = (prof.get("video_title") or cfg.get("video_title") or "").strip()
+    if vt and vt not in _GENERIC_PROJECT_VIDEO_TITLES:
+        # 已有项目的名字保持不变。project_title 是下一次新建项目用的，不能盖掉它。
+        return
     pending = str(row.pop(project_manager.PENDING_PROJECT_TITLE_KEY, "") or "").strip()
     if pending:
-        # 建项目之前用户选定的名称（拖进文件时改名等）：直接作成片名
         merged = copy.deepcopy(prof)
         merged["video_title"] = pending
         row[project_manager.PROJECT_PROFILE_KEY] = project_manager.profile_for_list_storage(merged)

@@ -107,6 +107,15 @@ class StoredOrderTest(Base):
         _r, turns, _m = cp.h3_speaker_map(sc)
         self.assertEqual([(t[0], t[1]) for t in turns], [(1, "張如圭"), (2, "賈雨村"), (1, "張如圭"), (2, "賈雨村")])
 
+    def test_missing_opening_mark_gets_one(self):
+        sc = dict(self.scene(), speak_action="（空鏡遠景）[靜默暫]\n悲心一點難出仕。<1>你說了許多苦處。<2>(低頭嘆息)")
+        self.assertEqual(cp.normalize_scene_speaker_order(sc), {1: 1})
+        self.assertTrue(sc["speak_action"].startswith("<1>（空鏡遠景）"))
+        self.assertEqual(sc["actor"], f"{JIA} | {ZHANG}")
+        before = sc["speak_action"]
+        self.assertEqual(cp.normalize_scene_speaker_order(sc), {})
+        self.assertEqual(sc["speak_action"], before)
+
     def test_already_from_one_untouched(self):
         sc = dict(self.scene(), speak_action="<1> 你好 <2> 好")
         self.assertEqual(cp.normalize_scene_speaker_order(sc), {})
