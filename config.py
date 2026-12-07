@@ -939,6 +939,8 @@ def _env_list(name: str, default: str, sep: str = ",") -> list:
 
 # 本机 Strata（OpenAI 兼容）
 STRATA_BASE_URL = _env("STRATA_BASE_URL", "http://192.168.1.140:8080/v1")
+# /v1/models 的 id。当前是 Qwen4-35B-A3B UD-Q5_K_XL（上下文 128K，支持看图）。
+STRATA_MODEL = _env("STRATA_MODEL", "qwen4-35b-a3b-ud-q5_k_xl")
 #STRATA_BASE_URL = _env("STRATA_BASE_URL", "http://192.168.1.30:8080/v1")
 #STRATA_BASE_URL = _env("STRATA_BASE_URL", "http://192.168.1.186:8080/v1")
 # Voicebox TTS / ASR（旧变量名 VOICEBOX_BASE_URL 不变）

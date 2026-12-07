@@ -18,8 +18,9 @@ from PIL import Image, ImageTk
 from . import file_util
 
 
-# 本机 Strata 上已加载的模型。/v1/models 的 id，上下文 65536，只收文字。
-STRATA = "qwen3.8-flash-next-iq3_s"  # t144u: 192.168.1.227:8080 /v1/models 实测只有这个 id
+# 本机 Strata 上已加载的模型。/v1/models 的 id，上下文 128K，支持看图。
+# 默认读 config.STRATA_MODEL（可用环境变量 STRATA_MODEL 覆盖）。
+STRATA = (getattr(config, "STRATA_MODEL", "") or "qwen4-35b-a3b-ud-q5_k_xl").strip()
 
 GEMINI = "gemini-3.5-flash-lite"
 
@@ -38,7 +39,7 @@ TEXT_MODEL = STRATA
 MODEL_SIMPLE = STRATA
 MODEL_HARD = MANUAL  # 不再用 DeepSeek，难任务也走手动窗口
 MODEL_MANUAL = MANUAL
-# 生成长度上限。模型总窗口是 65536，提示词也算在里面，所以回答不要占满。
+# 生成长度上限。模型总窗口是 128K，提示词也算在里面，所以回答不要占满。
 STRATA_MAX_TOKENS = 32768
 def cli_auto_allows_file(file_kind: str, backend: str, win_mode: str) -> bool:
     """t272: 「CLI自动」能不能带文件附件：没有文件 = 可以；PDF 只有 Gemini 网页可以（上传 PDF 再问）；
