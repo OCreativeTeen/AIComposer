@@ -881,6 +881,26 @@ MINIMAX_MAX_SECONDS = MINIMAX_MAX_FRAMES / MINIMAX_H3_FPS  # 277 帧 = 11.541…
 MINIMAX_AUDIO_MIN_SECONDS = 4.0  # 带场景音频时的现有下限（不是无声自动的 5 秒）
 MINIMAX_AUDIO_MIN_FRAMES = minimax_h3_frames(MINIMAX_AUDIO_MIN_SECONDS)  # 107 帧 = 4.458 秒
 
+# 2026-12-08d: 「MiniMax tela」上限放宽到 362 帧 = 15.083 秒（17*21+5）。只有 tela 路径传 max_frames=TELA_MAX_FRAMES，
+#   ComfyUI 单机路径不传，仍是 277 帧。tela 从对话文字估算长度时前后各加 0.5 秒（共 1 秒）。
+TELA_MAX_FRAMES = 362
+TELA_MAX_SECONDS = TELA_MAX_FRAMES / MINIMAX_H3_FPS  # 15.0833 秒
+TELA_TEXT_PAD_SECONDS = 1.0  # 前 0.5 + 后 0.5
+
+
+def tela_frames_for_text_estimate(speech_seconds: float, pad: float = TELA_TEXT_PAD_SECONDS,
+                                  min_frames: int | None = None, max_frames: int = TELA_MAX_FRAMES) -> int:
+    """对话文字估算的秒数 s → 帧数：(s + pad) 秒 × 24 向上取整，再向上取到 17k+5 格，夹在 [124, 362]。
+    没有额外的安全帧（那 1 秒就是余量）；s ≤ 0（没有讲话）→ 最短 124 帧。"""
+    import math
+
+    lo = MINIMAX_MIN_FRAMES if min_frames is None else int(min_frames)
+    s = float(speech_seconds or 0)
+    if s <= 0:
+        return lo
+    raw = math.ceil((s + float(pad)) * MINIMAX_H3_FPS - 1e-6)
+    return max(lo, min(int(max_frames), _align_h3_frames(raw)))
+
 
 def minimax_frames_for_speech(speech_seconds: float, fps: int = MINIMAX_H3_FPS,
                              min_frames: int | None = None, max_frames: int | None = None) -> int:
@@ -903,7 +923,7 @@ def minimax_seconds_from_frames(frames: int) -> float:
     return int(frames) / float(MINIMAX_H3_FPS)
 
 
-def minimax_submit_seconds(duration) -> float:
+def minimax_submit_seconds(duration, max_frames=None) -> float:
     """Parse extra['duration'] into PrimitiveFloat seconds (legal frames / 24).
 
     Does **not** snap to 6/9/12. Legacy bucket strings ('6s'/'9s'/'12s', plus
@@ -920,7 +940,8 @@ def minimax_submit_seconds(duration) -> float:
         s = float(key.rstrip("s") or 0)
     except Exception:  # noqa: BLE001
         s = float(MINIMAX_MIN_NOMINAL)
-    frames = max(MINIMAX_MIN_FRAMES, min(MINIMAX_MAX_FRAMES, minimax_h3_frames(s)))
+    # 2026-12-08d: max_frames（tela = 362）只放宽数字写法的长度；旧的 6s / 9s / 12s 档照旧夹到 277
+    frames = max(MINIMAX_MIN_FRAMES, min(int(max_frames or MINIMAX_MAX_FRAMES), minimax_h3_frames(s)))
     return minimax_seconds_from_frames(frames)
 
 
@@ -964,14 +985,16 @@ def minimax_snap_seconds(seconds) -> int:
     return min(MINIMAX_LENGTHS, key=lambda x: (abs(x - s), x))
 
 
-def minimax_audio_video_seconds(audio_seconds) -> float:
-    """有音频时的视频长度：跟音频走（至少 4 秒），ceil×24 +1 再对齐 17n+5，最长 11.54 秒（277 帧）。"""
+def minimax_audio_video_seconds(audio_seconds, max_frames=None) -> float:
+    """有音频时的视频长度：跟音频走（至少 4 秒），ceil×24 +1 再对齐 17n+5，最长 11.54 秒（277 帧；tela 传 362 帧）。
+    真实音频长度，不加前后 0.5 秒。"""
+    mf = int(max_frames or MINIMAX_MAX_FRAMES)
     a = float(audio_seconds or 0)
-    if a <= 0 or a > MINIMAX_MAX_SECONDS:
-        return MINIMAX_MAX_SECONDS
+    if a <= 0 or a > mf / MINIMAX_H3_FPS:
+        return mf / MINIMAX_H3_FPS
     a = max(MINIMAX_AUDIO_MIN_SECONDS, a)
     frames = minimax_frames_for_speech(
-        a, min_frames=MINIMAX_AUDIO_MIN_FRAMES, max_frames=MINIMAX_MAX_FRAMES,
+        a, min_frames=MINIMAX_AUDIO_MIN_FRAMES, max_frames=mf,
     )
     return minimax_seconds_from_frames(frames)
 
@@ -1002,22 +1025,31 @@ def minimax_tier_size(frames: int) -> tuple:
     return _parse_size(getattr(config, name, f"{fallback[0]}x{fallback[1]}"), fallback)
 
 
-def minimax_size_for(orientation: str, seconds: float, has_audio: bool, audio_seconds=None) -> tuple:
+def minimax_size_for(orientation: str, seconds: float, has_audio: bool, audio_seconds=None, max_frames=None,
+                     tela: bool = False) -> tuple:
     """返回 (宽, 高, 说明)。t498u: 按实际视频帧数挑分辨率（表见上面 MINIMAX_SIZE_TIERS）：
     ≤ 192 帧（≤ 8 秒）1344x768，≤ 209 帧（8.71 秒）1312x736，210–277 帧（9.42–11.54 秒）1184x672；竖屏对调。
-    有音频时长度 = 音频（最长 11.54 秒）。"""
+    有音频时长度 = 音频（最长 11.54 秒）。
+    2026-12-08f: tela=True（MiniMax tela）任何长度（任何帧数）都不降分辨率，一律用最高档 MINIMAX_SIZE_6S
+    （1344x768，竖屏 768x1344）。tela=False（ComfyUI 单机）照旧分档。"""
     if has_audio:
         a = float(audio_seconds or 0)
         what = f"音频 {a:.1f} 秒" if a > 0 else "音频时长读不到"
-        if a <= 0 or a > MINIMAX_MAX_SECONDS:
-            what += f"，按 {MINIMAX_MAX_SECONDS:.2f} 秒"
-        real = minimax_audio_video_seconds(a)
+        _mf = int(max_frames or MINIMAX_MAX_FRAMES)
+        if a <= 0 or a > _mf / MINIMAX_H3_FPS:
+            what += f"，按 {_mf / MINIMAX_H3_FPS:.2f} 秒"
+        real = minimax_audio_video_seconds(a, max_frames=max_frames)
     else:
         what = f"{int(round(float(seconds or 0)))}秒"
         real = minimax_exact_seconds(seconds or 0)
-    frames = min(MINIMAX_MAX_FRAMES, minimax_h3_frames(real))
-    long_e, short_e = minimax_tier_size(frames)
-    why = what + f"（{frames} 帧），{long_e}x{short_e}"
+    # 2026-12-08f: tela 任何长度都用最高档（见下面 if tela）；ComfyUI 路径不传 max_frames，行为不变
+    frames = min(int(max_frames or MINIMAX_MAX_FRAMES), minimax_h3_frames(real))
+    if tela:
+        _hi = MINIMAX_SIZE_TIERS[0]
+        long_e, short_e = _parse_size(getattr(config, _hi[1], f"{_hi[2][0]}x{_hi[2][1]}"), _hi[2])
+    else:
+        long_e, short_e = minimax_tier_size(frames)
+    why = what + f"（{frames} 帧），{long_e}x{short_e}" + ("，tela 不降分辨率" if tela else "")
     w, h = (short_e, long_e) if str(orientation or "").lower() == "portrait" else (long_e, short_e)
     return w, h, why
 
@@ -1162,12 +1194,18 @@ def generate_video_comfy(image_path: str, prompt: str, seconds: float, width: in
     started = time.monotonic()
     last_say = 0.0
     entry = None
+    _net_fails = 0  # 2026-12-08g: 连续连不上 10 次（机器掉线）就报连不上，双机调度换另一台
     while time.monotonic() - started < timeout_s:
         try:
             h = requests.get(f"{base}/history/{prompt_id}", timeout=30).json()
+            _net_fails = 0
         except requests.RequestException as e:
             h = {}
             print(f"[ComfyUI H3] /history 读取失败：{e}")
+            if isinstance(e, (requests.ConnectionError, requests.Timeout)):
+                _net_fails += 1
+                if _net_fails >= 10:
+                    raise requests.ConnectionError(f"ComfyUI {base} 连续 {_net_fails} 次连不上（任务 {prompt_id}）") from e
         entry = h.get(prompt_id)
         if entry and (entry.get("status") or {}).get("completed") is not None:
             st = entry.get("status") or {}
@@ -1779,18 +1817,43 @@ def generate_image_moss_edit(prompt: str, images, *, server=None, seed=None,
 
 
 # ---------------------------------------------------------------------------
-# t234u: Qwen(QN) 图片编辑（ComfyUI · workflow/qwen_edit_3ref_api.json）
+# t234u: Qwen(QN) 图片编辑（ComfyUI）
+# 2026-12-08: 换成 Qwen-Image-Edit-2511（workflow/qwen2511_edit_3ref_api.json，8 步 Lightning LoRA）。
+#   旧的 2509 工作流 qwen_edit_3ref_api.json 留着不删，但 ASUS2060 上 2509 模型已删，不再使用。
 # ---------------------------------------------------------------------------
-# 默认 config.COMFYUI_QN_URL（192.168.1.30:8188），和 MOSS 不是同一台。
-# API 工作流：LoadImage base(8) → FluxKontextImageScale(117)
+# 默认 config.COMFYUI_QN_URL（192.168.1.30:8188 = ASUS2060）。
+# API 工作流：LoadImage base(8) → ImageScaleToTotalPixels 1MP(117，保持比例：1920x1080 → 1360x768，
+#   不再用 FluxKontextImageScale 的 1392x752)
 #   → TextEncodeQwenImageEditPlus 正面(39)/负面(36)：image1=缩放底图，image2/3=可选参考
-#   → VAEEncode(88) → KSampler(37) → VAEDecode → SaveImage(9)
+#   → FluxKontextMultiReferenceLatentMethod(41/42，2511 要的 index_timestep_zero)
+#   → VAEEncode(88) → KSampler(37，8 步 / CFG 1) → VAEDecode(38) → SaveImage(9)
 # image2/image3 为 optional：无参考时删掉槽位与 LoadImage，绝不拿底图垫参考（同 t231 教训）。
-QN_EDIT_API_WORKFLOW = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "workflow", "qwen_edit_3ref_api.json",
-)
+_WORKFLOW_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "workflow")
+QN_EDIT_API_WORKFLOW = os.path.join(_WORKFLOW_DIR, "qwen2511_edit_3ref_api.json")
+QN_EDIT_2509_API_WORKFLOW = os.path.join(_WORKFLOW_DIR, "qwen_edit_3ref_api.json")  # 旧，不再使用
+# 2026-12-08: SeedVR2 7B 增强 / 修复（原来的 MOSS 选项改成它），以及「先 Qwen 2511 改图，再 SeedVR2 增强修复」
+SEEDVR2_API_WORKFLOW = os.path.join(_WORKFLOW_DIR, "seedvr2_enhance_api.json")
+QN_SEEDVR2_API_WORKFLOW = os.path.join(_WORKFLOW_DIR, "qwen2511_seedvr2_edit_api.json")
+SEEDVR2_LONG_SIDE = 1920  # SeedVR2 输出长边（按原图比例；16:9 / 9:16 正好 1920x1080 / 1080x1920）
 QN_EDIT_MAX_REFS = 2  # 工作流只有 image2 / image3 两个参考槽
+
+
+def _qwen_encoder_id(workflow: Dict[str, Any], ks: str, key: str = "positive") -> str:
+    """KSampler 的 positive / negative → TextEncodeQwenImageEditPlus 节点 id。
+    2511 工作流中间隔着 FluxKontextMultiReferenceLatentMethod（只有 conditioning 一路），顺着追过去。"""
+    nid = str(workflow[ks]["inputs"][key][0])
+    seen = set()
+    while nid and nid not in seen:
+        seen.add(nid)
+        node = workflow.get(nid) or {}
+        if node.get("class_type") == "TextEncodeQwenImageEditPlus":
+            return nid
+        cond = (node.get("inputs") or {}).get("conditioning")
+        if isinstance(cond, (list, tuple)) and cond:
+            nid = str(cond[0])
+            continue
+        break
+    return str(workflow[ks]["inputs"][key][0])
 
 
 def _qwen_follow_to_loadimage(workflow: Dict[str, Any], start_id) -> str:
@@ -1813,7 +1876,7 @@ def _qwen_follow_to_loadimage(workflow: Dict[str, Any], start_id) -> str:
 def _qwen_slot_load_ids(workflow: Dict[str, Any]) -> dict:
     """返回 {"image1": load_id, "image2": load_id|None, "image3": load_id|None}（按正面编码器）。"""
     ks = _one_node(workflow, "KSampler")
-    pos_id = str(workflow[ks]["inputs"]["positive"][0])
+    pos_id = _qwen_encoder_id(workflow, ks, "positive")
     enc = workflow[pos_id]["inputs"]
     if "image1" not in enc:
         raise ValueError("QN 工作流正面编码器没有 image1（底图）")
@@ -1877,8 +1940,8 @@ def build_qwen_edit_prompt(workflow: Dict[str, Any], *, base_name: str, ref_name
             wf.pop(lid, None)
 
     ks = _one_node(wf, "KSampler")
-    pos_id = str(wf[ks]["inputs"]["positive"][0])
-    neg_id = str(wf[ks]["inputs"]["negative"][0])
+    pos_id = _qwen_encoder_id(wf, ks, "positive")
+    neg_id = _qwen_encoder_id(wf, ks, "negative")
     wf[pos_id]["inputs"]["prompt"] = (prompt or "").strip()
     if negative is not None:
         wf[neg_id]["inputs"]["prompt"] = (negative or "").strip()
@@ -1906,6 +1969,7 @@ def build_qwen_edit_prompt(workflow: Dict[str, Any], *, base_name: str, ref_name
             wf.pop(str(old[0]), None)
         # 底图缩放改成和画布同样的像素量（16 的倍数）：横屏底图正好落在 1360x768 上，和画布对齐；
         # FluxKontextImageScale 会缩到 1392x752，跟画布错位，整张图会被重画（字会花）。
+        # 2511 工作流本来就是 ImageScaleToTotalPixels（1MP），这里只把像素量对齐到画布。
         img1 = wf[pos_id]["inputs"].get("image1")
         sid = str(img1[0]) if isinstance(img1, list) and img1 else ""
         same_aspect = False
@@ -1914,7 +1978,7 @@ def build_qwen_edit_prompt(workflow: Dict[str, Any], *, base_name: str, ref_name
             same_aspect = bw > 0 and bh > 0 and abs((bw / bh) / (w / h) - 1.0) < 0.05
         except (TypeError, ValueError):
             same_aspect = False
-        if same_aspect and wf.get(sid, {}).get("class_type") == "FluxKontextImageScale":
+        if same_aspect and wf.get(sid, {}).get("class_type") in ("FluxKontextImageScale", "ImageScaleToTotalPixels"):
             wf[sid] = {"class_type": "ImageScaleToTotalPixels",
                        "inputs": {"image": wf[sid]["inputs"]["image"], "upscale_method": "lanczos",
                                   "megapixels": round(w * h / 1048576.0, 4), "resolution_steps": 16},
@@ -1934,12 +1998,14 @@ def build_qwen_edit_prompt(workflow: Dict[str, Any], *, base_name: str, ref_name
 def generate_image_qwen_edit(prompt: str, images, *, server=None, seed=None,
                              workflow_path=None, timeout_s: float = 1800.0,
                              status=None, negative=None, adapt: bool = True, width=None, height=None,
-                             init_denoise=None, quality_restyle: bool = False):
-    """ComfyUI 跑 Qwen(QN) 图片编辑。images[0]=底图，images[1:]=参考（最多 2，可无）。
+                             init_denoise=None, quality_restyle: bool = False, then_seedvr2: bool = False):
+    """ComfyUI 跑 Qwen(QN) 图片编辑（Qwen-Image-Edit-2511）。images[0]=底图，images[1:]=参考（最多 2，可无）。
 
     返回 PIL.Image。server 默认 config.COMFYUI_QN_URL（192.168.1.30:8188）。
     extract-step 提示走 adapt_prompt_for_qwen_edit（同 MOSS 防嵌套）。
     t356u: ``adapt=False`` = 已是 ComfyUI 专用提示；``width``/``height`` 或提示里的 16:9 / 9:16 → 固定输出画布。
+    2026-12-08: ``then_seedvr2=True`` = 同一次提交里改完图再用 SeedVR2 增强修复
+    （workflow/qwen2511_seedvr2_edit_api.json；输出长边 1920，按画布 / 底图比例）。
     """
     prompt = _to_simplified(prompt)
     images = list(images or [])
@@ -1971,7 +2037,7 @@ def generate_image_qwen_edit(prompt: str, images, *, server=None, seed=None,
             or getattr(config, "COMFYUI_MOSS_URL", "") or "").rstrip("/")
     if not base:
         raise RuntimeError("没有设置 ComfyUI 地址（config.COMFYUI_QN_URL）")
-    wf_file = workflow_path or QN_EDIT_API_WORKFLOW
+    wf_file = workflow_path or (QN_SEEDVR2_API_WORKFLOW if then_seedvr2 else QN_EDIT_API_WORKFLOW)
     if not os.path.isfile(wf_file):
         raise FileNotFoundError(f"QN 工作流不存在：{wf_file}")
     say(f"ComfyUI {base} · 工作流 {os.path.basename(wf_file)}")
@@ -2005,28 +2071,228 @@ def generate_image_qwen_edit(prompt: str, images, *, server=None, seed=None,
     base_size = None
     if size:
         say(f"输出画布固定 {size[0]}x{size[1]}")
-        try:
-            with Image.open(paths[0]) as _im:
-                base_size = _im.size
-        except Exception:  # noqa: BLE001
-            base_size = None
-    wf = build_qwen_edit_prompt(
-        workflow, base_name=base_name, ref_names=ref_names, prompt=prompt, seed=seed,
-        filename_prefix=f"qwen_edit_{stamp}", negative=negative,
-        width=(size[0] if size else None), height=(size[1] if size else None), base_size=base_size,
-        init_denoise=init_denoise, quality_restyle=quality_restyle,
-    )
+    try:
+        with Image.open(paths[0]) as _im:
+            base_size = _im.size
+    except Exception:  # noqa: BLE001
+        base_size = None
+    if then_seedvr2:
+        sv_target = seedvr2_target_size(size or base_size)
+        if not sv_target:
+            raise RuntimeError("读不出底图尺寸，没法定 SeedVR2 的输出尺寸")
+        wf = build_qwen_seedvr2_prompt(
+            workflow, base_name=base_name, ref_names=ref_names, prompt=prompt, seed=seed,
+            filename_prefix=f"qwen2511_seedvr2_{stamp}", negative=negative,
+            width=(size[0] if size else None), height=(size[1] if size else None), base_size=base_size,
+            init_denoise=init_denoise, quality_restyle=quality_restyle,
+            target_width=sv_target[0], target_height=sv_target[1],
+        )
+        say(f"改完再用 SeedVR2 增强修复，输出 {sv_target[0]}x{sv_target[1]}（保持比例）")
+    else:
+        wf = build_qwen_edit_prompt(
+            workflow, base_name=base_name, ref_names=ref_names, prompt=prompt, seed=seed,
+            filename_prefix=f"qwen_edit_{stamp}", negative=negative,
+            width=(size[0] if size else None), height=(size[1] if size else None),
+            base_size=(base_size if size else None),
+            init_denoise=init_denoise, quality_restyle=quality_restyle,
+        )
     if init_denoise is not None:
         say(f"忠实修复：从底图开始采样，denoise={float(init_denoise):.2f}")
-    ks = _one_node(wf, "KSampler")
+    ks = _qwen_ksampler_id(wf)
     sampler = wf[ks]["inputs"]
     say(f"采样：{sampler['steps']} 步 / CFG {sampler['cfg']} / denoise {sampler['denoise']}")
-    pos_id = str(sampler["positive"][0])
+    pos_id = _qwen_encoder_id(wf, ks, "positive")
     slot_keys = sorted(k for k in wf[pos_id]["inputs"] if k.startswith("image"))
     say(f"正面提示词 {len(prompt)} 字；image slots={slot_keys}")
     print("[ComfyUI QN] positive prompt:\n" + prompt[:1200])
 
     return _run_comfy_image_prompt(base, wf, timeout_s, say)
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-08: SeedVR2 7B 增强 / 修复（ComfyUI · workflow/seedvr2_enhance_api.json）
+# ---------------------------------------------------------------------------
+# 和 Qwen 同一台：config.COMFYUI_SEEDVR2_URL（默认 = COMFYUI_QN_URL，192.168.1.30:8188 = ASUS2060）。
+# LoadImage(1) → ResizeImageMaskNode(sv_resize：scale dimensions 到目标宽高，crop center)
+#   → SeedVR2Preprocess → VAEEncodeTiled → SeedVR2Conditioning → KSampler(1 步) → VAEDecodeTiled
+#   → SeedVR2PostProcessing(lab 颜色校正) → SaveImage(sv_save)
+# SeedVR2 不看提示词也不看参考图：只按原图增强细节、修复模糊 / 压缩 / 失真。
+# 组合工作流 qwen2511_seedvr2_edit_api.json = 上面的 Qwen 2511 编辑图（节点 id 不变，去掉它的 SaveImage）
+#   + sv_* 这一串，sv_resize 接 Qwen 的 VAEDecode(38)。
+_SEEDVR2_PREFIX = "sv_"
+
+
+def seedvr2_target_size(size, long_side: int = SEEDVR2_LONG_SIDE) -> tuple:
+    """(宽, 高) → SeedVR2 输出尺寸：按这个比例、长边 ``long_side``；和 16:9 / 9:16 差不到 1% 就正好 1920x1080 / 1080x1920。
+    读不到返回 ()。"""
+    from utility.image_upscale import upscale_target_size
+
+    try:
+        w, h = (int(v) for v in (size or ()))
+    except (TypeError, ValueError):
+        return ()
+    return upscale_target_size(w, h, long_side)
+
+
+def _qwen_ksampler_id(wf: Dict[str, Any]) -> str:
+    """Qwen 那一段的 KSampler（组合工作流里另有 SeedVR2 的 sv_ks）。"""
+    ids = [k for k in _find_nodes(wf, "KSampler") if not str(k).startswith(_SEEDVR2_PREFIX)]
+    if len(ids) != 1:
+        raise ValueError(f"Qwen 工作流应该正好一个 KSampler，实际 {ids}")
+    return ids[0]
+
+
+def _set_seedvr2_target(wf: Dict[str, Any], *, width: int, height: int, seed: int, filename_prefix: str) -> None:
+    """sv_* 节点：目标宽高（scale dimensions，crop center）、seed、输出文件名前缀。"""
+    w, h = int(width), int(height)
+    if w <= 0 or h <= 0:
+        raise ValueError(f"SeedVR2 目标尺寸不对：{w}x{h}")
+    rid = _SEEDVR2_PREFIX + "resize"
+    if wf.get(rid, {}).get("class_type") != "ResizeImageMaskNode":
+        raise ValueError("SeedVR2 工作流没有 sv_resize（ResizeImageMaskNode）")
+    inp = wf[rid]["inputs"]
+    for k in [k for k in inp if k.startswith("resize_type.")]:
+        del inp[k]
+    inp["resize_type"] = "scale dimensions"
+    inp["resize_type.width"] = w
+    inp["resize_type.height"] = h
+    inp["resize_type.crop"] = "center"
+    inp["scale_method"] = "lanczos"
+    wf[_SEEDVR2_PREFIX + "ks"]["inputs"]["seed"] = int(seed)
+    wf[_SEEDVR2_PREFIX + "save"]["inputs"]["filename_prefix"] = filename_prefix
+
+
+def build_seedvr2_prompt(workflow: Dict[str, Any], *, base_name: str, width: int, height: int, seed: int,
+                         filename_prefix: str = "seedvr2_enhance") -> Dict[str, Any]:
+    """填 seedvr2_enhance_api：底图 + 输出宽高（纯函数，可离线测）。"""
+    import copy
+
+    wf = copy.deepcopy(workflow)
+    loads = _find_nodes(wf, "LoadImage")
+    if len(loads) != 1:
+        raise ValueError(f"SeedVR2 工作流应该正好一个 LoadImage，实际 {loads}")
+    wf[loads[0]]["inputs"]["image"] = base_name
+    _set_seedvr2_target(wf, width=width, height=height, seed=seed, filename_prefix=filename_prefix)
+    return wf
+
+
+def build_qwen_seedvr2_prompt(workflow: Dict[str, Any], *, target_width: int, target_height: int,
+                              filename_prefix: str = "qwen2511_seedvr2", **qwen_kwargs) -> Dict[str, Any]:
+    """填 qwen2511_seedvr2_edit_api：Qwen 那一段照 build_qwen_edit_prompt 填，SeedVR2 那一段设目标宽高。"""
+    qwen_part = {k: v for k, v in workflow.items() if not str(k).startswith(_SEEDVR2_PREFIX)}
+    sv_part = {k: v for k, v in workflow.items() if str(k).startswith(_SEEDVR2_PREFIX)}
+    if not sv_part:
+        raise ValueError("组合工作流里没有 SeedVR2（sv_*）节点")
+    wf = build_qwen_edit_prompt(qwen_part, filename_prefix=filename_prefix, **qwen_kwargs)
+    import copy
+
+    wf.update(copy.deepcopy(sv_part))
+    # 只留最后的 SeedVR2 输出：结果取第一张图，Qwen 中间图不保存
+    for sid in [k for k in _find_nodes(wf, "SaveImage") if not str(k).startswith(_SEEDVR2_PREFIX)]:
+        wf.pop(sid, None)
+    _set_seedvr2_target(wf, width=target_width, height=target_height,
+                        seed=int(qwen_kwargs.get("seed") or 1), filename_prefix=filename_prefix)
+    return wf
+
+
+def generate_image_seedvr2_enhance(prompt: str = "", images=(), *, server=None, seed=None,
+                                   workflow_path=None, timeout_s: float = 1800.0, status=None,
+                                   width=None, height=None, long_side: int = SEEDVR2_LONG_SIDE, **_ignored):
+    """ComfyUI 跑 SeedVR2 7B 增强 / 修复。只用 images[0]；``prompt``、参考图、negative / init_denoise 等都不用
+    （留着参数是为了和 generate_image_qwen_edit 同一个调用方式）。
+
+    输出尺寸 = 底图比例、长边 ``long_side``（1920x1080 → 1920x1080；1360x768 → 1920x1080；竖屏 → 1080x1920）。
+    ``width``/``height``（调用方给 Qwen 的画布）不用：SeedVR2 不重新构图，不把图裁成别的比例。
+    返回 PIL.Image。"""
+    import random
+
+    def say(msg):
+        print(f"[ComfyUI SeedVR2] {msg}")
+        if callable(status):
+            try:
+                status(msg)
+            except Exception:
+                pass
+
+    paths = [p for p in list(images or []) if p and os.path.isfile(p)]
+    if not paths:
+        raise FileNotFoundError("SeedVR2 增强需要一张底图")
+    base = (server or getattr(config, "COMFYUI_SEEDVR2_URL", "")
+            or getattr(config, "COMFYUI_QN_URL", "") or "").rstrip("/")
+    if not base:
+        raise RuntimeError("没有设置 ComfyUI 地址（config.COMFYUI_SEEDVR2_URL / COMFYUI_QN_URL）")
+    wf_file = workflow_path or SEEDVR2_API_WORKFLOW
+    if not os.path.isfile(wf_file):
+        raise FileNotFoundError(f"SeedVR2 工作流不存在：{wf_file}")
+    with Image.open(paths[0]) as _im:
+        base_size = _im.size
+    # 输出永远按底图比例（SeedVR2 不会重新构图，按别的比例只能裁掉画面）；width / height 不用
+    target = seedvr2_target_size(base_size, int(long_side))
+    if not target:
+        raise RuntimeError(f"读不出底图尺寸：{paths[0]}")
+    say(f"ComfyUI {base} · 工作流 {os.path.basename(wf_file)} · {base_size[0]}x{base_size[1]} → {target[0]}x{target[1]}")
+    if len(paths) > 1:
+        say(f"SeedVR2 只增强底图，另外 {len(paths) - 1} 张参考图不用")
+    with open(wf_file, encoding="utf-8-sig") as f:
+        workflow = json.load(f)
+    seed = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    with open(paths[0], "rb") as f:
+        r = requests.post(f"{base}/upload/image",
+                          files={"image": (f"sv_{stamp}_base_{os.path.basename(paths[0])}", f)},
+                          data={"type": "input", "overwrite": "true"}, timeout=300)
+    r.raise_for_status()
+    up = r.json()
+    base_name = (up.get("subfolder") + "/" if up.get("subfolder") else "") + up["name"]
+    wf = build_seedvr2_prompt(workflow, base_name=base_name, width=target[0], height=target[1], seed=seed,
+                              filename_prefix=f"seedvr2_enhance_{stamp}")
+    return _run_comfy_image_prompt(base, wf, timeout_s, say)
+
+
+def generate_image_qwen_seedvr2_edit(prompt: str, images, **kwargs):
+    """2026-12-08: 先 Qwen 2511 按提示改图，再 SeedVR2 增强修复（一次提交，组合工作流）。参数同 generate_image_qwen_edit。"""
+    kwargs["then_seedvr2"] = True
+    return generate_image_qwen_edit(prompt, images, **kwargs)
+
+
+# ---- 2026-12-08: ComfyUI 图片后端（图片修改窗口 / CLI自动 / 全集批量共用）----
+COMFY_IMAGE_BACKENDS = ("qn", "seedvr2", "qn_seedvr2")
+COMFY_IMAGE_BACKEND_LABELS = {"qn": "Qwen", "seedvr2": "SeedVR2", "qn_seedvr2": "Qwen + SeedVR2"}
+_COMFY_IMAGE_ALIASES = {
+    "moss": "seedvr2",  # 旧的 MOSS 选项 → SeedVR2
+    "seedvr": "seedvr2", "seed_vr2": "seedvr2",
+    "qwen": "qn", "qwen2511": "qn",
+    "qn+seedvr2": "qn_seedvr2", "qwen+seedvr2": "qn_seedvr2", "qwen_seedvr2": "qn_seedvr2", "qnseedvr2": "qn_seedvr2",
+}
+
+
+def comfy_image_backend(value) -> str:
+    """记下的 / 选中的后端 → qn / seedvr2 / qn_seedvr2；旧的 moss = seedvr2；不是 ComfyUI 后端返回 ""。"""
+    b = str(value or "").strip().lower().replace(" ", "")
+    b = _COMFY_IMAGE_ALIASES.get(b, b)
+    return b if b in COMFY_IMAGE_BACKENDS else ""
+
+
+def comfy_image_edit_func(backend):
+    """后端 → 生成函数（签名同 generate_image_qwen_edit）。不是 ComfyUI 后端返回 None。"""
+    b = comfy_image_backend(backend)
+    if b == "qn":
+        return generate_image_qwen_edit
+    if b == "seedvr2":
+        return generate_image_seedvr2_enhance
+    if b == "qn_seedvr2":
+        return generate_image_qwen_seedvr2_edit
+    return None
+
+
+def generate_image_comfy(backend, prompt: str, images, **kwargs):
+    """按后端（qn / seedvr2 / qn_seedvr2，旧 moss = seedvr2）跑 ComfyUI。"""
+    fn = comfy_image_edit_func(backend)
+    if fn is None:
+        raise ValueError(f"不是 ComfyUI 图片后端：{backend}")
+    if fn is generate_image_seedvr2_enhance:
+        kwargs.pop("quality_restyle", None)
+    return fn(prompt, images, **kwargs)
 
 
 QN_PORTRAIT_API_WORKFLOW = Path(QN_EDIT_API_WORKFLOW).with_name("qwen_portrait_text_api.json")

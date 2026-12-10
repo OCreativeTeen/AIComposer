@@ -47,16 +47,20 @@ class BackendChoiceTest(unittest.TestCase):
 
     def test_options_and_default_qn(self):
         keys = [k for k, _t in self.ns["PICTURE_EDIT_BACKENDS"]]
-        self.assertEqual(keys, ["qn", "moss", "grok", "gemini"])
+        # 2026-12-08: Qwen 2511 / SeedVR2 / Qwen + SeedVR2（原 MOSS 选项改成 SeedVR2）
+        self.assertEqual(keys, ["qn", "seedvr2", "qn_seedvr2", "grok", "gemini"])
         self.assertEqual(self.ns["DEFAULT_PICTURE_EDIT_BACKEND"], "qn")
         self.assertEqual(self.ns["_DEFAULT_CHOICE"]["backend"], "qn")
-        self.assertEqual(set(self.ns["COMFY_PICTURE_BACKENDS"]), {"qn", "moss"})
+        self.assertEqual(set(self.ns["COMFY_PICTURE_BACKENDS"]), {"qn", "seedvr2", "qn_seedvr2"})
 
     def test_normalise(self):
         f = self.ns["picture_edit_backend"]
         self.assertEqual(f(None), "qn")
         self.assertEqual(f("bogus"), "qn")
-        self.assertEqual(f(" MOSS "), "moss")
+        self.assertEqual(f(" MOSS "), "seedvr2")  # 记过的旧 MOSS → SeedVR2
+        self.assertEqual(f("seedvr2"), "seedvr2")
+        self.assertEqual(f("qn_seedvr2"), "qn_seedvr2")
+        self.assertEqual(f("Qwen + SeedVR2"), "qn_seedvr2")
         self.assertEqual(f("grok"), "grok")
         self.assertEqual(f("gemini"), "gemini")
 
@@ -132,7 +136,7 @@ class DialogWiringTest(unittest.TestCase):
         return ns, calls
 
     def test_comfy_backends_go_direct_both_scopes(self):
-        for b in ("qn", "moss"):
+        for b in ("qn", "seedvr2", "qn_seedvr2"):
             for scope in ("scene", "episode"):
                 ns, calls = self._on_submit(b)
                 ns["on_submit"](scope)
@@ -163,9 +167,9 @@ class ComfyPathTest(unittest.TestCase):
         for call in ("build_comfy_cover_step_prompt", "build_picture_content_edit_prompt", "build_comfy_upscale_prompt"):
             self.assertIn(call + "(", go)
         flows = Path(ROOT, "gui/workflow/wf_prompt_flows.py").read_text(encoding="utf-8")
-        self.assertIn("generate_image_qwen_edit(", flows)
-        self.assertIn("generate_image_moss_edit(", flows)
-        self.assertIn('extra["image_backend"] = "qn"', flows)
+        # 2026-12-08: 三个 ComfyUI 后端都经 generate_image_comfy(后端, ...) 分派
+        self.assertIn("generate_image_comfy(comfy_b, prompt, list(images)", flows)
+        self.assertIn('extra["image_backend"] = b', flows)
 
 
 if __name__ == "__main__":

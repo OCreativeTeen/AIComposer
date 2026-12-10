@@ -4,7 +4,7 @@ import config
 import project_manager
 
 
-STANDARD_FPS = 60  # Match FfmpegProcessor.STANDARD_FPS
+from utility.video_standard import STANDARD_FPS  # 单一来源，和 FfmpegProcessor.STANDARD_FPS 同一个值（48）
 
 
 IMAGE_ACTION_CHOICES = {

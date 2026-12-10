@@ -68,7 +68,7 @@ def carry_hd_copy(source, source_slot: str, dest, dest_slot: str) -> None:
 
 
 def restore_mode(project_config=None) -> str:
-    """视频抽帧一定要修。项目里选了不增强，或没记过，都用 Qwen。"""
+    """视频抽帧一定要修。项目里选了不增强，或没记过，都用默认（2026-12-08: SeedVR2）。"""
     from utility.video_segments import LAST_FRAME_ENHANCE_DEFAULT, normalize_last_frame_enhance
 
     if project_config is None:

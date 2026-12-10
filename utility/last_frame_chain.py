@@ -56,7 +56,7 @@ def is_segment_chain_pending(scene) -> bool:
 
 
 def saved_enhance_mode(project_config=None) -> str:
-    """项目记下的「尾帧增强」（生场视频窗口里选的）→ none / moss / qn / grok；没记过 = 默认。"""
+    """项目记下的「尾帧增强」（生场视频窗口里选的）→ none / seedvr2（旧 moss / qn / grok 读成 seedvr2）；没记过 = 默认。"""
     from utility.video_segments import normalize_last_frame_enhance
 
     if project_config is None:

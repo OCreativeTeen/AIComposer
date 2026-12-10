@@ -72,8 +72,9 @@ def project_folder(pid, channel=""):
             with open(os.path.join(lists, filename), encoding="utf-8-sig") as file:
                 rows = json.load(file)
             for row in rows:
-                profile = row.get("project_profile") or {}
-                if profile.get("pid") == pid:
+                from utility.story_projects import profile_for_pid
+
+                if profile_for_pid(row, pid):
                     return story_folder(root, row.get("story_id") or row.get("id"))
     return story_folder(root, pid)
 

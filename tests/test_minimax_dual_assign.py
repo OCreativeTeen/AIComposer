@@ -1,4 +1,4 @@
-"""双机按场固定轮流：拆开的一段不换机器，空闲的那台也不把别人的场拿走。"""
+"""双机调度：钉了机器的场只给那台；拆开的一段不换机器。2026-12-08g 起失败换另一台再试（动态队列见 test_minimax_dual_dynamic）。"""
 import threading
 import unittest
 
@@ -54,7 +54,7 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue(done.wait(5), "双机工人没有收尾")
         self.assertEqual(sorted(seen), [(i, servers[i % 2]) for i in range(4)])
 
-    def test_failure_retries_on_the_same_machine(self):
+    def test_failure_retries_on_the_other_machine(self):  # 2026-12-08g: 失败换另一台再试
         servers = ["minimax_5070ti", "minimax_5060"]
         calls = []
         done = threading.Event()
@@ -75,7 +75,7 @@ class RunnerTest(unittest.TestCase):
         runner.add({"i": 0, "label": "场", "scene": {}, "server": servers[0]})
         runner.close()
         self.assertTrue(done.wait(5))
-        self.assertEqual(calls, [servers[0], servers[0]])
+        self.assertEqual(calls, [servers[0], servers[1]])
 
     def test_split_scene_is_not_imported_twice_or_retried(self):
         """同一场的几节在生成函数里导入完。调度不再导第二次，失败也不整场重来。"""

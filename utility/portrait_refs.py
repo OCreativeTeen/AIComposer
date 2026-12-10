@@ -16,7 +16,8 @@
 from __future__ import annotations
 
 # 后端 → 一次最多几张输入图（含图1）。0 / 1 = 只能发图1（这时全部人物都退回文字描述）。
-BACKEND_MAX_IMAGES = {"grok": 5, "gemini": 5, "qn": 3, "moss": 4}
+BACKEND_MAX_IMAGES = {"grok": 5, "gemini": 5, "qn": 3, "moss": 4,
+                      "qn_seedvr2": 3, "seedvr2": 1}  # 2026-12-08: Qwen + SeedVR2 同 Qwen；SeedVR2 只用底图
 _NOTE_MAX = 10  # 括号说明不长于这个才放进称呼里（妻子 / 丈夫 / 嘉宾·心理咨询师）
 
 
@@ -121,7 +122,7 @@ def number_web_rows(rows: list, base: str, backend: str = "grok") -> tuple:
 def _ref_name(n: int, backend: str, zh: bool) -> str:
     if zh:
         return f"图{int(n)}"
-    if str(backend or "").lower() == "qn":
+    if str(backend or "").lower() in ("qn", "qn_seedvr2", "seedvr2"):
         return f"Picture {int(n)}"
     if str(backend or "").lower() == "moss":
         return f"image {int(n)}"

@@ -467,7 +467,7 @@ def open_video_prompt_dialog(
             "audio_mode": audio_mode_var.get(),
             "strata_polish": bool(polish_var.get()),  # t166u
             "h3_workflow": h3_wf_var.get(),  # t216u/t395u: MiniMax 工作流 r2v_fast8 / r2v_pika6
-            "last_frame_enhance": enhance_var.get(),  # t376u: 分节尾帧增强 none / moss / qn / grok
+            "last_frame_enhance": enhance_var.get(),  # t376u: 分节尾帧增强 none / seedvr2 / grok（2026-12-08：旧 moss / qn = seedvr2）
         }
 
     def remember() -> None:
@@ -625,6 +625,7 @@ def open_video_prompt_dialog(
             ))
         # t225u: 长度「自动」：每一场按自己的 speaking 估算（全集 / 本集从这一场起也是一场一场算）
         _dur = selected(duration_var)
+        _is_tela = _cfg_mm.is_tela(backend)  # 2026-12-08d: tela 上限 15.08 秒 / 文字估算 +1 秒
         if minimax_fixed_length_mode(  # t418u: MiniMax 没有讲话：用选定的 6 / 9 / 12 秒，不自动
                 _cfg_mm.is_minimax(backend), use_sp, story_on, "none" if performance else selected(audio_mode_var),
                 bool(get_image("clip_audio")) if get_image is not None else False):
@@ -663,7 +664,8 @@ def open_video_prompt_dialog(
                     if _norm is None:
                         _tl0 = config_prompt.h3_speaker_timeline(scenes[0]) if len(scenes) == 1 else []
                         _norm = _tl0[-1][1] if _tl0 else None
-                    _dur, _speech_speed, _speech_normal, _why = config_prompt.auto_minimax_dynamic_choice(_sp, _norm)
+                    _dur, _speech_speed, _speech_normal, _why = config_prompt.auto_minimax_dynamic_choice(
+                        _sp, _norm, tela=_is_tela)  # 2026-12-08d: 对话文字估算 → tela 加 1 秒（前后各 0.5）
                 else:
                     _dur, _s0, _n0, _why = config_prompt.auto_minimax_dynamic_choice(_sp, None)
                     _speech_speed = 1.0
@@ -928,9 +930,13 @@ def open_video_prompt_dialog(
             try:
                 from utility import sd_image_processor as _sdp
 
+                _mf = _sdp.TELA_MAX_FRAMES if _cfg_mm.is_tela(backend) else None
                 _secs = float(_sdp.minimax_submit_seconds(_dur))
-                if _amode in ("talk", "sing"):
-                    _secs = _sdp.minimax_audio_video_seconds(_sdp.h3_audio_seconds(get_image("clip_audio") or ""))
+                if _mf:  # tela: 数字写法的长度最多 362 帧（旧的 6s / 9s / 12s 档仍夹 277）
+                    _secs = float(_sdp.minimax_submit_seconds(_dur, max_frames=_mf))
+                if _amode in ("talk", "sing"):  # 真实音频长度：不加前后 0.5 秒
+                    _secs = _sdp.minimax_audio_video_seconds(_sdp.h3_audio_seconds(get_image("clip_audio") or ""),
+                                                             max_frames=_mf)
             except Exception as exc:  # noqa: BLE001
                 print(f"⚠️ MiniMax 时长没算出来：{exc}")
             # t150u: <Picture k> = 第 n 个说话人的肖像（参考图工作流才有）；notes = Strata 看图写的人物括号描述
@@ -1433,14 +1439,16 @@ def open_video_prompt_dialog(
     except Exception:  # noqa: BLE001
         _last_submit = {}
     _mm_single = next(iter(_cfg_prefs.MINIMAX_VARIANTS))
-    _backends = ("grok", "gemini", _mm_single, _cfg_prefs.MINIMAX_DUAL_KEY)
+    # 2026-12-08g: 两个 MiniMax 选项都是双机：「MiniMax H3 ComfyUI 双机」（值还是 minimax_5070ti）、
+    #   「MiniMax H3 tela 双机」（值还是 minimax_tela）。全集提交两台一起做；单场用两台里空着的一台。
+    _backends = ("grok", "gemini", _mm_single, _cfg_prefs.MINIMAX_TELA_KEY)
 
     def _norm_backend(b):
-        """单机只用第一台。旧的第二台选项也归到单机。双机保持双机。"""
+        """ComfyUI 的哪一台 / 旧的 MiniMax 单机 / 旧的 minimax_dual → ComfyUI 双机；tela 的哪一台 → tela 双机。"""
         b = str(b or "").strip().lower()
         key = _cfg_prefs.minimax_variant_key(b) or b
-        if key == _cfg_prefs.MINIMAX_DUAL_KEY:
-            return key
+        if _cfg_prefs.is_tela(key):
+            return _cfg_prefs.MINIMAX_TELA_KEY
         if key in _cfg_prefs.MINIMAX_VARIANTS:
             return _mm_single
         return key
@@ -1456,8 +1464,8 @@ def open_video_prompt_dialog(
     for value, label in (
         ("grok", "Grok"),
         ("gemini", "Gemini"),
-        (_mm_single, "MiniMax 单机"),
-        (_cfg_prefs.MINIMAX_DUAL_KEY, "MiniMax 双机"),
+        (_mm_single, _cfg_prefs.MINIMAX_COMFY_DUAL_LABEL),  # 2026-12-08g: 原「MiniMax 单机」
+        (_cfg_prefs.MINIMAX_TELA_KEY, _cfg_prefs.MINIMAX_TELA_DUAL_LABEL),  # 2026-12-08g: 原「MiniMax tela」
     ):
         ttk.Radiobutton(backend_box, text=label, value=value, variable=backend_var).pack(anchor=tk.W)
     # t216u/t395u: MiniMax 工作流：参考图·8步快速（FastH3，默认）/ 参考图·Pika 6步（备选），记在项目 video_prompt；
@@ -1618,12 +1626,16 @@ def open_video_prompt_dialog(
         """「自动」现在会选什么（和提交、导入同一个函数）。"""
         try:
             if with_audio:
-                auto_info_lbl.config(text="跟场景音频\n4.46–11.54秒")
+                auto_info_lbl.config(text="跟场景音频\n4.46–" + (
+                    "15.08" if _cfg_prefs.is_tela(backend_var.get())
+                    else "11.54") + "秒")
                 return
             scs = [s for s in (get_scenes() or []) if isinstance(s, dict)]
             sp = " ".join(str(s.get("speak_action") or "") for s in scs)
             tl = config_prompt.h3_speaker_timeline(scs[0]) if len(scs) == 1 else []
-            L, s, _n, _w = config_prompt.auto_minimax_dynamic_choice(sp, tl[-1][1] if tl else None)
+            L, s, _n, _w = config_prompt.auto_minimax_dynamic_choice(
+                sp, tl[-1][1] if tl else None,
+                tela=_cfg_prefs.is_tela(backend_var.get()))
             pace = f"说快 {1 / float(s):.2f} 倍" if float(s) < 0.9995 else "原速"
             auto_info_lbl.config(text=f"{config_prompt.auto_info_text(L, 1.0).replace('自动: ', '')}\n{pace}")
         except Exception as exc:  # noqa: BLE001
@@ -1704,8 +1716,9 @@ def open_video_prompt_dialog(
         account = ""
         _segs = [_seg_count(s) for s in todo]
         _seg_scenes = sum(1 for s, c in zip(todo, _segs) if c > 1 and (single or is_marked(s)))
-        # 分节要一节接一节（后一节用前一节末帧）。双机：不同场轮流分到两台同时做；同一场的几节钉在这一场分到的那一台。
-        _dual = (backend == _cfg_prefs.MINIMAX_DUAL_KEY and callable(episode.get("generate"))
+        # 分节要一节接一节（后一节用前一节末帧）。2026-12-08g: MiniMax（ComfyUI / tela）全集都双机：
+        # 两台各做一场，谁先做完谁拿下一场；同一场的几节都在拿到这一场的那台。
+        _dual = (_cfg_prefs.is_minimax(backend) and callable(episode.get("generate"))
                  and not single)
         if single:
             _ep_note = (f"这一场的讲话按 <Ns> / <s> 分成 {_segs[0]} 节，一节一节生成：每节做完插成前面一场，"
@@ -1715,9 +1728,10 @@ def open_video_prompt_dialog(
             _ep_note = (
                 f"将用以上选项生成勾选了批处理的场，共 {_do_n} 场"
                 + (f"（{skipped_mark} 场没勾选，跳过）。" if skipped_mark else "。")
-                + (" MiniMax 双机：不同场轮流分到两台，两台同时做。一场一开始生成，下一场就交给另一台。" if _dual
+                + ((" MiniMax 双机（" + ("tela" if _cfg_prefs.is_tela(backend) else "ComfyUI")
+                      + "，I12700 + asus-ai）：两台各做一场，哪台先做完就接下一场。") if _dual
                    else " 一场做完、下载好再提交下一场。")
-                + (f" 其中 {_seg_scenes} 场的讲话要分节（<Ns> / <s>），一节一节生成，这几节留在这一场分到的那一台。"
+                + (f" 其中 {_seg_scenes} 场的讲话要分节（<Ns> / <s>），一节一节生成，这几节留在拿到这一场的那一台。"
                    "末帧原样接下一节；生成下一节深视频之前，这张图还没增强过才提高分辨率。"
                    if _seg_scenes else "")
             )
@@ -1821,16 +1835,16 @@ def open_video_prompt_dialog(
                 return
             cnt = _seg_count(todo[i])
             state["seg"] = {"part": 0, "total": cnt, "multi": cnt > 1, "start": "", "token": None}
-            if backend == _cfg_prefs.MINIMAX_DUAL_KEY:
-                try:
+            if _cfg_prefs.is_minimax(backend):
+                try:  # 2026-12-08g: 单场只用一台：两台里连得上、空着的那台；这一场的几节都留在这台
                     from utility import minimax_dual as _mmd
 
                     if not state.get("server"):
-                        state["server"] = _mmd.pick_dual_server()
+                        state["server"] = _mmd.pick_single_server(backend)
                     _hold_server["key"] = state["server"]
                 except Exception as exc:  # noqa: BLE001
                     _hold_server["key"] = ""
-                    finish(f"MiniMax 双机：{exc}", False)
+                    finish(f"MiniMax：{exc}", False)
                     return
             else:
                 _hold_server["key"] = ""
@@ -1956,14 +1970,17 @@ def open_video_prompt_dialog(
                 _chained("", False, str(exc))
 
         def run_dual() -> None:
-            """MiniMax 双机全集：不同场按 5070Ti / 5060 固定轮流，两台同时做。
-            一场里拆开的几节算这一场，留在分到的那一台按顺序接末帧，这台不接别的场。"""
+            """MiniMax 双机全集（2026-12-08g：ComfyUI 和 tela 都走这里）：I12700 + asus-ai 各一个工人，
+            每台同时做一场，场按顺序排队，哪台先空出来就拿下一场。一场里拆开的几节算这一场，
+            留在拿到它的那一台按顺序接末帧。一台连不上 / 失败，另一台接着做（失败的场换另一台再试一次）。"""
             _hold_server["key"] = ""
             import queue as _queue
             import threading as _th
 
             from utility import minimax_dual as _mmd
 
+            _servers = _mmd.dual_servers(backend)
+            _kind = "tela" if _cfg_prefs.is_tela(backend) else "ComfyUI"
             box = _queue.Queue()
             post = box.put
             lines = []
@@ -2178,7 +2195,7 @@ def open_video_prompt_dialog(
                 ok_n = sum(1 for r in results if r.get("ok"))
                 rows = [f"{r['label']} · {r.get('server') or '—'} · " + ("✅ " if r.get("ok") else "❌ ") + str(r.get("msg") or "")
                         for r in results]
-                msg = f"MiniMax 双机全集：{ok_n}/{n} 场生成并导入。\n" + "\n".join(rows)
+                msg = f"MiniMax {_kind} 双机全集：{ok_n}/{n} 场生成并导入。\n" + "\n".join(rows)
                 print("🎬 " + msg)
                 try:
                     prog.destroy()
@@ -2205,17 +2222,15 @@ def open_video_prompt_dialog(
                 up = [k for k, v in loads.items() if v is not None]
                 down = [k for k, v in loads.items() if v is None]
                 if not up:
-                    finish("MiniMax 双机：两台 ComfyUI 都连不上，没有提交。", False)
+                    finish(f"MiniMax 双机：两台 {_kind} 都连不上（" + "、".join(_mmd.server_label(k) for k in loads) + "），没有提交。", False)
                     return
                 if down:
                     log("⚠️ " + "、".join(_mmd.server_label(k) for k in down) + " 连不上，只用 "
                         + "、".join(_mmd.server_label(k) for k in up) + " 跑")
                 else:
                     log("两台都在线：" + "，".join(f"{_mmd.server_label(k)} {v} 个任务" for k, v in loads.items()))
-                last = _mmd.last_server()
-                if last not in up:
-                    last = ""
-                log("固定轮流，第一场分到 " + _mmd.server_label(_mmd.rotate_key(up, last, 0)))
+                last = ""
+                log("动态分配：两台各做一场，哪台先做完就拿下一场")
                 runner = _mmd.DualRunner(up, gen, post, imp, log, done, should_stop=lambda: state["stop"])
                 holder["runner"] = runner
                 holder["up"] = up
@@ -2232,7 +2247,7 @@ def open_video_prompt_dialog(
                     dlg.after(0, lambda i=i: prep(i + 1, runner, up, last))
                     return
                 label = f"第{k_no + i}场"
-                key = _mmd.rotate_key(up, last, i)
+                key = ""  # 2026-12-08g: 不预先分机器，工人拿到时才定
                 cnt = _seg_count(todo[i])
                 if cnt > 1 and callable(episode.get("split")) and callable(episode.get("import")):
                     # 一场拆开的几节是一个任务：工人占着这台按顺序做完，下一场已经分给另一台。
@@ -2242,13 +2257,11 @@ def open_video_prompt_dialog(
                         "sg": {"part": 0, "total": cnt, "token": None, "start": ""},
                     }
                     job["on_skip"] = lambda j=job: _release_next(j)
-                    _mmd.remember_last(key)
-                    log(f"{label}：讲话要分 {cnt} 节，都交给 {_mmd.server_label(key)}，一节接一节")
+                    log(f"{label}：讲话要分 {cnt} 节，排队等空出来的那台，几节都在那台一节接一节")
                     runner.add(job)
                     return
                 job = {"i": i, "label": label, "scene": todo[i], "server": key}
-                _mmd.remember_last(key)
-                log(f"{label}：准备提示词，分到 {_mmd.server_label(key)}…")
+                log(f"{label}：准备提示词…")
 
                 def nxt():
                     dlg.after(50, lambda: prep(i + 1, runner, up, last))
@@ -2266,7 +2279,7 @@ def open_video_prompt_dialog(
                         job.update(prompt=final_prompt, images=list(images or []), extra=dict(extra or {}))
                         job["server"] = key
                         runner.add(job)
-                        log(f"{label}：提示词好了，交给 {_mmd.server_label(key)}")
+                        log(f"{label}：提示词好了，排队等空出来的那台")
                         nxt()
                     post(_q)
 
@@ -2280,8 +2293,8 @@ def open_video_prompt_dialog(
                     runner.fail(job, "提示词没有做出来")
                     nxt()
 
-            pvar.set("MiniMax 双机：检查两台 ComfyUI …")
-            _th.Thread(target=lambda: post(lambda l=_mmd.probe_servers(): start(l)), daemon=True).start()
+            pvar.set(f"MiniMax 双机：检查两台 {_kind} …")
+            _th.Thread(target=lambda: post(lambda l=_mmd.probe_servers(_servers): start(l)), daemon=True).start()
             pump()
 
         if _dual:
@@ -2295,7 +2308,8 @@ def open_video_prompt_dialog(
     audio_note = ttk.Label(
         advanced,
         text="场景音频只有 MiniMax 能用。作为说话或作为唱歌时，长度跟音频；超过 11.54 秒会分段再接上。不加音频时按说出来的话算长度，一场一段。"
-        "双机：不同场轮流分到两台，两台同时做。同一场拆开的几节留在分到的那一台，按顺序接末帧。"
+        "MiniMax H3 ComfyUI 双机 / tela 双机：全集提交时 I12700 和 asus-ai 两台各做一场，哪台先做完就接下一场；"
+        "单场只用两台里空着的一台。tela 总是 1344×768，最长 15.08 秒。"
         "分节时上一节的末帧按「尾帧增强」接到下一节。"
         "Grok / Gemini 不送场景音频。"
         + ("" if _has_audio else "这一场没有音频。"),

@@ -192,3 +192,9 @@ _backup/
 client_secret*.json
 .env.*
 !.env.example
+
+# --- AIComposer local backups / model weights (2026-12-09) ---
+*.bak-*
+*.orig
+*.pth
+.vscode/

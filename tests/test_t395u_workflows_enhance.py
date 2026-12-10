@@ -19,14 +19,16 @@ class LastFrameEnhanceDefaultTest(unittest.TestCase):
     def test_default_is_qwen_saved_choice_kept(self):
         from utility import video_segments as vs
 
-        self.assertEqual(vs.LAST_FRAME_ENHANCE_DEFAULT, "qn")
-        for raw, want in ((None, "qn"), ("", "qn"), ("bogus", "qn"), ("moss", "moss"), ("none", "none"), ("grok", "grok")):
+        # 2026-12-08: 默认 SeedVR2；旧的 moss / qn 读成 seedvr2
+        self.assertEqual(vs.LAST_FRAME_ENHANCE_DEFAULT, "seedvr2")
+        for raw, want in ((None, "seedvr2"), ("", "seedvr2"), ("bogus", "seedvr2"), ("moss", "seedvr2"),
+                          ("qn", "seedvr2"), ("none", "none"), ("grok", "seedvr2")):
             self.assertEqual(vs.normalize_last_frame_enhance(raw), want)
 
     def test_no_moss_default_text_left(self):
         for rel in ("gui/video_prompt_dialog.py", "utility/video_segments.py", "utility/last_frame_chain.py"):
             self.assertNotIn("默认 MOSS", _src(rel))
-        self.assertIn('enhance="qn"', _src("gui/workflow/wf_prompt_flows.py"))
+        self.assertIn('enhance="seedvr2"', _src("gui/workflow/wf_prompt_flows.py"))
 
 
 class MiniMaxWorkflowOptionsTest(unittest.TestCase):

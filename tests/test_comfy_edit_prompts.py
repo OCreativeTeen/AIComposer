@@ -336,16 +336,18 @@ class ComfyWorkflowTest(unittest.TestCase):
                                         width=1360, height=768, base_size=(384, 2752))
         ks = sdp._one_node(wf, "KSampler")
         self.assertEqual(wf[wf[ks]["inputs"]["latent_image"][0]]["class_type"], "EmptySD3LatentImage")
-        self.assertEqual(wf["117"]["class_type"], "FluxKontextImageScale")
+        # 2026-12-08: 2511 工作流底图一律 ImageScaleToTotalPixels（保持比例）；比例差很多时保留 1MP，不对齐画布
+        self.assertEqual(wf["117"]["class_type"], "ImageScaleToTotalPixels")
+        self.assertEqual(wf["117"]["inputs"]["megapixels"], 1.0)
         wf = sdp.build_qwen_edit_prompt(self._qwf(), base_name="b.png", ref_names=[], prompt="p", seed=1,
                                         width=1360, height=768)
-        self.assertEqual(wf["117"]["class_type"], "FluxKontextImageScale")
+        self.assertEqual(wf["117"]["inputs"]["megapixels"], 1.0)
 
     def test_qwen_default_follows_base(self):
         wf = sdp.build_qwen_edit_prompt(self._qwf(), base_name="b.png", ref_names=[], prompt="p", seed=1)
         ks = sdp._one_node(wf, "KSampler")
         self.assertEqual(wf[wf[ks]["inputs"]["latent_image"][0]]["class_type"], "VAEEncode")
-        self.assertEqual(wf["117"]["class_type"], "FluxKontextImageScale")
+        self.assertEqual(wf["117"]["class_type"], "ImageScaleToTotalPixels")  # 2026-12-08: 不再 1392x752
 
     def test_fallback_adapt_uses_layout(self):
         grok = cp.output_aspect_line("1920x1080") + "\n\n" + cp.build_step_image_clipbody(
@@ -418,12 +420,12 @@ class ComfyViewDownloadTest(unittest.TestCase):
 class ComfyDispatchSourceTest(unittest.TestCase):
     def test_batch_workers_and_manual_window_pass_comfy_meta(self):
         flows = (ROOT / "gui" / "workflow" / "wf_prompt_flows.py").read_text(encoding="utf-8")
-        self.assertIn("generate_image_moss_edit(prompt, list(images), status=scene_status(head), **comfy_kwargs(job))", flows)
-        self.assertIn("generate_image_qwen_edit(prompt, list(images), status=scene_status(head), **comfy_kwargs(job))", flows)
+        # 2026-12-08: qn / seedvr2 / qn_seedvr2 都经 generate_image_comfy 分派（旧 MOSS 不再调用）
+        self.assertIn("generate_image_comfy(comfy_b, prompt, list(images), status=scene_status(head),\n"
+                      "                                               **comfy_kwargs(job))", flows)
         self.assertIn('extra["comfy_negative"]', flows)
         api = (ROOT / "utility" / "llm_api.py").read_text(encoding="utf-8")
-        self.assertIn("generate_image_moss_edit(prompt, list(image_paths), status=_cli_set_status, **_cf)", api)
-        self.assertIn("generate_image_qwen_edit(prompt, list(image_paths), status=_cli_set_status, **_cf)", api)
+        self.assertIn("generate_image_comfy(comfy_b, prompt, list(image_paths), status=_cli_set_status, **_cf)", api)
         # Grok / Gemini calls in the manual window are untouched
         self.assertIn("img = grok_cdp.make_image(prompt, list(image_paths), status=_cli_set_status)", api)
         self.assertIn("img = gemini_cdp.make_image(prompt, list(image_paths), status=_cli_set_status)", api)

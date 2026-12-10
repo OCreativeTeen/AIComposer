@@ -136,16 +136,18 @@ def _launch_gui_wf_from_list_json(list_json_path: str, index: int, *, pid: str =
             rows = json.load(f)
         if pid and isinstance(rows, list):
             from utility.story_list_store import find_story_row
+            from utility.story_projects import config_row_for_pid
 
             row = find_story_row(rows, pid=pid)
             if row is None:
                 return False
             index = next(i for i, value in enumerate(rows) if value is row)
+            row = config_row_for_pid(row, pid)
         else:
             row = rows[int(index)] if isinstance(rows, list) and 0 <= int(index) < len(rows) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError, IndexError):
         row = None
-    open_pid = _video_detail_project_pid(row) if isinstance(row, dict) else ""
+    open_pid = (pid or "").strip() or (_video_detail_project_pid(row) if isinstance(row, dict) else "")
     if isinstance(row, dict):
         try:
             import project_manager

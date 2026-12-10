@@ -53,21 +53,27 @@ PICTURE_CAMERA_CHOICES = (
 _DEFAULT_CHOICE = {"content_mode": "keep", "light": "none", "camera": "none", "text": "keep", "backend": "qn"}
 
 
-# t415u: 图片修改窗口里直接选生图后端。MOSS / QN 走本机 ComfyUI（config.COMFYUI_QN_URL / COMFYUI_MOSS_URL，
+# t415u: 图片修改窗口里直接选生图后端。ComfyUI 后端都在 ASUS2060（config.COMFYUI_QN_URL / COMFYUI_SEEDVR2_URL，
 # 和「提高分辨率」「尾帧增强」同一台），用 config_prompt.build_comfy_* 的短英文提示 + 反向提示；Grok / Gemini 走网页，要选 Chrome 账户。
+# 2026-12-08: 原来的 QN（2509）/ MOSS 换成三个：Qwen 2511 改图 / SeedVR2 增强修复 / 先 Qwen 改图再 SeedVR2。
+# 记过 "moss" 的项目读出来是 SeedVR2。
 PICTURE_EDIT_BACKENDS = (
-    ("qn", "QN（Qwen 图片编辑）"),
-    ("moss", "MOSS"),
+    ("qn", "Qwen（Qwen 2511 按提示改图）"),
+    ("seedvr2", "SeedVR2（增强修复）"),
+    ("qn_seedvr2", "Qwen + SeedVR2（先改图再增强修复）"),
     ("grok", "Grok"),
     ("gemini", "Gemini"),
 )
 DEFAULT_PICTURE_EDIT_BACKEND = "qn"
-COMFY_PICTURE_BACKENDS = ("qn", "moss")
+COMFY_PICTURE_BACKENDS = ("qn", "seedvr2", "qn_seedvr2")
 
 
 def picture_edit_backend(value) -> str:
-    """t415u: 记下的后端 → 合法值；认不出用默认 QN。"""
-    b = str(value or "").strip().lower()
+    """t415u: 记下的后端 → 合法值；认不出用默认 QN。2026-12-08: 旧的 moss → seedvr2。"""
+    aliases = {"moss": "seedvr2", "seedvr": "seedvr2", "qwen": "qn",
+               "qn+seedvr2": "qn_seedvr2", "qwen+seedvr2": "qn_seedvr2", "qwen_seedvr2": "qn_seedvr2"}
+    b = str(value or "").strip().lower().replace(" ", "")
+    b = aliases.get(b, b)
     return b if b in {k for k, _t in PICTURE_EDIT_BACKENDS} else DEFAULT_PICTURE_EDIT_BACKEND
 
 
@@ -578,12 +584,16 @@ def open_picture_prompt_dialog(
                 scene_caption=str(sc.get("caption") or ""), scene_visual=str(sc.get("visual") or ""),
                 fyi=(get_fyi_text() or "").strip() if fyi_include_var.get() else "", size=comfy_size,
             )
-            print(f"图片修改 · {comfy.upper()} 提取第 {step} 步：布局={prep['layout'] or '看不出'}"
+            print(f"图片修改 · {str(backend or comfy).upper()} 提取第 {step} 步：布局={prep['layout'] or '看不出'}"
                   f"（{prep['count'] or '?'} 格）" + ("，已裁出这一格当底图" if prep["cropped"] else "，用整张图"))
             return pos, [prep["image"]], {"aspect": "", "actors": [], "base": prep["image"], "comfy": True,
                                           "negative": neg, "size": comfy_size}
 
         if mode == "upscale":
+            if comfy:  # 2026-12-08: 提高分辨率（增强 / 修复）选了任何一个 ComfyUI 后端都用 SeedVR2
+                if backend != "seedvr2":
+                    print(f"图片修改 · 提高分辨率：增强修复一律用 SeedVR2（选的是 {backend}）")
+                backend = "seedvr2"
             _go_upscale(backend, account, comfy)
             return
         if mode == "cover":
@@ -683,6 +693,12 @@ def open_picture_prompt_dialog(
             )
 
             fresh = chosen_image() == "none"
+            if fresh and backend == "seedvr2":  # 2026-12-08: SeedVR2 只增强 / 修复已有的图，不能凭空生成
+                msg = "SeedVR2 只能增强修复已有的场景图，请选一张图（或换 Qwen / Qwen + SeedVR2）"
+                if quiet:
+                    raise ValueError(msg)
+                messagebox.showwarning("图片修改", f"{msg}。", parent=dlg)
+                return None
             if fresh:
                 base = ""
             else:
@@ -804,7 +820,8 @@ def open_picture_prompt_dialog(
             if not target:
                 raise ValueError("读不出图的尺寸")
             if comfy:
-                canvas = comfy_upscale_canvas(target)
+                # SeedVR2 直接出目标尺寸（不用 16 倍数画布，也不用提示词；提示词只为日志 / 手动窗口留着）
+                canvas = tuple(target) if backend == "seedvr2" else comfy_upscale_canvas(target)
                 pos, neg = config_prompt.build_comfy_upscale_prompt(target, backend=comfy, fyi=fyi_up)
                 return pos, [path], {"aspect": "", "actors": [], "base": path, "comfy": True, "negative": neg,
                                      "size": canvas, "upscale_size": target,
@@ -845,7 +862,7 @@ def open_picture_prompt_dialog(
             messagebox.showwarning("图片修改", f"提高分辨率用不了：这一场{exc}。", parent=dlg)
             return
         tw, th = m_["upscale_size"]
-        print(f"图片修改 · 提高分辨率（{(comfy or backend or 'grok').upper()}）：{os.path.basename(i_[0])} → {tw}x{th}"
+        print(f"图片修改 · 提高分辨率（{(backend or comfy or 'grok').upper()}）：{os.path.basename(i_[0])} → {tw}x{th}"
               + (f"（ComfyUI 画布 {m_['size'][0]}x{m_['size'][1]}）" if comfy else ""))
         remember()
         dlg.destroy()
@@ -907,10 +924,10 @@ def open_picture_prompt_dialog(
         return "episode", list(batch_list), k_no, m_no
 
     def on_submit(scope: str = "scene") -> None:
-        """t129u / t229u: 「提交」先问后端（Grok / Gemini / MOSS / QN）和 Chrome 账户；MOSS/QN 本机 ComfyUI，不用账户。
+        """t129u / t229u: 「提交」先问后端（Grok / Gemini / Qwen / SeedVR2 / Qwen + SeedVR2）和 Chrome 账户；ComfyUI 后端不用账户。
         t413u: ``scope`` = "scene"（提交）/ "episode"（全集提交）。"""
         _submit_scope["v"] = "episode" if scope == "episode" else "scene"
-        # t415u: 后端在窗口里已经选好（默认 QN）。MOSS / QN = 本机 ComfyUI，直接发；Grok / Gemini 只再问 Chrome 账户。
+        # t415u: 后端在窗口里已经选好（默认 QN）。Qwen / SeedVR2 / Qwen + SeedVR2 = ComfyUI，直接发；Grok / Gemini 只再问 Chrome 账户。
         backend = picture_edit_backend(backend_var.get())
         if backend in COMFY_PICTURE_BACKENDS:
             print(f"图片修改：生图后端 {backend.upper()}（ComfyUI）")

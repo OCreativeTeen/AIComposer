@@ -1,7 +1,8 @@
-"""MiniMax 双机：5070Ti @ 192.168.1.36 + 5060 @ 192.168.1.185。
+"""MiniMax 双机：I12700 @ 192.168.1.36 + asus-ai @ 192.168.1.185。
 
-不同的场固定轮流，不管哪台排队更多。一场只分给一台：音频太长拆开的几段、失败后的再试，
-都留在这一台，不换到另一台。全集里每台一个工人，只做分给自己的场，两台同时做。
+2026-12-08g: ComfyUI 和 tela 两种都能双机。全集里每台一个工人，每台同时只做一场；
+场按顺序排队，哪台先空出来就拿下一场（动态分配，不再固定轮流）。一场里拆开的几段 / 几节
+都留在拿到这一场的那台。一台连不上就不再给它分场，失败的场换另一台再试一次；两台都不行才报失败。
 生成、下载在工人线程里，导入（原声 · Clip · 替换）通过 post 回主线程、一场一场地做。
 """
 import os
@@ -18,15 +19,35 @@ _PREF_LAST = "minimax_dual_last"
 _pick_lock = threading.Lock()
 
 
-def dual_servers() -> list:
+def dual_servers(backend=None) -> list:
+    """2026-12-08g: tela → 两台 tela bridge；其它 → 两台 ComfyUI。"""
+    if backend is not None and config.is_tela(backend):
+        return list(config.TELA_VARIANTS)
     return list(config.MINIMAX_VARIANTS)
 
 
 def server_label(key: str) -> str:
+    for table in (config.MINIMAX_VARIANTS, getattr(config, "TELA_VARIANTS", {})):
+        if key in table:
+            return table[key]["label"]
+    return str(key)
+
+
+def server_url(key: str) -> str:
+    if config.is_tela(key):
+        return config.tela_variant(key)["url"]
+    return config.minimax_variant(key)["url"]
+
+
+def tela_queue_load(url: str, timeout: float = 4.0):
+    """tela bridge GET /health → 正在跑 + 排队的任务数；连不上返回 None。"""
     try:
-        return config.MINIMAX_VARIANTS[key]["label"]
+        r = requests.get(str(url).rstrip("/") + "/health", timeout=timeout)
+        r.raise_for_status()
+        d = r.json() or {}
+        return (1 if d.get("busy") else 0) + int(d.get("queued") or 0)
     except Exception:  # noqa: BLE001
-        return str(key)
+        return None
 
 
 def comfy_queue_load(url: str, timeout: float = 4.0):
@@ -41,12 +62,15 @@ def comfy_queue_load(url: str, timeout: float = 4.0):
 
 
 def probe_servers(keys=None, timeout: float = 4.0) -> dict:
-    """两台一起查 /queue：{key: 任务数 或 None（连不上）}。"""
+    """两台一起查（ComfyUI /queue，tela /health）：{key: 任务数 或 None（连不上）}。"""
     keys = list(keys or dual_servers())
     out = {}
 
     def one(k):
-        out[k] = comfy_queue_load(config.minimax_variant(k)["url"], timeout)
+        if config.is_tela(k):
+            out[k] = tela_queue_load(server_url(k), timeout)
+        else:
+            out[k] = comfy_queue_load(server_url(k), timeout)
 
     ts = [threading.Thread(target=one, args=(k,), daemon=True) for k in keys]
     for t in ts:
@@ -86,6 +110,22 @@ def remember_last(key: str) -> None:
         print(f"⚠️ 双机上次用的机器没有记下：{exc}")
 
 
+def pick_single_server(backend, status=None) -> str:
+    """2026-12-08g: 单场（不是全集）只用一台：两台里连得上、任务最少的那台（一样多时用第一台）。"""
+    keys = dual_servers(backend)
+    loads = probe_servers(keys)
+    up = [k for k in keys if loads.get(k) is not None]
+    if not up:
+        raise RuntimeError("MiniMax：两台都连不上（" + "、".join(server_label(k) for k in keys) + "）")
+    key = min(up, key=lambda k: (loads[k], keys.index(k)))
+    msg = "MiniMax：这一场用 " + server_label(key) + "（" + "，".join(
+        f"{server_label(k)} {'连不上' if v is None else f'{v} 个任务'}" for k, v in loads.items()) + "）"
+    print("🎬 " + msg)
+    if callable(status):
+        status(msg)
+    return key
+
+
 def pick_dual_server(status=None) -> str:
     """下一场用上次的另一台。这一场拆开的几段不要再调，调用方把返回的 key 留住。"""
     with _pick_lock:
@@ -122,19 +162,29 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
     extra = dict(extra or {})
     _st = status if callable(status) else (lambda m: print("🎬 " + str(m)))
     pinned = str(extra.get("minimax_server") or "").strip()
+    # 2026-12-08g: 机器 key 可以是 ComfyUI（minimax_5070ti / minimax_5060）或 tela（minimax_tela / minimax_tela_i12700）。
+    #   全集双机由 DualRunner 传 server_key；单场由窗口钉住（extra['minimax_server']）；都没有就按 backend。
+    _want_tela = config.is_tela(backend)
     if server_key:
         key = server_key
-    elif pinned in config.MINIMAX_VARIANTS:
-        key = pinned  # 这一场已经分好机器：拆开的几段都用它，不再轮流
+    elif pinned and (config.is_tela(pinned) == _want_tela) and (pinned in config.MINIMAX_VARIANTS or config.is_tela(pinned)):
+        key = pinned  # 这一场已经分好机器：拆开的几段都用它
     elif str(backend or "").strip().lower() == DUAL_KEY:
         key = pick_dual_server(_st)
     else:
         key = config.minimax_variant_key(backend) or config.MINIMAX_DEFAULT_VARIANT
-    v = config.minimax_variant(key)
-    _secs = _sdp.minimax_submit_seconds(extra.get("duration") or "")
+    if config.is_tela(key):
+        v = config.tela_variant(key)  # tela：后面的分段 / 命名 / 导入都和 ComfyUI 一样
+    else:
+        v = config.minimax_variant(key)
+    # 2026-12-08d: tela 上限 362 帧（15.08 秒）；ComfyUI 单机不传 = 277 帧
+    _mf = _sdp.TELA_MAX_FRAMES if v.get("tela") else None
+    _maxs = (_mf or _sdp.MINIMAX_MAX_FRAMES) / _sdp.MINIMAX_H3_FPS
+    _secs = _sdp.minimax_submit_seconds(extra.get("duration") or "", max_frames=_mf)
     if extra.get("h3_frames"):
         try:
-            _secs = _sdp.minimax_submit_seconds(_sdp.minimax_seconds_from_frames(int(extra.get("h3_frames"))))
+            _secs = _sdp.minimax_submit_seconds(_sdp.minimax_seconds_from_frames(int(extra.get("h3_frames"))),
+                                                max_frames=_mf)
         except Exception:  # noqa: BLE001
             pass
     _imgs = [p for p in (image_paths or []) if p] if isinstance(image_paths, (list, tuple)) else []
@@ -153,15 +203,16 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
         _refs = list(_imgs[_off:_off + _n])[: _sdp.R2V_MAX_REFS - _off]
     _audio = str(extra.get("scene_audio") or "").strip() or None
     _adur = _sdp.h3_audio_seconds(_audio) if _audio and os.path.isfile(_audio) else 0.0
-    _w, _h, _why = _sdp.minimax_size_for(str(extra.get("orientation") or "landscape"), _secs, bool(_audio), _adur)
-    _vsecs = _sdp.minimax_audio_video_seconds(_adur) if _audio else _secs
-    _st(f"CLI自动：{v['label']}（ComfyUI，实际发送=窗口里的 H3 格式提示词）生成视频 {_w}×{_h}（{_why}） "
+    _w, _h, _why = _sdp.minimax_size_for(str(extra.get("orientation") or "landscape"), _secs, bool(_audio), _adur,
+                                         max_frames=_mf, tela=bool(v.get("tela")))  # 2026-12-08e: tela 不降分辨率
+    _vsecs = _sdp.minimax_audio_video_seconds(_adur, max_frames=_mf) if _audio else _secs
+    _st(f"CLI自动：{v['label']}（{'tela' if v.get('tela') else 'ComfyUI'}，实际发送=窗口里的 H3 格式提示词）生成视频 {_w}×{_h}（{_why}） "
         + f"{_vsecs:g}秒" + ("（跟场景音频）" if _audio else "") + ("，含结束图" if _last else "")
         + (f"，语速档 {float(extra['speech_speed']):g}（说快，导入时放慢）" if float(extra.get("speech_speed") or 1) < 0.999 else "")
         + " …")
     _dest = dest_dir or config.WORKING_DIR  # temp gen output goes to D:\AI_MEDIA\working, not Downloads
     _name = time.strftime("minimax_h3_%Y%m%d_%H%M%S") + "_" + key.replace("minimax_", "") + ".mp4"
-    if _audio and _adur > _sdp.MINIMAX_MAX_SECONDS:
+    if _audio and _adur > _maxs:
         # 音频超过上限（11.54 秒，277 帧）：同一台机器上分段依次生成、裁准、接起来、换原声，返回一个 mp4 给原来的导入
         from utility import minimax_segments as _seg
 
@@ -169,20 +220,29 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
 
         def _one(img, p, secs, aud, last, out, st):
             # t178u/t498u: 每段按自己的长度挑分辨率（≤ 192 帧 1344x768，209 帧 1312x736，210–277 帧 1184x672）
-            sw, sh, swhy = _sdp.minimax_size_for(_orient, secs, True, secs)
+            sw, sh, swhy = _sdp.minimax_size_for(_orient, secs, True, secs, max_frames=_mf, tela=bool(v.get("tela")))
             st(f"分段 {secs:.2f} 秒 → {sw}×{sh}（{swhy}）")
             return _generate_one(_sdp, img, p, secs, sw, sh, out, v, st, aud, last, refs=_refs)
 
         return _seg.run_segmented(
             gen_one=_one, image_path=image_path, prompt=prompt, audio_path=_audio, audio_seconds=_adur,
             dest_dir=_dest, base_name=_name[:-4], last_image_path=_last, status=_st, is_unreachable=is_unreachable,
-            timeline=extra.get("speaker_timeline"))  # t150u
+            timeline=extra.get("speaker_timeline"), seg_max=_maxs)  # t150u
     return _generate_one(_sdp, image_path, prompt, _secs, _w, _h, os.path.join(_dest, _name), v, _st, _audio, _last,
                          refs=_refs)
 
 
 def _generate_one(_sdp, image_path, prompt, secs, w, h, out_path, v, status, audio, last, refs=None):
-    """一次 ComfyUI 生成（离线测试里换成假的）。refs: t216u 参考图工作流的人物肖像。"""
+    """一次 ComfyUI 生成（离线测试里换成假的）。refs: t216u 参考图工作流的人物肖像。
+    2026-12-08c/g: v['tela'] 时同样的输入交给 v['url'] 那台的 tela bridge（utility.tela_video）。"""
+    if v.get("tela"):
+        from utility.tela_video import generate_video_tela
+
+        return generate_video_tela(
+            image_path, prompt, secs, w, h,
+            output_path=out_path, server=v["url"], status=status,
+            audio_path=audio, last_image_path=last, ref_image_paths=refs,
+        )
     return _sdp.generate_video_comfy(
         image_path, prompt, secs, w, h,
         output_path=out_path,
@@ -202,11 +262,15 @@ def is_unreachable(exc) -> bool:
 
 
 class DualRunner:
-    """全集双机调度。job 要带 server（这一场分到的机器）。工人只拿自己的场。
+    """全集双机调度（2026-12-08g：动态队列）。
 
+    每台一个工人，每台同时只做一场。job['server'] 为空 = 还没分：哪台先空出来就拿走（按场的顺序），
+    拿到后写进 job['server']，这一场拆开的几段 / 几节都在这台做。job['server'] 已经写了某台的，只有那台拿
+    （那台连不上了才放给别的台）。
+    失败：连不上的那台记为掉线，不再给它分场；这一场（不是分节的）换另一台再试一次，另一台也掉线才在原来那台再试。
+    两台都掉线后剩下的场直接记失败（写清楚原因），不会悄悄丢掉。
     generate(job, key, status) → 路径（工人线程里跑）；post(fn) 把 fn 放回主线程；
     importer(scene, path, cb(ok, why)) 在主线程里调、一次只导一场；log(msg) / finish(results) 在主线程里调。
-    失败只在同一台再试一次，不改分到另一台。
     """
 
     def __init__(self, servers, generate, post, importer, log, finish, should_stop=None, retry=True):
@@ -221,6 +285,8 @@ class DualRunner:
         self.busy = 0
         self.alive = 0
         self.results = {}
+        self.down = set()  # 连不上的机器：不再分场
+        self.gone = set()  # 2026-12-08h: 工人已经退出的机器（不能再接重试的场）
         self._imp_q = deque()
         self._imp_busy = False
 
@@ -274,16 +340,31 @@ class DualRunner:
             done(False, f"导入出错：{exc}")
 
     # ---- 工人线程 ----
+    def _others_ok(self, key) -> bool:
+        return any(k != key and k not in self.down and k not in self.gone for k in self.servers)
+
+    def _can_take(self, j, key) -> bool:
+        sv = j.get("server") or ""
+        if sv and sv != key and sv not in self.down:
+            return False  # 已经钉在另一台（还在线）
+        if j.get("avoid") == key and self._others_ok(key):
+            return False  # 刚在这台失败过，另一台还在线：让另一台做
+        return True
+
     def _take(self, key):
-        """只拿分给这台的场。另一台空着也不把别人的场拿过来。"""
+        """2026-12-08g: 按场的顺序拿第一场能做的。这台掉线了、另一台还在线，就不拿（留给另一台）。"""
         with self.cv:
             while True:
-                for j in list(self.q):
-                    if j.get("server") == key:
-                        self.q.remove(j)
-                        self.busy += 1
-                        return j
-                if self.closed and not any(j.get("server") == key for j in self.q):
+                if key not in self.down or not self._others_ok(key):
+                    for j in list(self.q):
+                        if self._can_take(j, key):
+                            self.q.remove(j)
+                            j["server"] = key
+                            self.busy += 1
+                            return j
+                # 2026-12-08h: 要等到没有场在做（busy == 0）才退出；否则另一台正在做的场失败要换到这台重试时，
+                #   这台已经走了，那一场没人拿（卡住或被丢掉）。
+                if self.closed and ((not self.q and self.busy == 0) or (key in self.down and self._others_ok(key))):
                     return None
                 self.cv.wait(0.5)
 
@@ -306,8 +387,15 @@ class DualRunner:
                         self.cv.notify_all()
         finally:
             with self.cv:
+                self.gone.add(key)
                 self.alive -= 1
                 last = self.alive == 0
+                orphans = list(self.q) if last else []
+                if last:
+                    self.q.clear()
+                self.cv.notify_all()
+            for j in orphans:  # 2026-12-08h: 没有工人了还留在队里的场：写清楚失败，不悄悄丢掉
+                self._result(j, key, False, "没有可用的机器，没有生成")
             if last:
                 self.post(lambda: self.finish(self.ordered_results()))
 
@@ -321,6 +409,13 @@ class DualRunner:
 
     def _do(self, j, key) -> None:
         lab, sv = j["label"], server_label(key)
+        if self.down and all(k in self.down for k in self.servers) and j.get("tried"):
+            self._say(f"❌ {lab}：两台都连不上，没有生成")
+            self._result(j, key, False, "两台都连不上（" + "、".join(server_label(k) for k in self.servers) + "），没有生成")
+            skip = j.get("on_skip")
+            if callable(skip) and not j.get("next_started"):
+                self.post(skip)
+            return
         if self.should_stop():
             self._result(j, key, False, "已停止，没有提交")
             skip = j.get("on_skip")
@@ -334,13 +429,28 @@ class DualRunner:
                 raise RuntimeError("没有拿到视频文件")
         except Exception as exc:  # noqa: BLE001
             n = int(j.get("retries") or 0)
-            if self.retry and n < 1 and not j.get("no_retry") and not self.should_stop():
-                j["retries"] = n + 1
-                j.setdefault("tried", []).append(key)
-                self._say(f"⚠️ {lab} 在 {sv} 失败（{exc}），仍在这台再试一次")
+            j.setdefault("tried", []).append(key)
+            if is_unreachable(exc):
                 with self.cv:
+                    self.down.add(key)
+                    self.cv.notify_all()
+                self._say(f"⚠️ {sv} 连不上了，后面的场都交给另一台")
+            # 连不上的那次不算重试次数（最多两次），其它失败再试一次
+            limit = 2 if is_unreachable(exc) else 1
+            if self.retry and n < limit and not j.get("no_retry") and not self.should_stop():
+                j["retries"] = n + 1
+                with self.cv:
+                    if self._others_ok(key):
+                        j["server"] = ""
+                        j["avoid"] = key
+                        where = "换另一台再试"
+                    else:
+                        j["server"] = "" if key in self.down else key
+                        j.pop("avoid", None)
+                        where = "另一台不在线，仍在这台再试一次" if key not in self.down else "再试一次"
                     self.q.appendleft(j)
                     self.cv.notify_all()
+                self._say(f"⚠️ {lab} 在 {sv} 失败（{exc}），{where}")
                 return
             self._say(f"❌ {lab} 在 {sv} 失败：{exc}")
             self._result(j, key, False, f"生成失败：{exc}")

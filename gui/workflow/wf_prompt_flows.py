@@ -101,19 +101,20 @@ class PromptFlowsMixin:
                     return
                 self._replace_current_clip_image_from_pil(pil_img)
 
-            # t229u / t234u: grok（默认）/ gemini / moss / qn（本机 ComfyUI）
+            # t229u / t234u: grok（默认）/ gemini / ComfyUI（2026-12-08: qn = Qwen 2511 / seedvr2 / qn_seedvr2；旧 moss = seedvr2）
+            from utility.sd_image_processor import comfy_image_backend
+
             b = str(backend or "").strip().lower()
+            b = comfy_image_backend(b) or b
             extra = {}
             if b == "gemini":
                 extra["image_backend"] = "gemini"
-            elif b == "moss":
-                extra["image_backend"] = "moss"
-            elif b == "qn":
-                extra["image_backend"] = "qn"
-            if account and b not in ("moss", "qn"):
+            elif comfy_image_backend(b):
+                extra["image_backend"] = b
+            if account and not comfy_image_backend(b):
                 extra["chrome_account"] = account
             prompt = config_prompt.style_lock_first(prompt)  # t373u: 画风锁定永远是第一行
-            if isinstance(comfy, dict) and comfy.get("comfy") and b in ("moss", "qn"):
+            if isinstance(comfy, dict) and comfy.get("comfy") and comfy_image_backend(b):
                 # t356u: ComfyUI 专用提示已经写好：带上反向提示词和输出画布，送出时不再改写
                 extra["comfy_backend"] = b
                 extra["comfy_negative"] = comfy.get("negative") or ""
@@ -351,7 +352,7 @@ class PromptFlowsMixin:
         except Exception as exc:  # noqa: BLE001
             print(f"⚠️ 分节退回后保存 / 刷新失败：{exc}")
 
-    def _chain_video_segment(self, token, style, status, done, enhance="qn", account="") -> None:  # t395u
+    def _chain_video_segment(self, token, style, status, done, enhance="seedvr2", account="") -> None:  # t395u；2026-12-08 默认 SeedVR2
         """克隆那一节的视频末帧原样接到原场景 zero_image_last，不在这里增强。
         生成下一节深视频、真正把这张图发给 workflow 之前，再看它有没有增强过。
         完成后在主线程 ``done(起始图, 是否增强, 说明)``。"""
@@ -445,7 +446,7 @@ class PromptFlowsMixin:
             last = dict(config.load_yt_tools_prefs().get(PICTURE_SUBMIT_PREF) or {})
             llm = str(last.get("llm") or "").strip().lower()
             acct = chrome_account.normalize(last.get("account") or "")
-            if llm in ("qn", "moss"):
+            if llm in ("qn", "moss", "seedvr2", "qn_seedvr2"):
                 print(f"🖼 从封面逐场提取：上次是 {llm.upper()}，改回 Grok")
                 # 顺手把记住的后端改回 grok，避免下次又误用；账户先留着
                 try:
@@ -515,13 +516,14 @@ class PromptFlowsMixin:
             return
         # t373u: 每一场的提示词送出前把画风锁定挪到第一行（比例行 / FYI / 背景条件都在它后面）
         jobs = [(j[0], config_prompt.style_lock_first(j[1]), *j[2:]) if len(j) > 1 else j for j in jobs]
+        from utility.sd_image_processor import COMFY_IMAGE_BACKEND_LABELS, comfy_image_backend
+
         b = str(backend or "").strip().lower()
+        comfy_b = comfy_image_backend(b)  # 2026-12-08: qn / seedvr2 / qn_seedvr2（旧 moss = seedvr2）
         use_gemini = b == "gemini"
-        use_moss = b == "moss"
-        use_qn = b == "qn"
+        use_qn = bool(comfy_b)
         who = (
-            "MOSS" if use_moss else
-            "QN" if use_qn else
+            COMFY_IMAGE_BACKEND_LABELS[comfy_b] if comfy_b else
             ("Gemini" if use_gemini else "Grok")
         )
         win = tk.Toplevel(self.root)
@@ -754,35 +756,16 @@ class PromptFlowsMixin:
             size = tuple(meta.get("size") or ())
             kw = {"negative": meta.get("negative") or "", "adapt": False,
                   "width": size[0] if len(size) == 2 else None, "height": size[1] if len(size) == 2 else None}
-            if use_qn and meta.get("qn_quality_restyle"):
+            if comfy_b in ("qn", "qn_seedvr2") and meta.get("qn_quality_restyle"):
                 kw["quality_restyle"] = True
             if meta.get("init_denoise") is not None:  # t377u: 提高分辨率 = 从原图开始采样（低 denoise）
                 kw["init_denoise"] = meta["init_denoise"]
             return kw
 
-        def moss_worker():
-            """t229u: 本机 ComfyUI 跑 moss_edit_3ref_api.json；每一场单独提交。"""
-            from utility.sd_image_processor import generate_image_moss_edit
-            n = len(jobs)
-            for k, job in enumerate(jobs, 1):
-                scene, prompt, images = job[0], job[1], job[2]
-                if stop["flag"]:
-                    failed.append(f"其余 {n - k + 1} 场：已停止")
-                    break
-                label = in_episode_label(scene, k)
-                head = f"正在处理第 {k}/{n} 张（本集{label}，MOSS）"
-                ui(lambda h=head: var.set(h))
-                try:
-                    img = generate_image_moss_edit(prompt, list(images), status=scene_status(head), **comfy_kwargs(job))
-                    if img is None or not hasattr(img, "save"):
-                        raise RuntimeError("没有拿到图")
-                    ui(lambda s=scene, i=img, l=label: apply(s, i, l))
-                except Exception as exc:  # noqa: BLE001
-                    failed.append(f"{label}：{exc}")
-
         def qn_worker():
-            """t234u: 本机 ComfyUI 跑 qwen_edit_3ref_api.json；每一场单独提交。"""
-            from utility.sd_image_processor import generate_image_qwen_edit
+            """t234u: ComfyUI（ASUS2060）每一场单独提交。2026-12-08: 按后端选工作流：
+            qn = qwen2511_edit_3ref_api.json；seedvr2 = seedvr2_enhance_api.json；qn_seedvr2 = qwen2511_seedvr2_edit_api.json。"""
+            from utility.sd_image_processor import generate_image_comfy
             n = len(jobs)
             for k, job in enumerate(jobs, 1):
                 scene, prompt, images = job[0], job[1], job[2]
@@ -790,10 +773,11 @@ class PromptFlowsMixin:
                     failed.append(f"其余 {n - k + 1} 场：已停止")
                     break
                 label = in_episode_label(scene, k)
-                head = f"正在处理第 {k}/{n} 张（本集{label}，QN）"
+                head = f"正在处理第 {k}/{n} 张（本集{label}，{who}）"
                 ui(lambda h=head: var.set(h))
                 try:
-                    img = generate_image_qwen_edit(prompt, list(images), status=scene_status(head), **comfy_kwargs(job))
+                    img = generate_image_comfy(comfy_b, prompt, list(images), status=scene_status(head),
+                                               **comfy_kwargs(job))
                     if img is None or not hasattr(img, "save"):
                         raise RuntimeError("没有拿到图")
                     ui(lambda s=scene, i=img, l=label: apply(s, i, l))
@@ -966,9 +950,7 @@ class PromptFlowsMixin:
             from utility import chrome_account
 
             try:
-                if use_moss:
-                    moss_worker()
-                elif use_qn:
+                if use_qn:
                     qn_worker()
                 else:
                     with chrome_account.use(account):  # t129u: 选的 Chrome 账户

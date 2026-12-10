@@ -5,7 +5,7 @@
 
 1. 第 1 节：把这一场克隆一份插在它前面，克隆只留第 1 节的讲话（场景音频 / 时间轴也只留这一段），
    用这一场现在的起始图生成、导入到克隆上。原场景去掉这一节的讲话。
-2. 克隆视频的最后一帧临时取出来，按「尾帧增强」选项（t376u：不增强 / MOSS / Qwen / Grok Image，t395u 默认 Qwen）
+2. 克隆视频的最后一帧临时取出来，按「尾帧增强」选项（t376u：不增强 / MOSS / Qwen / Grok Image，t395u 默认 Qwen；2026-12-08 改成 不增强 / SeedVR2 / Grok Image，默认 SeedVR2）
    「提高分辨率」（保持原画风 + 项目画风）增强，写进原场景的 zero_image_last，作为下一节的起始图。
    增强失败（ComfyUI 不通、Grok 出错等）就用原末帧（打印警告）。
 3. 原场景剩下的讲话如果还能分，就重复 1–2；最后一节不再克隆，直接用新的 zero_image_last 生成原场景的视频。
@@ -357,14 +357,18 @@ def enhance_last_frame(frame_path: str, *, style: str = "", upscale=None, sharpe
 
 
 # ---- t376u: 尾帧增强选项 ----
-LAST_FRAME_ENHANCE_OPTIONS = (("none", "不增强"), ("moss", "MOSS"), ("qn", "Qwen"), ("grok", "Grok Image"))
-LAST_FRAME_ENHANCE_DEFAULT = "qn"  # t395u: 默认 Qwen（记过选项的项目照旧）
+# 2026-12-08: 增强 / 修复一律用 SeedVR2（ASUS2060）。原来的 MOSS / Qwen 两个选项去掉，记过 moss / qn 的项目读出来是 SeedVR2；
+# Qwen 只用来按提示改图。Grok Image 留着（只有手动选它才用）。
+# 2026-12-08b: Grok Image 也去掉（Tom：全部 SeedVR2）；记过 grok 的项目读出来是 SeedVR2。grok_upscale 函数留着不用。
+LAST_FRAME_ENHANCE_OPTIONS = (("none", "不增强"), ("seedvr2", "SeedVR2"))
+LAST_FRAME_ENHANCE_DEFAULT = "seedvr2"
 _ENHANCE_ALIASES = {"": LAST_FRAME_ENHANCE_DEFAULT, "off": "none", "raw": "none", "no": "none",
-                    "qwen": "qn", "grok_image": "grok", "grokimage": "grok"}
+                    "moss": "seedvr2", "qn": "seedvr2", "qwen": "seedvr2", "seedvr": "seedvr2",
+                    "grok": "seedvr2", "grok_image": "seedvr2", "grokimage": "seedvr2"}
 
 
 def normalize_last_frame_enhance(value) -> str:
-    """记下的选项 → none / moss / qn / grok；不认得的（含没记过）= 默认 Qwen（t395u）。"""
+    """记下的选项 → none / seedvr2；旧的 moss / qn / grok = seedvr2；不认得的（含没记过）= 默认 SeedVR2。"""
     v = str(value or "").strip().lower().replace(" ", "")
     v = _ENHANCE_ALIASES.get(v, v)
     return v if v in dict(LAST_FRAME_ENHANCE_OPTIONS) else LAST_FRAME_ENHANCE_DEFAULT
@@ -408,11 +412,16 @@ def last_frame_upscaler(mode, *, status=None, account: str = ""):
     m = normalize_last_frame_enhance(mode)
     if m == "none":
         return None
-    if m == "qn":
-        return lambda p, t, s: qn_upscale(p, t, s, status=status)
-    if m == "grok":
-        return lambda p, t, s: grok_upscale(p, t, s, account=account, status=status)
-    return lambda p, t, s: moss_upscale(p, t, s, status=status)
+    return lambda p, t, s: seedvr2_upscale(p, t, s, status=status)
+
+
+def seedvr2_upscale(frame_path: str, target, style: str = "", *, server=None, timeout_s: float = 600.0, status=None):
+    """2026-12-08: SeedVR2 7B 增强修复尾帧 / 抽帧（不用提示词；输出按原图比例、长边 1920，再由 finish_upscale 对齐到 target）。"""
+    from utility.sd_image_processor import generate_image_seedvr2_enhance
+
+    long_side = max(int(v) for v in target) if target else 1920
+    return generate_image_seedvr2_enhance("", [frame_path], server=server, timeout_s=timeout_s, status=status,
+                                          long_side=long_side)
 
 
 def enhance_segment_last_frame(frame_path: str, *, mode=LAST_FRAME_ENHANCE_DEFAULT, style: str = "",
@@ -428,7 +437,8 @@ def enhance_segment_last_frame(frame_path: str, *, mode=LAST_FRAME_ENHANCE_DEFAU
 
 
 def qn_upscale(frame_path: str, target, style: str = "", *, server=None, timeout_s: float = 600.0, status=None):
-    """用 Qwen 以尾帧为采样起点重绘细节（t462u: 保持尾帧现有画风，修复失真）。"""
+    """用 Qwen 以尾帧为采样起点重绘细节（t462u: 保持尾帧现有画风，修复失真）。
+    2026-12-08: 不再使用（增强修复一律 seedvr2_upscale），留着不删。"""
     from utility.image_upscale import comfy_upscale_canvas, upscale_init_denoise, upscale_supersample
     from utility.sd_image_processor import generate_image_qwen_edit
 
@@ -440,7 +450,7 @@ def qn_upscale(frame_path: str, target, style: str = "", *, server=None, timeout
 
 
 def grok_upscale(frame_path: str, target, style: str = "", *, account: str = "", status=None):
-    """用 Grok Image 参考尾帧重绘细节。"""
+    """用 Grok Image 参考尾帧重绘细节。2026-12-08b: 不再使用（尾帧增强一律 SeedVR2），留着不删。"""
     from utility import chrome_account, grok_cdp
 
     prompt, negative = _last_frame_redraw_prompt(target, style, "grok")
@@ -449,7 +459,8 @@ def grok_upscale(frame_path: str, target, style: str = "", *, account: str = "",
 
 
 def moss_upscale(frame_path: str, target, style: str = "", *, server=None, timeout_s: float = 600.0, status=None):
-    """用 MOSS 以尾帧为采样起点重绘细节（t462u: 保持尾帧现有画风，修复失真）。"""
+    """用 MOSS 以尾帧为采样起点重绘细节（t462u: 保持尾帧现有画风，修复失真）。
+    2026-12-08: 不再使用（MOSS 选项已改成 SeedVR2），留着不删。"""
     from utility.image_upscale import comfy_upscale_canvas, upscale_init_denoise
     from utility.sd_image_processor import generate_image_moss_edit
 

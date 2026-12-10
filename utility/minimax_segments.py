@@ -68,8 +68,10 @@ def _q(t: float) -> float:
     return round(t * FPS) / FPS
 
 
-def plan_segments(duration: float, silences=None) -> list:
-    """把 duration 秒分成 N=ceil(dur/SEG_MAX) 段（不够就加段）：[(开始, 结束, 是否落在静音里)]，切点在 1/24 秒格上。"""
+def plan_segments(duration: float, silences=None, seg_max=None) -> list:
+    """把 duration 秒分成 N=ceil(dur/SEG_MAX) 段（不够就加段）：[(开始, 结束, 是否落在静音里)]，切点在 1/24 秒格上。
+    2026-12-08d: seg_max 不给 = SEG_MAX（277 帧）；tela 传 362 / 24。"""
+    SEG_MAX = float(seg_max or globals()["SEG_MAX"])  # noqa: N806
     dur = float(duration)
     if dur <= SEG_MAX:
         return [(0.0, dur, False)]
@@ -206,15 +208,16 @@ def segment_prompt(prompt: str, k: int, m: int, start: float, end: float, keep_l
 
 
 def run_segmented(*, gen_one, image_path, prompt, audio_path, audio_seconds, dest_dir, base_name,
-                  last_image_path=None, status=None, retry_same=1, is_unreachable=None, timeline=None) -> str:
+                  last_image_path=None, status=None, retry_same=1, is_unreachable=None, timeline=None,
+                  seg_max=None) -> str:
     """gen_one(image, prompt, seconds, audio, last_image, out_path, status) → mp4。返回接好的 mp4。
     每段失败在同一台重试 retry_same 次；连不上也留在这一台，不换机器；
     按了停止：当前段做完就抛 SegmentStopped，不接、不导入。"""
     say = status if callable(status) else (lambda m: print("🎬 " + str(m)))
     sil = detect_silences(audio_path)
-    plan = plan_segments(audio_seconds, sil)
+    plan = plan_segments(audio_seconds, sil, seg_max=seg_max)
     m = len(plan)
-    say(f"场景音频 {audio_seconds:.2f} 秒 > {SEG_MAX:.2f} 秒，分 {m} 段："
+    say(f"场景音频 {audio_seconds:.2f} 秒 > {float(seg_max or SEG_MAX):.2f} 秒，分 {m} 段："
         + "，".join(f"{a:.2f}–{b:.2f}" + ("" if s or i == 0 else "（附近没静音）") for i, (a, b, s) in enumerate(plan)))
     seg_dir = os.path.join(dest_dir, base_name + "_segments")
     os.makedirs(seg_dir, exist_ok=True)

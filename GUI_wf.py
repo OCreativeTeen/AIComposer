@@ -1071,11 +1071,13 @@ def main():
                 raise ValueError("列表格式无效")
             if len(sys.argv) >= 6 and sys.argv[4] == "--expected-pid":
                 from utility.story_list_store import find_story_row
+                from utility.story_projects import config_row_for_pid
 
                 item = find_story_row(arr, pid=sys.argv[5])
                 if item is None:
                     raise ValueError("列表中找不到唯一的项目 PID")
                 idx = next(i for i, value in enumerate(arr) if value is item)
+                item = config_row_for_pid(item, sys.argv[5])
             else:
                 if not 0 <= idx < len(arr):
                     raise ValueError("index 超出列表范围")

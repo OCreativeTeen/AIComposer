@@ -59,7 +59,7 @@ def is_pending(scene, max_age: float = PENDING_MAX_SECONDS) -> bool:
 
 
 def bridge_enhance_mode(project_config=None) -> str:
-    """项目记下的「尾帧增强」；选了「不增强」也用默认（Qwen）：承接场的两张图一定要先修。"""
+    """项目记下的「尾帧增强」；选了「不增强」也用默认（2026-12-08: SeedVR2）：承接场的两张图一定要先修。"""
     from utility.last_frame_chain import saved_enhance_mode
     from utility.video_segments import LAST_FRAME_ENHANCE_DEFAULT
 

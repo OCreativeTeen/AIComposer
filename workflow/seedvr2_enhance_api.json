@@ -1,0 +1,152 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "base.png"
+    },
+    "_meta": {
+      "title": "image to enhance / repair"
+    }
+  },
+  "sv_resize": {
+    "class_type": "ResizeImageMaskNode",
+    "inputs": {
+      "input": [
+        "1",
+        0
+      ],
+      "resize_type": "scale by multiplier",
+      "resize_type.multiplier": 2.0,
+      "scale_method": "lanczos"
+    },
+    "_meta": {
+      "title": "SeedVR2 target size (code sets 'scale dimensions' + exact width/height, crop center)"
+    }
+  },
+  "sv_pre": {
+    "class_type": "SeedVR2Preprocess",
+    "inputs": {
+      "resized_images": [
+        "sv_resize",
+        0
+      ]
+    }
+  },
+  "sv_vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "seedvr2_ema_vae_fp16.safetensors"
+    }
+  },
+  "sv_unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "seedvr2_7b_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "_meta": {
+      "title": "SeedVR2 7B int8"
+    }
+  },
+  "sv_enc": {
+    "class_type": "VAEEncodeTiled",
+    "inputs": {
+      "pixels": [
+        "sv_pre",
+        0
+      ],
+      "vae": [
+        "sv_vae",
+        0
+      ],
+      "tile_size": 512,
+      "overlap": 128,
+      "temporal_size": 4096,
+      "temporal_overlap": 8
+    }
+  },
+  "sv_cond": {
+    "class_type": "SeedVR2Conditioning",
+    "inputs": {
+      "model": [
+        "sv_unet",
+        0
+      ],
+      "vae_conditioning": [
+        "sv_enc",
+        0
+      ]
+    }
+  },
+  "sv_ks": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "sv_unet",
+        0
+      ],
+      "positive": [
+        "sv_cond",
+        0
+      ],
+      "negative": [
+        "sv_cond",
+        1
+      ],
+      "latent_image": [
+        "sv_enc",
+        0
+      ],
+      "seed": 42,
+      "steps": 1,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0
+    },
+    "_meta": {
+      "title": "SeedVR2 one-step restore"
+    }
+  },
+  "sv_dec": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": {
+      "samples": [
+        "sv_ks",
+        0
+      ],
+      "vae": [
+        "sv_vae",
+        0
+      ],
+      "tile_size": 512,
+      "overlap": 128,
+      "temporal_size": 4096,
+      "temporal_overlap": 8
+    }
+  },
+  "sv_post": {
+    "class_type": "SeedVR2PostProcessing",
+    "inputs": {
+      "images": [
+        "sv_dec",
+        0
+      ],
+      "original_resized_images": [
+        "sv_resize",
+        0
+      ],
+      "color_correction_method": "lab"
+    }
+  },
+  "sv_save": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "sv_post",
+        0
+      ],
+      "filename_prefix": "seedvr2_enhance"
+    }
+  }
+}

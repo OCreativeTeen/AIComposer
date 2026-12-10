@@ -2718,13 +2718,13 @@ VIDEO_FLOW_EVOLVE_CHOICES = (
 VIDEO_FLOW_CAMERA_CHOICES = (
     ("none", "默认"),
     ("wide", "广角"),
-    ("close", "特写"),
+    ("push", "拉近"),
     ("pull", "拉远"),
     ("track", "跟拍"),
     ("arc", "环绕"),
 )
-# 旧选项：推进并进特写，转镜并进环绕。延时改到「转场」。
-_CAMERA_ALIASES = {"push": "close", "rotate": "arc", "timelapse": "none"}
+# 旧的特写并进拉近（由远到近）。转镜并进环绕。延时改到「转场」。
+_CAMERA_ALIASES = {"close": "push", "rotate": "arc", "timelapse": "none"}
 _MOTION_TO_CAMERA = {"转镜 (Rotate)": "arc"}
 VIDEO_FLOW_TRANSITION_CHOICES = (
     ("still", "不转场"),
@@ -2735,7 +2735,7 @@ VIDEO_FLOW_TRANSITION_CHOICES = (
 
 
 def normalize_video_camera(camera: str) -> str:
-    """旧的推进 / 转镜 / 延时收成现在的运镜。不认识的值当默认。"""
+    """旧的特写收成拉近，转镜收成环绕。不认识的值当默认。"""
     key = _CAMERA_ALIASES.get(str(camera or "").strip(), str(camera or "").strip() or "none")
     if key not in {k for k, _ in VIDEO_FLOW_CAMERA_CHOICES}:
         return "none"
@@ -2780,19 +2780,31 @@ def video_flow_choice_label(
 
 
 def _video_flow_camera_line(camera: str) -> str:
-    """默认不写运镜。选了具体镜头，就只写这一句。特写含原来的推进；环绕含原来的转镜。"""
+    """默认什么也不写。选了具体运镜，就只写这一句英文，写清镜头从哪到哪。"""
     camera = normalize_video_camera(camera)
     lines = {
-        "wide": "** Camera: wide-angle. Show the place and the people together. Do not push in to a face.",
-        "close": "** Camera: close-up. Push in toward the face or the important detail, ending closer than it began. Do not pull back.",
-        "pull": "** Camera move: pull back, widening from the subject until more of the place is in frame.",
-        "arc": "** Camera move: the camera turns and may arc slowly around the subject. One turn, not a shake. The place stays recognizable.",
-        "track": "** Camera move: tracking. The camera travels with the person or the action. Do not leave them behind.",
+        "wide": (
+            "** Camera: wide shot. Hold a wide view for the whole clip, with the place and the people in frame together. "
+            "The camera does not move closer and does not move farther."
+        ),
+        "push": (
+            "** Camera move: dolly in (push in). Start on a wide shot, far from the subject, and move the camera closer, "
+            "ending on a near shot. Far to near, one smooth move. Do not pull back."
+        ),
+        "pull": (
+            "** Camera move: dolly out (pull back). Start on a near shot, close to the subject, and move the camera away, "
+            "ending on a wide shot so more of the place comes into frame. Near to far, one smooth move. Do not push in."
+        ),
+        "track": (
+            "** Camera move: tracking shot. The camera travels alongside the person or the action and stays with them. "
+            "It does not stop and leave them behind, and it does not move in or out."
+        ),
+        "arc": (
+            "** Camera move: arc shot. The camera slowly circles partway around the subject, one smooth turn. "
+            "The place stays recognizable. Not a shake, and not a move in or out."
+        ),
     }
-    return lines.get(camera) or (
-        "** Do not prescribe a camera move. No push-in, pull-back, pan, tilt, zoom, arc, tracking, or handheld shake, "
-        "unless ``visual`` already describes one."
-    )
+    return lines.get(camera, "")
 
 
 def _video_transition_line(cut: str) -> str:
@@ -4957,10 +4969,9 @@ def _video_style_line(frames: str, evolve: str, style: str) -> str:
 
 
 def _video_camera_short(camera: str) -> str:
-    line = _video_flow_camera_line(camera).lstrip("* ").strip()
-    if camera in (None, "", "none"):
-        return "Camera: no prescribed move unless ``visual`` describes one."
-    return line
+    if normalize_video_camera(camera) == "none":
+        return ""
+    return _video_flow_camera_line(camera).lstrip("* ").strip()
 
 
 # t159u: 视频（Grok / Gemini / MiniMax 共用）的两条硬规则，放在提示词最前面（不只在 FYI 里）。
@@ -5259,12 +5270,27 @@ H3_FL2V_LINE = ("How the reference pictures align with the target video — Pict
                 "Every moment between those two marks moves gradually and evenly from Picture 1 toward Picture 2. "
                 "The last picture is not saved for the final instant.")
 _H3_CAMERA = {
-    "none": "The camera holds steady with only slight natural movement.",
-    "wide": "A wide shot frames the whole space while the camera holds steady.",
-    "close": "The camera pushes in slowly to a close-up of the face or the important detail.",
-    "pull": "The camera pulls back with small amplitude at slow speed.",
-    "arc": "The camera turns and arcs slowly around the subjects, one move, the place staying recognizable.",
-    "track": "The camera tracks the subjects smoothly at slow speed.",
+    "none": "",
+    "wide": (
+        "Camera: wide shot. Hold a wide view for the whole clip, with the place and the people in frame together. "
+        "The camera does not move closer and does not move farther."
+    ),
+    "push": (
+        "Camera move: dolly in (push in). Start on a wide shot, far from the subject, and move the camera closer, "
+        "ending on a near shot. Far to near, one smooth move. Do not pull back."
+    ),
+    "pull": (
+        "Camera move: dolly out (pull back). Start on a near shot, close to the subject, and move the camera away, "
+        "ending on a wide shot so more of the place comes into frame. Near to far, one smooth move. Do not push in."
+    ),
+    "track": (
+        "Camera move: tracking shot. The camera travels alongside the person or the action and stays with them. "
+        "It does not stop and leave them behind, and it does not move in or out."
+    ),
+    "arc": (
+        "Camera move: arc shot. The camera slowly circles partway around the subject, one smooth turn. "
+        "The place stays recognizable. Not a shake, and not a move in or out."
+    ),
 }
 
 
@@ -7084,7 +7110,9 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
             light = light.rstrip(".") + "; this is one continuous real-time moment, so the light, the time of day, " \
                     "the view outside and everyone's clothes stay exactly the same from the first frame to the last."
         shot.append(light)
-    shot.append(_H3_CAMERA.get(camera or "none", _H3_CAMERA["none"]))
+    _h3_cam = _H3_CAMERA.get(camera or "none", "")
+    if _h3_cam:
+        shot.append(_h3_cam)
     shot.append(_video_transition_line(cut).lstrip("* ").strip())
     # 台词：(S1)(S2) = actor 第 1/2 个人；每句写清谁说、谁闭嘴，换人时口型换人（t150u），声音描述只在第一次出现时写
     _names = [_speaker_identity(r)[0] for r in rows]
@@ -9859,6 +9887,8 @@ def _minimax_real_seconds(n: float) -> float:
 
 
 MINIMAX_MAX_FRAMES_PROMPT = 277  # t498u: 与 sd_image_processor.MINIMAX_MAX_FRAMES 同一格（17*16+5 = 11.54 秒）
+TELA_MAX_FRAMES_PROMPT = 362  # 2026-12-08d: MiniMax tela 上限（17*21+5 = 15.08 秒）
+TELA_TEXT_PAD_PROMPT = 1.0  # 对话文字估算的秒数前后各加 0.5 秒
 
 
 def _minimax_frames_for_speech(speech_seconds: float) -> int:
@@ -9960,11 +9990,26 @@ def _resolved_speech_seconds(text: str, normal_secs=None) -> tuple:
     return secs, src + note, ""
 
 
-def auto_minimax_dynamic_choice(text: str, normal_secs=None) -> tuple:
+def _tela_frames_for_text_estimate(speech_seconds: float) -> int:
+    """2026-12-08d: tela：(估算秒 + 1) × 24 向上取整 → 向上取到 17k+5 → 夹在 124–362 帧（没有 +1 安全帧）。
+    和 sd_image_processor.tela_frames_for_text_estimate 同一公式。"""
+    import math
+
+    lo = _minimax_align_frames(max(5, int(round(5 * 24))))
+    s = float(speech_seconds or 0)
+    if s <= 0:
+        return lo
+    raw = math.ceil((s + TELA_TEXT_PAD_PROMPT) * 24 - 1e-6)
+    return max(lo, min(TELA_MAX_FRAMES_PROMPT, _minimax_align_frames(raw)))
+
+
+def auto_minimax_dynamic_choice(text: str, normal_secs=None, tela: bool = False) -> tuple:
     """MiniMax 自动：ceil(台词秒×24)+1，向上对齐 17n+5，夹在 124–277 帧（5.17–11.54 秒）。
 
     返回 (长度如 '7.291666667s', 语速档 s, 正常语速秒数, 说明)。
     太短用最短；超过最长用 11.54 秒（277 帧，1184x672）并沿用现有说快 / 导入放慢（t498u）。
+    2026-12-08d: tela=True（MiniMax tela）：估算秒数 +1 秒（前后各 0.5）再算帧，上限 362 帧（15.08 秒）；
+    说快 / 放慢按去掉这 1 秒余量的长度算。tela=False 和以前完全一样。
     """
     secs, src, _ = _resolved_speech_seconds(text, normal_secs)
     if secs <= 0:
@@ -9972,15 +10017,19 @@ def auto_minimax_dynamic_choice(text: str, normal_secs=None) -> tuple:
         D = frames / 24
         pick = f"{D:.10g}s"
         return pick, 1.0, 0.0, f"没有讲话 → {D:.2f}秒（{frames}帧），语速 1.0"
-    frames = _minimax_frames_for_speech(secs)
+    pad = TELA_TEXT_PAD_PROMPT if tela else 0.0
+    frames = _tela_frames_for_text_estimate(secs) if tela else _minimax_frames_for_speech(secs)
     D = frames / 24
     pick = f"{D:.10g}s"
-    if secs <= D + 1e-9:
+    Dw = D - pad  # 讲话能用的长度（tela：去掉前后各 0.5 秒）
+    if tela:
+        src += f"，+{pad:g}秒前后余量"
+    if secs <= Dw + 1e-9:
         return pick, 1.0, secs, f"正常语速约 {secs:.1f} 秒（{src}）→ {D:.2f}秒（{frames}帧），正常语速"
-    raw = D / secs
+    raw = Dw / secs
     _silent = scene_action_beat_seconds(text)  # 纯动作按 1–2 秒占满，只压缩讲话
-    if 0 < _silent < D and secs > _silent:
-        raw = (D - _silent) / (secs - _silent)
+    if 0 < _silent < Dw and secs > _silent:
+        raw = (Dw - _silent) / (secs - _silent)
     s = round(max(AUTO_SPEED_FLOOR, raw), 3)
     over = (f"（⚠️ 太长：压到下限 {AUTO_SPEED_FLOOR:g} 也要约 {secs * s:.1f} 秒，超过 {D:.2f} 秒，尾巴可能说不完）"
             if raw < AUTO_SPEED_FLOOR else "")
@@ -10349,9 +10398,16 @@ COMFY_EDIT_NEGATIVE = COMFY_BASE_NEGATIVE + ", extra people, duplicate person"
 COMFY_BUBBLE_NEGATIVE = "speech bubble, caption box, subtitles"
 
 
+# 2026-12-08: 图片修改的 ComfyUI 后端改成 Qwen 2511 / SeedVR2 / Qwen + SeedVR2，提示词都按 Qwen 的写法
+# （SeedVR2 不看提示词；Qwen + SeedVR2 的提示词只给 Qwen 那一步）。
+COMFY_QWEN_STYLE_BACKENDS = ("seedvr2", "qn_seedvr2")
+
+
 def comfy_backend(backend: str) -> str:
-    """'moss' / 'qn'；别的（grok / gemini / 空）返回 ""。"""
+    """'moss' / 'qn'；seedvr2 / qn_seedvr2 按 'qn' 写提示词；别的（grok / gemini / 空）返回 ""。"""
     b = str(backend or "").strip().lower()
+    if b in COMFY_QWEN_STYLE_BACKENDS:
+        return "qn"
     return b if b in COMFY_EDIT_BACKENDS else ""
 
 

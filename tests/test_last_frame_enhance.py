@@ -26,13 +26,15 @@ class EnhanceOptionTest(unittest.TestCase):
     def test_options_and_default(self):
         from utility import video_segments as vs
 
-        self.assertEqual([k for k, _ in vs.LAST_FRAME_ENHANCE_OPTIONS], ["none", "moss", "qn", "grok"])
-        self.assertEqual([l for _, l in vs.LAST_FRAME_ENHANCE_OPTIONS], ["不增强", "MOSS", "Qwen", "Grok Image"])
-        self.assertEqual(vs.LAST_FRAME_ENHANCE_DEFAULT, "qn")  # t395u
-        for raw, want in ((None, "qn"), ("", "qn"), ("bogus", "qn"), ("MOSS", "moss"), ("none", "none"),
-                          ("qwen", "qn"), ("QN", "qn"), ("Grok Image", "grok"), ("grok", "grok")):
+        # 2026-12-08: 增强修复一律 SeedVR2（旧 MOSS / Qwen 选项去掉，记过的读成 seedvr2）
+        self.assertEqual([k for k, _ in vs.LAST_FRAME_ENHANCE_OPTIONS], ["none", "seedvr2"])  # 2026-12-08b: Grok 也去掉
+        self.assertEqual([l for _, l in vs.LAST_FRAME_ENHANCE_OPTIONS], ["不增强", "SeedVR2"])
+        self.assertEqual(vs.LAST_FRAME_ENHANCE_DEFAULT, "seedvr2")
+        for raw, want in ((None, "seedvr2"), ("", "seedvr2"), ("bogus", "seedvr2"), ("MOSS", "seedvr2"),
+                          ("none", "none"), ("qwen", "seedvr2"), ("QN", "seedvr2"), ("SeedVR2", "seedvr2"),
+                          ("Grok Image", "seedvr2"), ("grok", "seedvr2")):
             self.assertEqual(vs.normalize_last_frame_enhance(raw), want, raw)
-        self.assertEqual(vs.last_frame_enhance_label("qn"), "Qwen")
+        self.assertEqual(vs.last_frame_enhance_label("qn"), "SeedVR2")
         self.assertIsNone(vs.last_frame_upscaler("none"))
 
 
@@ -56,9 +58,14 @@ class EnhanceRoutingTest(unittest.TestCase):
                 return Image.new("RGB", (kw["width"], kw["height"]), (1, 2, 3))
             return gen
 
+        def seedvr2(prompt, images, **kw):
+            calls.append(("seedvr2", prompt, list(images), kw))
+            return Image.new("RGB", (1920, 1080), (1, 2, 3))
+
         fake = types.ModuleType("utility.sd_image_processor")
         fake.generate_image_moss_edit = make("moss")
         fake.generate_image_qwen_edit = make("qn")
+        fake.generate_image_seedvr2_enhance = seedvr2
         return fake
 
     def _fake_grok(self, calls, fail=False):
@@ -117,89 +124,47 @@ class EnhanceRoutingTest(unittest.TestCase):
         self.assertIn("不增强", note)
         self.assertEqual(calls, [])
 
-    def test_moss_route(self):
+    def test_seedvr2_route_and_legacy_modes(self):
+        # 2026-12-08: seedvr2，以及记过的 moss / qn，都走 SeedVR2（不用提示词，长边 1920）
         from utility import video_segments as vs
 
-        calls = []
-        with self._patched(sd=self._fake_sd(calls)):
-            out, ok, _n = vs.enhance_segment_last_frame(self.frame, mode="moss", style=STYLE)
-        self.assertTrue(ok)
-        self.assertEqual([c[0] for c in calls], ["moss"])
-        name, prompt, images, kw = calls[0]
-        self.assertEqual(images, [self.frame])
-        self.assertFalse(kw["adapt"])
-        self.assertEqual((kw["width"], kw["height"]), (1920, 1088))
-        self.assertTrue(prompt.startswith("CONTINUITY FRAME REDRAW"))
-        self.assertIn("image 1", prompt)
-        self.assertNotIn(STYLE, prompt)  # t462u: 不写项目画风，保持尾帧现有画风
-        self.assertIn("Keep the existing style of image 1 exactly as it is", prompt)
-        self.assertIn("Locally redraw blurred", prompt)
-        self.assertIn("repair distortion, especially in faces", prompt)
-        self.assertIn("malformed hands", kw["negative"])
-        self.assertIn("sharpening halos", kw["negative"])
-        self.assertIn("color shift", kw["negative"])
-        self.assertEqual(kw["init_denoise"], 0.35)  # t377u: start from the frame, low denoise
-        self._check_out(out)
+        for mode in ("seedvr2", "moss", "qn"):
+            calls = []
+            with self._patched(sd=self._fake_sd(calls)):
+                with mock.patch("utility.image_upscale.sharpen_detail", side_effect=lambda img, _: img) as sharpen:
+                    out, ok, _n = vs.enhance_segment_last_frame(self.frame, mode=mode, style=STYLE)
+            self.assertTrue(ok, mode)
+            self.assertIsNone(sharpen.call_args.args[1])
+            self.assertEqual([c[0] for c in calls], ["seedvr2"], mode)
+            _name, prompt, images, kw = calls[0]
+            self.assertEqual(images, [self.frame])
+            self.assertEqual(prompt, "")
+            self.assertEqual(kw["long_side"], 1920)
+            self._check_out(out)
 
-    def test_qn_route_uses_qwen_edit_with_picture_wording(self):
-        from utility import video_segments as vs
-
-        calls = []
-        realistic = "写实 (Realistic)"
-        with self._patched(sd=self._fake_sd(calls)):
-            with mock.patch("utility.image_upscale.sharpen_detail", side_effect=lambda img, _: img) as sharpen:
-                out, ok, _n = vs.enhance_segment_last_frame(self.frame, mode="qn", style=realistic)
-        self.assertTrue(ok)
-        self.assertIsNone(sharpen.call_args.args[1])
-        self.assertEqual([c[0] for c in calls], ["qn"])
-        _name, prompt, images, kw = calls[0]
-        self.assertEqual(images, [self.frame])
-        self.assertTrue(prompt.startswith("CONTINUITY FRAME REDRAW"))
-        self.assertIn("Picture 1", prompt)
-        self.assertNotIn(realistic, prompt)  # t462u: 不写项目画风
-        self.assertNotIn("selected visual style", prompt)
-        self.assertIn("normal, natural human face", prompt)
-        self.assertIn("hands, fingers, arms, legs, body and limbs", prompt)
-        self.assertEqual(kw["init_denoise"], 0.55)  # t397u: 0.4 -> 0.55
-        self.assertIn("1920x1080", prompt)
-        self.assertEqual((kw["width"], kw["height"]), (2880, 1616))  # t397u: 1.5x supersample canvas
-        self.assertFalse(kw["adapt"])
-        self._check_out(out)
-
-    def test_grok_route_uses_upscale_prompt_and_account(self):
+    def test_grok_saved_value_now_runs_seedvr2_not_grok(self):
+        # 2026-12-08b: Grok Image 选项去掉；记过 grok 的项目走 SeedVR2，不碰 Grok
         from utility import video_segments as vs
 
         calls = []
         grok, acct, used = self._fake_grok(calls)
-        with self._patched(grok=grok, acct=acct):
+        with self._patched(sd=self._fake_sd(calls), grok=grok, acct=acct):
             out, ok, _n = vs.enhance_segment_last_frame(self.frame, mode="grok", style=STYLE, account="tom2")
         self.assertTrue(ok)
-        self.assertEqual(used, ["tom2"])
-        _name, prompt, images, _kw = calls[0]
-        self.assertEqual(images, [self.frame])
-        self.assertTrue(prompt.startswith("CONTINUITY FRAME REDRAW"))
-        self.assertIn("Locally redraw blurred", prompt)
-        self.assertIn("Avoid: changed identity", prompt)
-        self.assertIn("1920x1080", prompt)
+        self.assertEqual([c[0] for c in calls], ["seedvr2"])
+        self.assertEqual(used, [])
         self._check_out(out)
 
     def test_failures_fall_back_to_raw_frame(self):
         from utility import video_segments as vs
-
-        calls = []
-        grok, acct, _used = self._fake_grok(calls, fail=True)
-        with self._patched(grok=grok, acct=acct):
-            out, ok, note = vs.enhance_segment_last_frame(self.frame, mode="grok", style=STYLE)
-        self.assertEqual((out, ok), (self.frame, False))
-        self.assertIn("Grok tab not ready", note)
 
         bad = types.ModuleType("utility.sd_image_processor")
 
         def down(*_a, **_k):
             raise ConnectionError("ComfyUI 192.168.1.227:8188 refused")
 
-        bad.generate_image_moss_edit = bad.generate_image_qwen_edit = down
-        for mode in ("moss", "qn"):
+        bad.generate_image_moss_edit = bad.generate_image_qwen_edit = bad.generate_image_seedvr2_enhance = down
+        for mode in ("moss", "qn", "grok", "seedvr2"):
             with self._patched(sd=bad):
                 out, ok, note = vs.enhance_segment_last_frame(self.frame, mode=mode, style=STYLE)
             self.assertEqual((out, ok), (self.frame, False), mode)
@@ -224,7 +189,7 @@ class DialogWiringTest(unittest.TestCase):
 
     def test_flow_chain_takes_enhance(self):
         flows = _src("gui/workflow/wf_prompt_flows.py")
-        self.assertIn('def _chain_video_segment(self, token, style, status, done, enhance="qn", account="")', flows)
+        self.assertIn('def _chain_video_segment(self, token, style, status, done, enhance="seedvr2", account="")', flows)
         self.assertNotIn("vs.enhance_segment_last_frame(", flows)
 
     def test_background_block_compact_lines(self):

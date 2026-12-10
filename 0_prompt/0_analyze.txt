@@ -21,11 +21,21 @@ document.documentElement.outerHTML
 ------------------
 
 
-The order is now 讲述, 故事, 技术方案汇报, 高管简报, and an old saved 叙事 opens as 讲述. For the four styles, each tried with no actors, actors without a 讲员 and actors with a 讲员, I generated sample prompts for all three dialogs, 36 in all. None of the non-故事 prompts says "speaking" or "dialogue" any more.
+SUNO : 
 
-讲述: the content is labeled 场景叙事, and only the 讲员 speaks. If the actors include a 讲员, the 讲员 is on camera. Otherwise the 讲员 is an off-screen voice, and nobody on screen talks or lip-syncs.
-故事: the content is labeled 讲话, and the characters act and talk with each other. With a 讲员, the 讲员 only supports, introducing at the start or summing up, bridging or asking a question at the end. Without one, it's pure performance.
-技术方案汇报 and 高管简报: these work like 讲述, with the content labeled 讲述内容. People rarely appear, and when they do they don't speak.
+
+纯净干脆版（最推荐：纯粹的古风“哗”声拉镜）
+3 seconds sound effec : sound design, airy swoosh, fast camera pan SFX, Wuxia style, light wind rush, Guqin harmonic sweep, delicate chime, quick transition, no beat, no vocals
+
+
+
+轻盈飘逸版（适合仙侠、轻功、回忆闪回）
+3 seconds sound effec : foley, fast whoosh transition, ancient Chinese style, Guzheng glissando, bamboo flute sweep, crisp wind rush, cinematic wipe, short, no melody, no vocals, dry, clean ending
+
+
+
+戏剧张力版（适合情节突变、时间快进、转折）
+3 seconds sound effec : style: cinematic sound effect, historical Chinese drama transition, rapid time-lapse whoosh, Pipa tremolo sweep, soft Taiko drum thud, wind burst, fast motion blur SFX, 3 seconds, instrumental only, no singing
 
 
 ------------------

@@ -951,26 +951,47 @@ COMFYUI_URL = _env("COMFYUI_URL", "http://192.168.1.36:8188")  # dead placeholde
 COMFYUI_MOSS_URL = _env("COMFYUI_MOSS_URL", "http://192.168.1.227:8188")
 # Qwen(QN) 图片编辑在 192.168.1.30:8188，和 MOSS 不是同一台
 COMFYUI_QN_URL = _env("COMFYUI_QN_URL", "http://192.168.1.30:8188")
+# 2026-12-08: SeedVR2 增强 / 修复（原来的 MOSS 选项、尾帧增强、提高分辨率）和 Qwen 2511 在同一台 ASUS2060
+COMFYUI_SEEDVR2_URL = _env("COMFYUI_SEEDVR2_URL", COMFYUI_QN_URL)
 SD_WEBUI_URL = _env("SD_WEBUI_URL", "http://10.0.0.x:7860")  # dead placeholder
 # t148u / t239u: MiniMax H3 图生视频的 ComfyUI（192.168.1.36 5070Ti 桌面，启动要加 --listen 0.0.0.0）
 COMFYUI_VIDEO_URL = _env("COMFYUI_VIDEO_URL", "http://192.168.1.36:8188")
-# 两台 ComfyUI 跑 MiniMax H3。5070 Ti 在 192.168.1.36，5060 在 192.168.1.185。
+# 两台 ComfyUI 跑 MiniMax H3：I12700 在 192.168.1.36，asus-ai 在 192.168.1.185（两台都是 5070 Ti）。
+# key 还是原来的 minimax_5070ti / minimax_5060（旧设置照样认），2026-12-08g 只把显示名改成机器名。
 # 地址可用 COMFYUI_VIDEO_URL_5070TI / COMFYUI_VIDEO_URL_5060 覆盖。
 # 两台都用 MiniMax_H3_api_5070.json（Blackwell，nvfp4、exact_low_vram）。
 MINIMAX_VARIANTS = {
-    "minimax_5070ti": {"label": "MiniMax 5070Ti", "url": _env("COMFYUI_VIDEO_URL_5070TI", "http://192.168.1.36:8188"),
+    "minimax_5070ti": {"label": "MiniMax ComfyUI I12700", "url": _env("COMFYUI_VIDEO_URL_5070TI", "http://192.168.1.36:8188"),
                        "workflow": "MiniMax_H3_api_5070.json"},
-    "minimax_5060": {"label": "MiniMax 5060", "url": _env("COMFYUI_VIDEO_URL_5060", "http://192.168.1.185:8188"),
+    "minimax_5060": {"label": "MiniMax ComfyUI asus-ai", "url": _env("COMFYUI_VIDEO_URL_5060", "http://192.168.1.185:8188"),
                      "workflow": "MiniMax_H3_api_5070.json"},
 }
-# 「MiniMax 双机」：不同场在 5070Ti / 5060 之间固定轮流。一场拆开的几段留在这一场分到的那一台。
+# 「MiniMax 双机」（旧 key）：2026-12-08g 起 ComfyUI / tela 两个选项在全集提交时都两台一起做，谁先空出来谁接下一场。
 MINIMAX_DUAL_KEY = "minimax_dual"
 MINIMAX_DUAL_LABEL = "MiniMax 双机"
+# 2026-12-08c: 「MiniMax 双机」改成「MiniMax tela」：同样的 H3 参考图生成，在 asus-ai（192.168.1.185，5070 Ti）上用 tela 跑
+#   （D:\tela，FastH3 Omni int8）。AIComposer 通过 asus-ai 上的 tela bridge（D:\tela\bridge，端口 8766，只给局域网）提交。
+#   2026-12-08g: 旧设置里的 minimax_dual 回到 ComfyUI（见 minimax_variant_key）。
+MINIMAX_TELA_KEY = "minimax_tela"
+MINIMAX_TELA_LABEL = "MiniMax tela"
+TELA_BRIDGE_URL = _env("TELA_BRIDGE_URL", "http://192.168.1.185:8766")
+TELA_REF_SIZE = _env("TELA_REF_SIZE", "0.5mp")  # 每张参考图的像素预算（tela --ref path:0.5mp）
+# 2026-12-08g: 两台都有 tela bridge（D:\tela\bridge，端口 8766）。minimax_tela 还是 asus-ai（旧设置不变），
+#   minimax_tela_i12700 是 I12700。全集提交时 tela / ComfyUI 都两台一起做（utility.minimax_dual.DualRunner）。
+TELA_BRIDGE_URL_I12700 = _env("TELA_BRIDGE_URL_I12700", "http://192.168.1.36:8766")
+TELA_VARIANTS = {
+    MINIMAX_TELA_KEY: {"label": "MiniMax tela asus-ai", "url": TELA_BRIDGE_URL},
+    "minimax_tela_i12700": {"label": "MiniMax tela I12700", "url": TELA_BRIDGE_URL_I12700},
+}
+# 生场视频窗口里的两个 MiniMax 选项（单选的值还是 minimax_5070ti / minimax_tela，旧设置照样认）
+MINIMAX_COMFY_DUAL_LABEL = "MiniMax H3 ComfyUI 双机"
+MINIMAX_TELA_DUAL_LABEL = "MiniMax H3 tela 双机"
 
 
 def minimax_backend_options() -> tuple:
-    """生成单选：MiniMax 5070Ti / MiniMax 5060 / MiniMax 双机。"""
-    return tuple((k, v["label"]) for k, v in MINIMAX_VARIANTS.items()) + ((MINIMAX_DUAL_KEY, MINIMAX_DUAL_LABEL),)
+    """单场生成的单选：ComfyUI I12700 / ComfyUI asus-ai / tela asus-ai / tela I12700（指定一台机器）。"""
+    return (tuple((k, v["label"]) for k, v in MINIMAX_VARIANTS.items())
+            + tuple((k, v["label"]) for k, v in TELA_VARIANTS.items()))
 
 
 MINIMAX_DEFAULT_VARIANT = "minimax_5070ti"  # 不认识的 minimax_* → 5070Ti（192.168.1.36）
@@ -981,13 +1002,27 @@ def is_minimax(backend) -> bool:
 
 
 def minimax_variant_key(backend) -> str:
-    """双机、5070Ti、5060 原样返回。不认识的 minimax_* 用 5070Ti。不是 MiniMax 返回 ''。"""
+    """tela 两台、ComfyUI 两台原样返回；旧的 minimax_dual（原 ComfyUI 双机）→ ComfyUI（第一台）。
+    不认识的 minimax_* 用 I12700 的 ComfyUI。不是 MiniMax 返回 ''。"""
     b = str(backend or "").strip().lower()
     if not b.startswith("minimax"):
         return ""
-    if b == MINIMAX_DUAL_KEY or b in MINIMAX_VARIANTS:
+    if b in TELA_VARIANTS or b in MINIMAX_VARIANTS:
         return b
-    return MINIMAX_DEFAULT_VARIANT
+    return MINIMAX_DEFAULT_VARIANT  # 2026-12-08g: minimax_dual 回到 ComfyUI（现在 ComfyUI 本身就是双机）
+
+
+def is_tela(backend) -> bool:
+    """2026-12-08g: minimax_tela / minimax_tela_i12700 → True。"""
+    return str(backend or "").strip().lower() in TELA_VARIANTS
+
+
+def tela_variant(backend) -> dict:
+    """{'key', 'label', 'url', 'workflow': '', 'tela': True}；不是 tela 的 key 用 asus-ai 那台。"""
+    key = str(backend or "").strip().lower()
+    if key not in TELA_VARIANTS:
+        key = MINIMAX_TELA_KEY
+    return dict(TELA_VARIANTS[key], key=key, workflow="", tela=True)
 
 
 def minimax_variant(backend) -> dict:
@@ -1003,6 +1038,17 @@ def minimax_variant(backend) -> dict:
 #   有场景音频，或时长 > 10 秒（15 秒）→ SMALL；≤ 6 秒且没有音频 → XLARGE（t157u）；其余（10 秒）→ LARGE。
 # t162u: 单画面时把起始图也接到 last_frame，锁住光线 / 环境（动作会更少）。设 1 打开。
 MINIMAX_LOCK_LAST_FRAME = _env("MINIMAX_LOCK_LAST_FRAME", "0").lower() in ("1", "true", "yes", "on")
+
+# 20261209: 导入视频 AI 补帧（RIFE 4.9，CUDA，tools/rife/）。源帧率 < VIDEO_IMPORT_RIFE_MAX_SRC_FPS（40）时
+# 补帧到 STANDARD_FPS（48）：按 48fps 的时间戳插中间帧（30->48、25->48 也一步到位），不再用 ffmpeg fps= 硬复制帧。
+# >= 40（50/59.94/60…）照旧用 ffmpeg 丢帧到 48。补帧不可用或失败时自动退回 ffmpeg（日志里会写）。关掉：.env 里 VIDEO_IMPORT_RIFE_ENABLED=0
+VIDEO_IMPORT_RIFE_ENABLED = _env("VIDEO_IMPORT_RIFE_ENABLED", "1").lower() in ("1", "true", "yes", "on")
+VIDEO_IMPORT_RIFE_MAX_SRC_FPS = float(_env("VIDEO_IMPORT_RIFE_MAX_SRC_FPS", "40"))
+RIFE_TOOL_DIR = _env("RIFE_TOOL_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "rife"))
+RIFE_CKPT = _env("RIFE_CKPT", "rife49.pth")
+RIFE_PYTHON = _env("RIFE_PYTHON", "")  # 空 = 用 AIComposer 自己的 venv python（torch cu128，支持 RTX 50 系）
+RIFE_BATCH = int(_env("RIFE_BATCH", "4"))
+RIFE_TIMEOUT_SEC = int(_env("RIFE_TIMEOUT_SEC", "1800"))
 # t498u: MiniMax 分辨率三档（按实际帧数，见 sd_image_processor.minimax_size_for）；.env 里写了同名变量会盖过这里的默认值
 MINIMAX_SIZE_6S = _env("MINIMAX_SIZE_6S", "1344x768")  # ≤ 192 帧（≤ 8.00 秒）用，竖屏 768x1344（32 的倍数）
 MINIMAX_SIZE_XLARGE = _env("MINIMAX_SIZE_XLARGE", "1312x736")  # 193–209 帧（8.71 秒）用，竖屏 736x1312

@@ -12,15 +12,16 @@ import random
 import unicodedata
 
 
-# Standardized framerate to prevent sync issues
-STANDARD_FPS = 60
+# Standardized framerate to prevent sync issues（单一来源：utility/video_standard.py，目前 48）
+from utility.video_standard import STANDARD_FPS
+from utility import rife_interpolator  # 20261209: 低帧率导入用 RIFE 补帧到 STANDARD_FPS
 STANDARD_AUDIO_RATE = 44100
 STANDARD_AUDIO_CHANNELS = 2
 
 # 与目标分辨率相差在此像素内视为「同尺寸」，避免 int 舍入导致无意义重编码
 DIMENSION_MATCH_TOLERANCE_PX = 2
-# 重编码输出帧率：与 STANDARD_FPS 足够接近时沿用源帧率，减少 30→60 等插帧带来的耗时与体积
-FPS_ENCODE_NEAR_STANDARD_TOLERANCE = 10
+# 20261209: 原来有个「帧率接近 STANDARD_FPS 就沿用源帧率」的容差规则（FPS_ENCODE_NEAR_STANDARD_TOLERANCE=10，
+# 另外 15–120fps 的片源也沿用），导入后的片子会保持 24/30/50 等原帧率。现在统一重编码成 STANDARD_FPS，已删掉该规则。
 
 # NVENC limitations
 NVENC_MAX_WIDTH = 4096
@@ -456,11 +457,14 @@ class FfmpegProcessor:
             need_crop = (startx is not None and startx != 0) or (starty is not None and starty != 0)
             tol = DIMENSION_MATCH_TOLERANCE_PX
             need_scale = (abs(crop_height - height) > tol or abs(crop_width - width) > tol)
+            # 20261209: 帧率也要是 STANDARD_FPS（48）。尺寸对了但帧率不对（24/30/50/60…）也要重编码，
+            # 这样导入进来的每个视频都是 标准分辨率 + STANDARD_FPS。读不出帧率时不强制重编码。
+            need_fps = bool(src_fps) and int(src_fps) != STANDARD_FPS
 
-            # 无需缩放且无需裁剪：直接沿用原文件（避免大文件 shutil.copy2）
-            if not need_scale and not need_crop:
+            # 无需缩放、无需裁剪、帧率已是标准：直接沿用原文件（避免大文件 shutil.copy2）
+            if not need_scale and not need_crop and not need_fps:
                 print(
-                    f"📋 No resize needed ({crop_width}x{crop_height} ≈ target {width}x{height}), "
+                    f"📋 No resize needed ({crop_width}x{crop_height} ≈ target {width}x{height}, {src_fps}fps), "
                     f"using original: {os.path.basename(video_path)}"
                 )
                 return video_path
@@ -472,6 +476,13 @@ class FfmpegProcessor:
                 startx = 0
             if starty is None:
                 starty = 0
+
+            # 20261209: 源帧率 < 40（24/25/29.97/30…）时先用 RIFE AI 补帧到 STANDARD_FPS（48），画面更顺；
+            # >= 40（50/59.94/60…）或补帧不可用 / 失败时，照旧用下面的 ffmpeg fps=/-r（只会重复或丢帧）。
+            if need_fps and rife_interpolator.should_interpolate(src_fps):
+                if self._resize_with_rife(video_path, output_path, width, height, startx, starty):
+                    return output_path
+                print(f"⚠️ RIFE 补帧没成功，退回 ffmpeg 直接转 {STANDARD_FPS} 帧（重复帧）：{os.path.basename(video_path)}")
 
             out_fps = self._output_fps_for_resize_encode(src_fps)
             cmd = self._build_resize_command(
@@ -504,7 +515,7 @@ class FfmpegProcessor:
             need_time_cut = (start_time > 0 or end_time < duration)
             need_speed = abs(speed - 1.0) > 0.001
 
-            # t177u: 整段、不变速时也要是标准帧率；MiniMax 等 24fps 原片直接拷贝进项目会和 60fps 的轨道错位（播放加速 / 末尾定格）。
+            # t177u: 整段、不变速时也要是标准帧率；MiniMax 等 24fps 原片直接拷贝进项目会和标准帧率（STANDARD_FPS，现在 48）的轨道错位（播放加速 / 末尾定格）。
             same_fps = (self.get_video_fps(video_path) or 0) == STANDARD_FPS
             if not need_time_cut and not need_speed and volume == 1.0 and same_fps:
                 output_path = config.get_temp_file(self.pid, "mp4")
@@ -538,15 +549,7 @@ class FfmpegProcessor:
         """Build FFmpeg command for video resizing with optional cropping."""
         cmd = self._ffmpeg_input_args(video_path)
 
-        need_crop = (startx != 0 or starty != 0)
-
-        if need_crop:
-            original_width, original_height = self.get_resolution(video_path)
-            crop_w = min(target_width, original_width - startx)
-            crop_h = min(target_height, original_height - starty)
-            vf_filter = f"crop={crop_w}:{crop_h}:{startx}:{starty},scale={target_width}:{target_height}"
-        else:
-            vf_filter = f"scale={target_width}:{target_height}"
+        vf_filter = self._resize_vf_filter(video_path, target_width, target_height, startx, starty)
 
         out_fps = output_fps if output_fps is not None else STANDARD_FPS
         cmd.extend(self._get_video_output_args(keyframe_interval=False, fps=out_fps))
@@ -562,6 +565,39 @@ class FfmpegProcessor:
         ])
 
         return cmd
+
+
+    def _resize_vf_filter(self, video_path, target_width, target_height, startx=0, starty=0):
+        """resize 用的 -vf（可选裁剪 + 缩放）；ffmpeg 路径和 RIFE 补帧路径共用。"""
+        startx = startx or 0
+        starty = starty or 0
+        if startx != 0 or starty != 0:
+            original_width, original_height = self.get_resolution(video_path)
+            crop_w = min(target_width, original_width - startx)
+            crop_h = min(target_height, original_height - starty)
+            return f"crop={crop_w}:{crop_h}:{startx}:{starty},scale={target_width}:{target_height}"
+        return f"scale={target_width}:{target_height}"
+
+
+    def _resize_with_rife(self, video_path, output_path, width, height, startx=0, starty=0):
+        """20261209: RIFE 在源分辨率上补帧到 STANDARD_FPS，然后用和 ffmpeg 路径一样的滤镜缩放 / 裁剪、编码、带音轨。
+        成功返回 True；失败返回 False（调用方退回 ffmpeg）。"""
+        try:
+            vf_filter = self._resize_vf_filter(video_path, width, height, startx, starty)
+            has_audio = self.has_audio_stream(video_path)
+            enc = list(self._get_video_output_args(keyframe_interval=False, fps=STANDARD_FPS))
+            if has_audio:
+                enc.extend(self._get_audio_encode_args())
+            enc.extend(["-sc_threshold", "0"])
+            enc.extend(self._get_output_optimization_args())
+            res = rife_interpolator.interpolate_and_encode(
+                video_path, output_path, STANDARD_FPS, vf_filter, enc, has_audio,
+                ffmpeg=ffmpeg_path, ffprobe=ffprobe_path,
+            )
+            return bool(res)
+        except Exception as e:
+            print(f"⚠️ RIFE 补帧出错：{e}")
+            return False
 
 
     def _build_trim_command(self, video_path, output_path, start_time, end_time, volume):
@@ -2628,13 +2664,8 @@ class FfmpegProcessor:
         return {"width": w, "height": h, "fps": fps}
 
     def _output_fps_for_resize_encode(self, src_fps):
-        """重编码缩放时输出帧率：与标准帧率接近或常见片源帧率则沿用源，避免强制 60 插帧。"""
-        if src_fps is None or src_fps <= 0:
-            return STANDARD_FPS
-        if abs(src_fps - STANDARD_FPS) <= FPS_ENCODE_NEAR_STANDARD_TOLERANCE:
-            return src_fps
-        if 15 <= src_fps <= 120:
-            return src_fps
+        """重编码缩放时输出帧率：永远是 STANDARD_FPS（48）。20261209 起不再沿用源帧率（src_fps 只保留为参数兼容）。
+        注意 ffmpeg 的 -r / fps= 只会重复或丢帧，不做运动插值。"""
         return STANDARD_FPS
 
 

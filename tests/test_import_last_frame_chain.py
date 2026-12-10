@@ -151,11 +151,13 @@ class EnhanceChainTest(_Base):
 
 class SettingsTest(unittest.TestCase):
     def test_saved_enhance_mode(self):
-        self.assertEqual(lfc.saved_enhance_mode({"video_prompt": {"last_frame_enhance": "qn"}}), "qn")
-        self.assertEqual(lfc.saved_enhance_mode({"video_prompt": {"last_frame_enhance": "Qwen"}}), "qn")
+        # 2026-12-08: 旧的 qn / Qwen / moss 都读成 seedvr2；没记过 = seedvr2
+        self.assertEqual(lfc.saved_enhance_mode({"video_prompt": {"last_frame_enhance": "qn"}}), "seedvr2")
+        self.assertEqual(lfc.saved_enhance_mode({"video_prompt": {"last_frame_enhance": "Qwen"}}), "seedvr2")
+        self.assertEqual(lfc.saved_enhance_mode({"video_prompt": {"last_frame_enhance": "moss"}}), "seedvr2")
         self.assertEqual(lfc.saved_enhance_mode({"video_prompt": {"last_frame_enhance": "none"}}), "none")
-        self.assertEqual(lfc.saved_enhance_mode({"video_prompt": {}}), "qn")
-        self.assertEqual(lfc.saved_enhance_mode({}), "qn")  # t395u
+        self.assertEqual(lfc.saved_enhance_mode({"video_prompt": {}}), "seedvr2")
+        self.assertEqual(lfc.saved_enhance_mode({}), "seedvr2")
 
     def test_saved_visual_style(self):
         self.assertEqual(lfc.saved_visual_style({"visual_style": " 梦幻 "}), "梦幻")

@@ -119,8 +119,9 @@ class BridgeEnhanceTest(unittest.TestCase):
         self.assertFalse(self.be.is_pending(self.scene, max_age=0))
         self.be.clear_pending(self.scene)
         self.assertFalse(self.be.is_pending(self.scene))
-        self.assertEqual(self.be.bridge_enhance_mode({"video_prompt": {"last_frame_enhance": "none"}}), "qn")
-        self.assertEqual(self.be.bridge_enhance_mode({"video_prompt": {"last_frame_enhance": "moss"}}), "moss")
+        # 2026-12-08: 增强修复一律 SeedVR2
+        self.assertEqual(self.be.bridge_enhance_mode({"video_prompt": {"last_frame_enhance": "none"}}), "seedvr2")
+        self.assertEqual(self.be.bridge_enhance_mode({"video_prompt": {"last_frame_enhance": "moss"}}), "seedvr2")
         self.assertFalse(self.be.start_bridge_enhance({"id": 5}, mode="qn", run_async=False))
 
     def test_default_enhancer_is_upscale_workflow(self):

@@ -477,8 +477,12 @@ class ChannelVideosDialogImpl:
             # 过滤视频：只显示观看次数大于等于最小值的视频
             picked_subtype = (topic_subtype_var.get() or "").strip() if self.content_mode else ""
             picked_tag = (topic_tag_var.get() or "").strip() if self.content_mode else ""
+            from utility.story_projects import is_extra_project_row
+
             filtered_videos = []
             for video in self.downloader.channel_videos:
+                if is_extra_project_row(video):
+                    continue
                 view_count = video.get('view_count', 0)
                 if view_count < min_view_count:
                     continue
@@ -611,6 +615,9 @@ class ChannelVideosDialogImpl:
                     video, max_src_chars=_CHANNEL_LIST_TREE_TITLE_MAX_SRC_CHARS
                 )
                 row_title_full = _youtube_row_list_display_title(video)
+                if self.content_mode:
+                    row_title = _youtube_row_source_title(video) or row_title
+                    row_title_full = _youtube_row_source_title(video) or row_title_full
                 source_channel = (video.get("channel") or video.get("uploader") or "").strip()
                 row_values = [
                     row_title,
@@ -648,8 +655,12 @@ class ChannelVideosDialogImpl:
             )
 
             # 更新顶部信息标签
+            story_total = sum(
+                1 for video in self.downloader.channel_videos
+                if isinstance(video, dict) and not is_extra_project_row(video)
+            )
             counts = (
-                f"共 {len(filtered_videos)}/{len(self.downloader.channel_videos)} 个视频 | "
+                f"共 {len(filtered_videos)}/{story_total} 个视频 | "
                 f"已下载: {downloaded_count} | 已转录: {transcribed_count} | "
                 f"已摘要: {summarized_count} | 热度: {hottest_degree:.2f}"
             )
@@ -1152,16 +1163,20 @@ class ChannelVideosDialogImpl:
                     from utility.story_list_store import find_story_row
 
                     def carry_stage(rows):
+                        from utility.story_projects import profile_for_pid
+
                         row = find_story_row(rows, pid=cfg_pid)
                         if row is None:
                             raise ValueError(f"Project PID missing or ambiguous: {cfg_pid}")
-                        profile = row.get(project_manager.PROJECT_PROFILE_KEY)
+                        profile = profile_for_pid(row, cfg_pid)
                         if isinstance(profile, dict):
                             _story_stage.carry(vd, profile)
 
                     config.edit_channel_list_json(target_path, carry_stage)
-                    _vpp = vd.get(project_manager.PROJECT_PROFILE_KEY)
-                    if isinstance(_vpp, dict) and _vpp.get("pid") == cfg_pid:
+                    from utility.story_projects import profile_for_pid
+
+                    _vpp = profile_for_pid(vd, cfg_pid)
+                    if isinstance(_vpp, dict):
                         _story_stage.carry(vd, _vpp)
                 except Exception as exc:  # noqa: BLE001
                     print(f"⚠️ 故事舞台没有写进项目：{exc}")
@@ -1195,13 +1210,9 @@ class ChannelVideosDialogImpl:
 
                 previous = vd.get(project_manager.PROJECT_PROFILE_KEY) or {}
                 if previous.get("pid") and previous["pid"] != _pid:
-                    from utility.story_projects import preserved_project_row
+                    from utility.story_projects import remember_previous_project
 
-                    retained = preserved_project_row(vd)
-                    if viewing_topic_list:
-                        self.downloader.channel_videos.append(retained)
-                    else:
-                        _upsert_topic_category_program_list_row(ch_path, tc, retained)
+                    remember_previous_project(vd)
                 if viewing_topic_list:
                     # 当前列表已是主题分表：项目信息写回这一条，不另建一行。
                     _apply_project_config_to_list_row(
@@ -1555,11 +1566,12 @@ class ChannelVideosDialogImpl:
             setting_region=None,
             setting_era=None,
             scene_style=None,
+            bound_pid=None,
         ):
             """当前这条已有项目则直接打开；还没有则把新建项目的信息写回这一条。"""
             if not isinstance(vd, dict):
                 return
-            existing_pid = (_video_detail_project_pid(vd) or "").strip()
+            existing_pid = (bound_pid or _video_detail_project_pid(vd) or "").strip()
             if existing_pid:
                 _run_project_start_for_video_detail(
                     vd,
@@ -1742,26 +1754,38 @@ class ChannelVideosDialogImpl:
             if not video_detail:
                 return
 
-            if prefer_project and (_video_detail_project_pid(video_detail) or "").strip():
-                # 双击：这一条已有项目时先问用户进项目还是进故事预览。
-                _ans = messagebox.askyesnocancel(
-                    "打开方式",
-                    "这个故事已经有项目了。\n\n是：打开项目\n否：进入故事预览",
-                    parent=dialog,
-                )
-                if _ans is None:
+            if prefer_project:
+                # 双击：先列出这条故事，再列出它下面的每一个项目。
+                from utility.story_projects import projects_for_story, row_project_profiles
+
+                story_name = _youtube_row_source_title(video_detail) or "未命名故事"
+                projects = []
+                if (self.channel_path or "").strip():
+                    try:
+                        projects = projects_for_story(self.channel_path, video_detail)
+                    except (OSError, json.JSONDecodeError):
+                        projects = []
+                if not projects:
+                    projects = [
+                        {"pid": item.get("pid"), "title": item.get("video_title") or "未命名项目"}
+                        for item in row_project_profiles(video_detail)
+                    ]
+                choices = [("story", f"故事预览：{story_name}")]
+                for project in projects:
+                    choices.append((project["pid"], f"项目：{project.get('title') or '未命名项目'}"))
+                picked = askchoice("打开", choices, parent=dialog)
+                if not picked:
                     return
-                if _ans is False:
-                    prefer_project = False
-            if prefer_project and (_video_detail_project_pid(video_detail) or "").strip():
-                _open_project_for_video_detail(
-                    video_detail,
-                    dialog,
-                    topic_category=(video_detail.get("topic_category") or "").strip() or None,
-                    topic_subtype=(video_detail.get("topic_subtype") or "").strip() or None,
-                    topic_tags=video_detail.get("tags"),
-                )
-                return
+                if picked[1] != "story":
+                    _open_project_for_video_detail(
+                        video_detail,
+                        dialog,
+                        topic_category=(video_detail.get("topic_category") or "").strip() or None,
+                        topic_subtype=(video_detail.get("topic_subtype") or "").strip() or None,
+                        topic_tags=video_detail.get("tags"),
+                        bound_pid=picked[1],
+                    )
+                    return
 
             # get index of the selected item & save to a variable
             selected_index = tree.item(item, "text").split(".")[0]

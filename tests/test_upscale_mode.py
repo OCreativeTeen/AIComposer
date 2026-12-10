@@ -201,12 +201,15 @@ class DialogWiringTest(unittest.TestCase):
         self.assertIn("config_prompt.build_comfy_upscale_prompt(target, backend=comfy, fyi=fyi_up)", body)
         self.assertNotIn("style_up", body)
         self.assertIn("comfy_upscale_canvas(target)", body)
+        self.assertIn('canvas = tuple(target) if backend == "seedvr2" else comfy_upscale_canvas(target)', body)
         self.assertIn('"upscale_size": target', body)
         self.assertIn("run_batch(jobs, backend, skipped, account)", body)
         self.assertIn("upscale=m_[\"upscale_size\"]", body)
         self.assertNotIn("output_aspect_line", body)  # no project aspect line in upscale prompts
         go = self.src.split("def on_go", 1)[1].split("\n    def ", 1)[0]
-        self.assertIn('if mode == "upscale":\n            _go_upscale(backend, account, comfy)', go)
+        # 2026-12-08: 提高分辨率选了 ComfyUI 后端 → 一律 SeedVR2
+        self.assertIn('if mode == "upscale":\n            if comfy:', go)
+        self.assertIn('backend = "seedvr2"\n            _go_upscale(backend, account, comfy)', go)
         # t415u: 后端在窗口里选（Grok / Gemini / MOSS / QN 四个都能用；只有提取人物肖像固定 Grok）
         sub = self.src.split("def on_submit", 1)[1].split("\n    def ", 1)[0]
         self.assertIn("backend = picture_edit_backend(backend_var.get())", sub)

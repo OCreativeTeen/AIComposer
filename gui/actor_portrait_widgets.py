@@ -193,7 +193,10 @@ def choose_portrait_action(parent, *, has_image, can_process):
     action = tk.StringVar(dialog, "edit" if can_process and has_image else
                           "generate" if can_process else "delete")
     backend = tk.StringVar(dialog, "gemini")
-    labels = {"gemini": "Gemini", "moss": "ComfyUI MOSS", "comfyui": "ComfyUI Qwen Image Editor"}
+    # 2026-12-08b: 原来的 MOSS 选项换成 SeedVR2（ASUS2060）。SeedVR2 只能增强修复已有的肖像，不能凭空生成：
+    # 「修改肖像」= 增强修复当前肖像（不用 FYI）；「生成肖像」选它会提示换 Gemini / Qwen。
+    labels = {"gemini": "Gemini", "seedvr2": "ComfyUI SeedVR2（只增强修复已有肖像）",
+              "comfyui": "ComfyUI Qwen Image Editor"}
     result = None
     options = ttk.Frame(panel)
     options.pack(anchor="w")
@@ -227,7 +230,13 @@ def choose_portrait_action(parent, *, has_image, can_process):
         nonlocal result
         task = action.get()
         fyi = instructions.get("1.0", "end-1c").strip()
-        if task == "edit" and not fyi:
+        if backend.get() == "seedvr2" and task == "generate":
+            messagebox.showwarning(
+                "肖像处理",
+                "SeedVR2 只能增强修复已有的肖像，不能凭空生成。\n请改选 Gemini / ComfyUI Qwen 来生成，"
+                "或选「修改肖像」让 SeedVR2 增强修复当前这张。", parent=dialog)
+            return
+        if task == "edit" and not fyi and backend.get() != "seedvr2":
             messagebox.showwarning("肖像处理", "请在 FYI 写明要修改的内容。", parent=dialog)
             instructions.focus_set()
             return

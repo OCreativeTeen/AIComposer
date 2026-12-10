@@ -144,10 +144,12 @@ def find_list_row_index_by_pid(list_path: str, wanted_pid: str) -> int:
         return -1
     if not isinstance(arr, list):
         return -1
+    from utility.story_projects import row_owns_pid
+
     for idx, item in enumerate(arr):
         if not isinstance(item, dict):
             continue
-        if list_json_row_workflow_pid(item) == wanted_pid:
+        if row_owns_pid(item, wanted_pid):
             return idx
     return -1
 
@@ -227,7 +229,7 @@ def save_list_row_fields_for_config(cfg: dict, updates: dict) -> tuple[bool, str
     return _edit_project_list_row(cfg, lambda row: row.update(updates or {}))
 
 
-def apply_project_name_to_row(row: dict, name: str) -> None:
+def apply_project_name_to_row(row: dict, name: str, pid: str = "") -> None:
     """只改项目名，不改故事名（外层 ``title``）。
 
     这一行已经有项目时，改 ``project_profile.video_title``（魔法工作流里手工改名）。
@@ -237,6 +239,20 @@ def apply_project_name_to_row(row: dict, name: str) -> None:
     if not isinstance(row, dict) or not name:
         return
     row.pop("video_title", None)
+    pid = str(pid or "").strip()
+    if pid:
+        changed = False
+        prof = row.get(PROJECT_PROFILE_KEY)
+        if isinstance(prof, dict) and str(prof.get("pid") or "") == pid:
+            prof["video_title"] = name
+            changed = True
+        for item in row.get("projects") or []:
+            if isinstance(item, dict) and str(item.get("pid") or "") == pid:
+                item["video_title"] = name
+                changed = True
+        if changed:
+            row.pop(PENDING_PROJECT_TITLE_KEY, None)
+        return
     prof = row.get(PROJECT_PROFILE_KEY)
     if isinstance(prof, dict) and prof:
         prof["video_title"] = name
@@ -256,7 +272,8 @@ def save_list_row_project_name_for_config(cfg: dict, name: str) -> tuple[bool, s
         return False, "", "名称是空的"
     if isinstance(cfg, dict):
         cfg["video_title"] = name
-    return _edit_project_list_row(cfg, lambda row: apply_project_name_to_row(row, name))
+    file_pid = str((cfg or {}).get("pid") or "").strip()
+    return _edit_project_list_row(cfg, lambda row: apply_project_name_to_row(row, name, file_pid))
 
 
 def _jsonish_preview_fragment(val, max_len: int = 200) -> str:
@@ -2026,20 +2043,22 @@ def load_project_config_by_pid(wanted_pid: str):
             continue
         if not isinstance(arr, list):
             continue
+        from utility.story_projects import _canonical, config_row_for_pid, row_owns_pid
+
         for idx, item in enumerate(arr):
-            if not isinstance(item, dict):
+            if not isinstance(item, dict) or not row_owns_pid(item, wanted_pid):
                 continue
-            cand = list_json_row_workflow_pid(item)
-            if cand != wanted_pid:
-                continue
+            item_for_cfg = config_row_for_pid(item, wanted_pid)
             tc = (item.get("topic_category") or "").strip()
-            prof = item.get(PROJECT_PROFILE_KEY)
+            prof = item_for_cfg.get(PROJECT_PROFILE_KEY)
             if not tc and isinstance(prof, dict):
                 tc = (prof.get("topic_category") or "").strip()
             rank = 2 if tc and os.path.basename(list_path) == config.topic_category_list_file_basename(tc) else 0
+            if _canonical(item):
+                rank += 1
             if rank > best_rank:
                 best_rank = rank
-                best = project_config_from_list_item(item, list_path, idx)
+                best = project_config_from_list_item(item_for_cfg, list_path, idx)
     return best
 
 
@@ -2066,13 +2085,26 @@ def _prompt_topic_category_if_needed(parent) -> str:
 
 def _upsert_profile_in_topic_list_file(list_path: str, file_pid: str, full_exported_cfg: dict) -> bool:
     def update(rows):
+        from utility.story_projects import _canonical, upsert_project_profile
+
         matches = [row for row in rows if list_json_row_workflow_pid(row) == file_pid]
         if len(matches) > 1:
             raise ValueError(f"Duplicate project PID: {file_pid}")
-        row = matches[0] if matches else {}
+        if matches:
+            sync_channel_list_item_from_full_config(matches[0], full_exported_cfg)
+            return
+        story_id = str((full_exported_cfg or {}).get("story_id") or "").strip()
+        hosts = [
+            row for row in rows
+            if story_id and _canonical(row) and str(row.get("story_id") or row.get("id") or "") == story_id
+        ]
+        if len(hosts) == 1:
+            # 同一个故事的另一个项目：写进这条故事的项目列表，不另开一行。
+            upsert_project_profile(hosts[0], profile_for_list_storage(full_exported_cfg))
+            return
+        row = {}
         sync_channel_list_item_from_full_config(row, full_exported_cfg)
-        if not matches:
-            rows.append(row)
+        rows.append(row)
 
     try:
         config.edit_channel_list_json(list_path, update, create=True)

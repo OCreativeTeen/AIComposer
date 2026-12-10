@@ -150,6 +150,9 @@ def _normalize_channel_videos_for_storage(items, channel_path: str = "") -> None
     """就地规范化列表条目。"""
     if not items:
         return
+    from utility.story_projects import fold_extra_project_rows
+
+    fold_extra_project_rows(items)
     for it in items:
         if isinstance(it, dict):
             _normalize_channel_list_item_for_storage(it, channel_path)

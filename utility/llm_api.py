@@ -1806,8 +1806,10 @@ class LLMApi:
         def _init_backend(raw: str) -> str:
             b = str(raw or "").strip().lower()
             if win_mode == "image":
-                # t229u / t234u: 图片可选 grok / gemini / moss / qn
-                return b if b in ("gemini", "moss", "qn") else "grok"
+                # t229u / t234u: 图片可选 grok / gemini / ComfyUI（2026-12-08: qn / seedvr2 / qn_seedvr2；旧 moss = seedvr2）
+                from .sd_image_processor import comfy_image_backend
+
+                return "gemini" if b == "gemini" else (comfy_image_backend(b) or "grok")
             if b == "gemini":
                 return "gemini"
             return __import__("config").minimax_variant_key(b) or "grok"
@@ -1822,7 +1824,8 @@ class LLMApi:
             ttk.Label(vb_row, text=("图片生成：" if win_mode == "image" else "视频生成：")).pack(side=tk.LEFT)
             _bk_opts = (("grok", "Grok"), ("gemini", "Gemini"))
             if win_mode == "image":
-                _bk_opts += (("moss", "MOSS"), ("qn", "QN"))  # t229u/t234u: 本机 ComfyUI
+                # t229u/t234u: ComfyUI（ASUS2060）；2026-12-08: Qwen 2511 / SeedVR2 / Qwen + SeedVR2
+                _bk_opts += (("qn", "Qwen"), ("seedvr2", "SeedVR2"), ("qn_seedvr2", "Qwen+SeedVR2"))
             if cli_kind == "video":
                 import config as _cfgv  # t188u: 两台 ComfyUI：MiniMax 5070Ti / MiniMax 5060（t194u）
 
@@ -2082,14 +2085,16 @@ class LLMApi:
                     elif image_path or cli_kind == TEXT_IMAGE_CLI_KIND:
                         # 全部输入图按顺序贴（第一张基础图，后面是人物参考图）。t280: 文生图时一张都没有。
                         use_gemini = video_backend == "gemini"  # t132u: 下面一行选的后端（初值来自 image_backend）
-                        use_moss = video_backend == "moss"  # t229u: 本机 ComfyUI MOSS
-                        use_qn = video_backend == "qn"  # t234u: 本机 ComfyUI Qwen
+                        # 2026-12-08: ComfyUI 后端 qn（Qwen 2511）/ seedvr2 / qn_seedvr2；旧 moss = seedvr2
+                        from .sd_image_processor import COMFY_IMAGE_BACKEND_LABELS, comfy_image_backend
+
+                        comfy_b = comfy_image_backend(video_backend)
+                        use_qn = bool(comfy_b)
                         who = (
-                            "MOSS" if use_moss else
-                            "QN" if use_qn else
+                            COMFY_IMAGE_BACKEND_LABELS[comfy_b] if comfy_b else
                             ("Gemini" if use_gemini else "Grok Imagine")
                         )
-                        if not image_paths and (use_moss or use_qn):
+                        if not image_paths and use_qn:
                             raise RuntimeError(f"{who} 只能以图生图；文生图请选 Grok / Gemini，或手动把图贴进「返回的图」")
                         _cli_set_status(f"CLI自动：{who} 图生图（{len(image_paths)} 张）…" if image_paths
                                         else f"CLI自动：{who} 文生图 …")
@@ -2098,21 +2103,18 @@ class LLMApi:
                         # t356u: 图片修改给 MOSS / QN 时已写好 ComfyUI 专用提示 + 反向提示 + 画布（extra 里 comfy_*），
                         # 原样送出（不再改写）；在窗口里换了别的 ComfyUI 后端也照用；没有就走后备改写。
                         _cf = {}
-                        if (use_moss or use_qn) and str(extra_params.get("comfy_backend") or "") in ("moss", "qn"):
+                        if use_qn and comfy_image_backend(extra_params.get("comfy_backend")):
                             _sz = extra_params.get("comfy_size") or ()
                             _cf = {"negative": extra_params.get("comfy_negative"), "adapt": False,
                                    "width": _sz[0] if len(_sz) == 2 else None,
                                    "height": _sz[1] if len(_sz) == 2 else None}
                             if extra_params.get("comfy_init_denoise") is not None:  # t377u: 提高分辨率
                                 _cf["init_denoise"] = extra_params.get("comfy_init_denoise")
-                        if use_moss:
-                            from .sd_image_processor import generate_image_moss_edit
-                            img = generate_image_moss_edit(prompt, list(image_paths), status=_cli_set_status, **_cf)
-                        elif use_qn:
-                            from .sd_image_processor import generate_image_qwen_edit
-                            if extra_params.get("qn_quality_restyle"):
+                        if use_qn:
+                            from .sd_image_processor import generate_image_comfy
+                            if extra_params.get("qn_quality_restyle") and comfy_b in ("qn", "qn_seedvr2"):
                                 _cf["quality_restyle"] = True
-                            img = generate_image_qwen_edit(prompt, list(image_paths), status=_cli_set_status, **_cf)
+                            img = generate_image_comfy(comfy_b, prompt, list(image_paths), status=_cli_set_status, **_cf)
                         else:
                             from . import chrome_account
 

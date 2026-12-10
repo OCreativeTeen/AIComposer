@@ -38,8 +38,10 @@ class ImageHdFlagTest(unittest.TestCase):
         self.assertTrue(hd.image_is_hd(scene, "clip_image"))
 
     def test_none_mode_still_restores_with_qwen(self):
-        self.assertEqual(hd.restore_mode({"video_prompt": {"last_frame_enhance": "none"}}), "qn")
-        self.assertEqual(hd.restore_mode({"video_prompt": {"last_frame_enhance": "moss"}}), "moss")
+        # 2026-12-08: 增强修复一律 SeedVR2；旧的 moss / qn 也读成 seedvr2
+        self.assertEqual(hd.restore_mode({"video_prompt": {"last_frame_enhance": "none"}}), "seedvr2")
+        self.assertEqual(hd.restore_mode({"video_prompt": {"last_frame_enhance": "moss"}}), "seedvr2")
+        self.assertEqual(hd.restore_mode({"video_prompt": {"last_frame_enhance": "qn"}}), "seedvr2")
 
     def test_video_frame_is_restored_before_it_counts(self):
         raw = os.path.join(self.tmp, "frame.webp")

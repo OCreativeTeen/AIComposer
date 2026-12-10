@@ -267,7 +267,12 @@ def generate_portrait(body: str, scenes, dest: str, *, setting: str = "", style:
     if not person_key(body) or not dest:
         out["error"] = "先填好这一位的 性别/年龄/族裔/名字。"
         return out
-    if backend not in ("gemini", "comfyui", "moss"):
+    if backend == "moss":  # 2026-12-08b: 旧的 MOSS 读成 SeedVR2
+        backend = "seedvr2"
+    if backend == "seedvr2":
+        out["error"] = "SeedVR2 只能增强修复已有的肖像，不能凭空生成。请改用 Gemini / ComfyUI Qwen 生成，或用「修改肖像」增强修复当前这张。"
+        return out
+    if backend not in ("gemini", "comfyui"):
         out["error"] = f"未知肖像生成后端：{backend}"
         return out
     say("Strata 写肖像提示词 …")
@@ -281,10 +286,6 @@ def generate_portrait(body: str, scenes, dest: str, *, setting: str = "", style:
 
             say("ComfyUI Qwen 生成肖像 …")
             img = generate_image_qwen_portrait(prompt, status=say)
-        elif backend == "moss":
-            from utility.sd_image_processor import generate_image_moss_portrait
-
-            img = generate_image_moss_portrait(prompt, status=say)
         else:
             say("Gemini 生成肖像 …")
             img = request_image(prompt, llm=image_llm)
@@ -306,6 +307,25 @@ def generate_portrait(body: str, scenes, dest: str, *, setting: str = "", style:
 def edit_portrait(source: str, dest: str, *, fyi: str, backend: str, image_llm=None) -> dict:
     """Edit the chosen reference and save the result as the actor's portrait."""
     fyi = (fyi or "").strip()
+    if backend == "moss":  # 2026-12-08b: 旧的 MOSS 读成 SeedVR2
+        backend = "seedvr2"
+    if backend == "seedvr2":
+        # SeedVR2 不看提示词：只把现有肖像增强修复（长边 = 原图的 2 倍，夹在 1024–2048），FYI 不用
+        if not source or not os.path.isfile(source) or not dest:
+            return {"ok": False, "error": "SeedVR2 增强肖像需要现有的肖像原图。"}
+        try:
+            from PIL import Image
+
+            from utility.sd_image_processor import generate_image_seedvr2_enhance
+
+            with Image.open(source) as _im:
+                long_side = max(_im.size)
+            img = generate_image_seedvr2_enhance(
+                "", [source], long_side=max(1024, min(2048, long_side * 2)))
+            path = save_portrait(img, dest)
+            return {"ok": bool(path), "path": path}
+        except Exception as exc:
+            return {"ok": False, "error": f"SeedVR2 增强肖像失败：{exc}"}
     if not source or not os.path.isfile(source) or not dest or not fyi:
         return {"ok": False, "error": "修改肖像需要原图和 FYI。"}
     prompt = (
@@ -315,11 +335,10 @@ def edit_portrait(source: str, dest: str, *, fyi: str, backend: str, image_llm=N
     try:
         if backend == "gemini":
             img = request_image(prompt, llm=image_llm, images=[source])
-        elif backend in ("moss", "comfyui"):
-            from utility.sd_image_processor import generate_image_moss_edit, generate_image_qwen_edit
+        elif backend == "comfyui":
+            from utility.sd_image_processor import generate_image_qwen_edit
 
-            edit = generate_image_moss_edit if backend == "moss" else generate_image_qwen_edit
-            img = edit(prompt, [source], adapt=False)
+            img = generate_image_qwen_edit(prompt, [source], adapt=False)
         else:
             return {"ok": False, "error": f"未知肖像修改后端：{backend}"}
         if img is None:
