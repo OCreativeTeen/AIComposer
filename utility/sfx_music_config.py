@@ -54,9 +54,10 @@ MOOD_SYNONYMS = {
 
 # 项目「地域」→ 表里的地域
 REGION_ALIASES = {
-    "中国": "china", "china": "china", "chinese": "china",
+    "中国": "china", "china": "china", "chinese": "china", "中国神话": "china",
     "日本": "japan", "japan": "japan", "japanese": "japan",
-    "欧洲": "western", "美国": "western", "西方": "western", "europe": "western", "the united states": "western",
+    "欧洲": "western", "美国": "western", "西方": "western", "西方神话": "western",
+    "europe": "western", "the united states": "western",
     "america": "western", "western": "western",
     "中东": "middle_east", "阿拉伯": "middle_east", "埃及": "middle_east", "the middle east": "middle_east",
     "middle east": "middle_east", "arab": "middle_east", "egypt": "middle_east",
@@ -233,7 +234,10 @@ ERA_TWEAKS = {
 }
 
 # 时代名里有这些字 → 近现代（20 世纪起）；其余（朝代、古希腊、中世纪、19 世纪……）算古代；空 = 不调整
-MODERN_ERA_MARKS = ("现代", "年代", "20世纪", "民国", "大正", "昭和", "平成", "二战", "modern", "present", "20th")
+MODERN_ERA_MARKS = (
+    "现代", "年代", "20世纪", "民国", "大正", "昭和", "平成", "二战", "modern", "present", "20th",
+    "未来", "近未来", "月球", "火星", "深空", "平行", "科幻",
+)
 
 DEFAULT_MOOD = "calm"
 

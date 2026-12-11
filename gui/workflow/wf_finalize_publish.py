@@ -1229,6 +1229,9 @@ class FinalizePublishMixin:
         eras = config_prompt.setting_era_labels(region)
         self.setting_era["values"] = eras
         self.setting_era.set(era if era in eras else (eras[0] if eras else ""))
+        refresh = getattr(getattr(self, "story_stage", None), "refresh_for_place", None)
+        if callable(refresh):
+            refresh()
         self._save_project_look()
 
     def _save_story_stage(self):
@@ -1252,6 +1255,9 @@ class FinalizePublishMixin:
         self.setting_era["values"] = eras
         if self.setting_era.get() not in eras:
             self.setting_era.set(eras[0] if eras else "")
+        refresh = getattr(getattr(self, "story_stage", None), "refresh_for_place", None)
+        if callable(refresh):
+            refresh()
         self._save_project_look()
 
     def _save_project_look(self, event=None):

@@ -468,7 +468,7 @@ class LayoutMixin:
         ttk.Label(look_row1, text="地域").pack(side=tk.LEFT)
         self.setting_region = ttk.Combobox(
             look_row1,
-            width=7,
+            width=10,
             values=list(config_prompt.SETTING_PLACES.keys()),
             state="readonly",
         )

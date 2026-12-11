@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""t191u: 故事舞台 —— 把要讨论的问题放进一部大家熟知的长篇经典里（红楼梦、水浒传、飘……）。
+"""t191u: 故事舞台 —— 把要讨论的问题放进一部大家熟知的作品里（红楼梦、山海经、冰雪奇缘、星际穿越……）。
 
 - 选了舞台（不是「不限」）时：先用本机 Strata 单独做一次「提炼舞台」，从这部作品里挑出能映照当前问题的
   人物、情节、场景和时代压力，写成 150–300 字的舞台概要（brief），另附一句英文画面说明（visual）。
@@ -29,12 +29,37 @@ STAGES = [
     ("傲慢与偏见", "欧洲", "摄政时期英国", "Pride and Prejudice"),
     ("简·爱", "欧洲", "维多利亚时代", "Jane Eyre"),
     ("悲惨世界", "欧洲", "19世纪法国", "Les Misérables"),
+    ("山海经", "中国神话", "远古传说", "the Classic of Mountains and Seas (Shanhaijing)"),
+    ("封神演义", "中国神话", "封神", "Investiture of the Gods (Fengshen Yanyi)"),
+    ("白蛇传", "中国", "宋朝", "Legend of the White Snake"),
+    ("聊斋志异", "中国", "清朝", "Strange Tales from a Chinese Studio (Liaozhai)"),
+    ("荷马史诗", "西方神话", "希腊神话", "the Homeric epics (Iliad and Odyssey)"),
+    ("北欧神话", "西方神话", "北欧神话", "Norse mythology (the Eddas)"),
+    ("摩诃婆罗多", "印度神话", "史诗", "the Mahabharata"),
+    ("罗摩衍那", "印度神话", "史诗", "the Ramayana"),
+    ("蓝精灵", "卡通世界", "现代", "The Smurfs"),
+    ("米老鼠唐老鸭", "卡通世界", "现代", "Mickey Mouse and Donald Duck"),
+    ("冰雪奇缘", "卡通世界", "古代", "Frozen"),
+    ("狮子王", "卡通世界", "古代", "The Lion King"),
+    ("玩具总动员", "卡通世界", "现代", "Toy Story"),
+    ("瓦力", "卡通世界", "未来", "WALL-E"),
+    ("2001太空漫游", "未来科幻", "月球", "2001: A Space Odyssey"),
+    ("火星救援", "未来科幻", "火星", "The Martian"),
+    ("星际穿越", "未来科幻", "平行宇宙", "Interstellar"),
 ]
 _BY_NAME = {s[0]: s for s in STAGES}
 
 
 def stage_names() -> list:
     return [NONE_LABEL] + [s[0] for s in STAGES]
+
+
+def stage_names_for(region: str) -> list:
+    """这一地域对应的舞台。「不限」始终在最前。没选地域、或这一地域没有作品时，只有「不限」。"""
+    region = (region or "").strip()
+    if not region:
+        return [NONE_LABEL]
+    return [NONE_LABEL] + [s[0] for s in STAGES if s[1] == region]
 
 
 def normalize(stage) -> str:
@@ -116,7 +141,7 @@ def full_block(info) -> str:
     if not info or not info.get("stage"):
         return ""
     lines = [
-        "*** STORY STAGE (chosen by the user; the whole program is staged inside this classic work)",
+        "*** STORY STAGE (chosen by the user; the whole program is staged inside this work)",
         f"    ** Stage: {stage_en(info['stage'])}" + (f", {info.get('era')}" if info.get("era") else "") + ".",
     ]
     if info.get("brief"):
@@ -159,8 +184,8 @@ def label(info) -> str:
 
 # ---------------- 提炼舞台（Strata） ----------------
 
-EXTRACT_SYSTEM = """你是心理咨询节目的编剧。用户要讨论一个心理问题 / 现象，并把它放进一部大家熟知的长篇经典作品（「舞台」）里来讲。
-从这部作品里挑出最能映照这个问题的：1–3 个人物（用书里的名字）、1–2 段书里真实发生的具体情节 / 场景（写明回目或
+EXTRACT_SYSTEM = """你是心理咨询节目的编剧。用户要讨论一个心理问题 / 现象，并把它放进一部大家熟知的作品（「舞台」）里来讲。舞台可以是长篇经典，也可以是神话、卡通或科幻世界。
+从这部作品里挑出最能映照这个问题的：1–3 个人物（用作品里的名字）、1–2 段作品里真实发生的具体情节 / 场景（写明回目或
 事件，例如「黛玉葬花」「宝玉挨打」，说清谁、在哪里、做了什么、说了什么关键的话），当时的社会环境与时代压力，
 并点出人物的心理状态、为什么他 / 她没能走出来、背后更深的心理根源。只用作品里真实存在的人物和情节，不要编造。回目 / 章节的序号没有把握就不写序号，只写回目名或事件名，绝不猜。
 不能只写人物性格分析：情节要占一半以上的篇幅，后面拍场景、做图都要用这些情节。
@@ -288,16 +313,44 @@ def build_controls(parent, *, get_owner, get_topic, persist, set_place=None, get
 
     var = tk.StringVar(master=parent, value=NONE_LABEL)
     ttk.Label(parent, text="舞台").pack(side=tk.LEFT, padx=(8, 2))
-    combo = ttk.Combobox(parent, textvariable=var, values=stage_names(), width=9)
+    combo = ttk.Combobox(parent, textvariable=var, values=stage_names_for(""), width=12)
     combo.pack(side=tk.LEFT)
     btn = ttk.Button(parent, text="概要", width=4)
     btn.pack(side=tk.LEFT, padx=(2, 0))
     st = {"busy": False, "last": None, "on_result": None}
 
+    def refresh_for_place() -> None:
+        """下拉只留当前地域的舞台。已知作品不属于这一地域时改回「不限」。"""
+        region = ""
+        try:
+            region = (_place() or ("", ""))[0]
+        except Exception:  # noqa: BLE001
+            region = ""
+        region = (region or "").strip()
+        names = stage_names_for(region)
+        current = var.get() or NONE_LABEL
+        known_region = stage_place(current)[0]
+        if known_region and known_region != region:
+            if var.get() != NONE_LABEL:
+                var.set(NONE_LABEL)
+                st["last"] = NONE_LABEL
+                owner = get_owner()
+                if isinstance(owner, dict) and normalize(owner.get("story_stage")):
+                    store(owner, "", {"brief": "", "visual": "", "key": ""})
+                    persist()
+            current = NONE_LABEL
+        elif normalize(current) and not known_region and current not in names:
+            names = names + [current]
+        combo["values"] = names
+        if (var.get() or NONE_LABEL) not in names:
+            var.set(NONE_LABEL)
+            st["last"] = NONE_LABEL
+
     def sync() -> None:
         owner = get_owner() or {}
         var.set(normalize(owner.get("story_stage")) or NONE_LABEL)
         st["last"] = var.get()
+        refresh_for_place()
 
     def _place():
         try:
@@ -429,5 +482,7 @@ def build_controls(parent, *, get_owner, get_topic, persist, set_place=None, get
     combo.bind("<<ComboboxSelected>>", commit)
     combo.bind("<Return>", commit)
     combo.bind("<FocusOut>", commit)
+    combo.configure(postcommand=refresh_for_place)
+    combo.refresh_for_place = refresh_for_place
     sync()
     return combo, sync
