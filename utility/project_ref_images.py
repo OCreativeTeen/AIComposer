@@ -236,6 +236,36 @@ def select_ref_image(scene: dict, path: str, *, source: str = "picked") -> list:
     return refs
 
 
+def shown_clip_image(scene) -> str:
+    """这一场现在显示的图：clip_image 还在就用它，否则用 ref_images 里第一张还在的图。"""
+    if not isinstance(scene, dict):
+        return ""
+    path = str(scene.get("clip_image") or "").strip()
+    if path and os.path.isfile(path):
+        return os.path.abspath(path)
+    for entry in ref_entries(scene):
+        found = entry_path(entry)
+        if found and os.path.isfile(found):
+            return os.path.abspath(found)
+    return ""
+
+
+def cascade_clip_paths(paths: list, downward: bool) -> list:
+    """从当前场到本集结束这一串图怎么挪。
+
+    页面顺延（downward）：下一场用当前场的图，再下一场用原来下一场的图，一直到本集最后一场。
+    最后一场原来的图不要了。当前场自己不动。
+
+    页面上行：当前场用下一场的图盖掉，下一场用再下一场的图盖掉，直到本集结束。最后一场保持不动。
+    """
+    paths = list(paths)
+    if len(paths) < 2:
+        return paths
+    if downward:
+        return [paths[0], *paths[:-1]]
+    return [*paths[1:], paths[-1]]
+
+
 def _folder_images(folder: str) -> list:
     """folder 里的图：编号页图按编号，<场>_<k> 按场和序号。别的图（封面等）不算。"""
     if not folder or not os.path.isdir(folder):

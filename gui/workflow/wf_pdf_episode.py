@@ -968,6 +968,73 @@ class PdfEpisodeMixin:
         assign_btn = ttk.Button(bar, text="当前页 → 当前场景", command=_assign_current)
         assign_btn.pack(side=tk.LEFT, padx=(0, 6))
 
+        def _shift_clip_images(downward: bool):
+            """页面顺延 / 页面上行：只动当前场到本集结束的 clip 图。"""
+            from utility.project_ref_images import cascade_clip_paths, shown_clip_image
+
+            indices = self.workflow.group_scene_indices(group_name)
+            cur = self.current_scene_index
+            if cur not in indices and isinstance(focus_scene, dict):
+                for i, sc in enumerate(self.workflow.scenes or []):
+                    if sc is focus_scene:
+                        cur = i
+                        break
+            title = "页面顺延" if downward else "页面上行"
+            if cur not in indices:
+                messagebox.showwarning(title, "当前场景不在这一集。", parent=dlg)
+                return
+            tail = indices[indices.index(cur):]
+            if len(tail) < 2:
+                messagebox.showwarning(title, "当前场景已经是本集最后一场。", parent=dlg)
+                return
+            scenes = [self.workflow.scenes[i] for i in tail]
+            paths = [shown_clip_image(sc) for sc in scenes]
+            start_pos = indices.index(cur) + 1
+            needed = range(len(paths) - 1) if downward else range(1, len(paths))
+            missing = [start_pos + k for k in needed if not paths[k]]
+            if missing:
+                where = "、".join(f"第 {n} 场" for n in missing)
+                messagebox.showwarning(title, f"本集{where}没有图片，没有改。", parent=dlg)
+                return
+            new_paths = cascade_clip_paths(paths, downward)
+            if downward:
+                ask = (
+                    f"从本集第 {start_pos + 1} 场起，每一场改用上一场的图片，直到本集结束。\n"
+                    "最后一场原来的图片会被盖掉。当前这场不动。"
+                )
+            else:
+                ask = (
+                    f"从本集第 {start_pos} 场起，用下一场的图片盖掉这一场，"
+                    f"再用下下场的图片盖掉下一场，直到本集结束。\n"
+                    "本集最后一场的图片保持不动。"
+                )
+            if not messagebox.askyesno(title, ask, parent=dlg):
+                return
+            changed = []
+            try:
+                for scene, old, new in zip(scenes, paths, new_paths):
+                    if not new or os.path.normcase(new) == os.path.normcase(old or ""):
+                        continue
+                    self.workflow.select_scene_ref_image(scene, new)
+                    changed.append(scene)
+                self.workflow.save_scenes_to_json()
+                self.display_image_on_canvas_for_track("clip_image")
+                _show_page()
+            except Exception as exc:  # noqa: BLE001
+                messagebox.showerror(title, f"没有改成：{exc}", parent=dlg)
+                return
+            msg = f"{title}：改了 {len(changed)} 场的图片（{self.workflow.episode_label(group_name)}）。"
+            if self.workflow.scene_source_is_video():
+                show_auto_close_popup(self.root, title, msg + "\n视频来源：clip 仍是原视频那一段。")
+                return
+            if changed:
+                self.root.after(50, lambda sc=list(changed), m=msg: self._offer_still_videos_after_pdf(sc, m))
+            else:
+                show_auto_close_popup(self.root, title, msg)
+
+        ttk.Button(bar, text="页面顺延", command=lambda: _shift_clip_images(True)).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(bar, text="页面上行", command=lambda: _shift_clip_images(False)).pack(side=tk.LEFT, padx=(0, 6))
+
         def _sync_buttons():
             st = state["staging"]
             can_open = bool(st and st.get("pdf") and os.path.isfile(st["pdf"]))
