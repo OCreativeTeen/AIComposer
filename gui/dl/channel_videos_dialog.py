@@ -1297,14 +1297,14 @@ class ChannelVideosDialogImpl:
                 if scene_style is None and vd.get("scene_style") is not None:
                     scene_style = vd.get("scene_style")
                 lang = (language or getattr(self, "language", None) or "tw").strip() or "tw"
-                # t436u: 建项目前整理场景（Strata 改写视觉、讲话超过 115 字的场拆开、分镜视觉连贯、写 shot）。
+                # 建项目前 Strata 改写每一场的视觉。再长也不在这里切开；切开在魔法工作流「音频转录拆分」。
                 # Strata 出错或取消 → 照原来的场景建项目。
                 try:
                     from gui.dl.scene_prep_runner import run_scene_prep_modal, scene_list_of
 
                     _sc_list = scene_list_of(scene_content)
                     if _sc_list:
-                        _prepped, _msg = run_scene_prep_modal(parent, _sc_list, vd, lang, title="建项目前整理场景")
+                        _prepped, _msg = run_scene_prep_modal(parent, _sc_list, vd, lang, title="建项目前整理场景", split=False)
                         print(f"整理场景：{_msg}")
                         if _prepped:
                             scene_content = _prepped

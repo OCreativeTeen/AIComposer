@@ -11,6 +11,7 @@
 5. 每一场写分镜 ``shot``：没拆的 "1-1"；拆成 3 段是 "1-3"、"2-3"、"3-3"。
 
 Strata 出错或用户取消：抛 PrepFailed / PrepCancelled，调用方照原来的场景建项目。输入的场景不会被改动。
+建项目传入 split=False：只改写每一场的视觉，再长也不切开。切开留到魔法工作流「音频转录拆分」。
 """
 from __future__ import annotations
 
@@ -139,6 +140,13 @@ def split_speaking_text(speaking: str, max_units: int = MAX_UNITS) -> list:
     return [_pieces_text(pieces[a:b]) for a, b in groups]
 
 
+def _speech_field(scene: dict) -> tuple[str, str]:
+    """讲话在 speak_action；旧数据写在 speaking。返回 (字段名, 文字)。"""
+    if str(scene.get("speak_action") or "").strip():
+        return "speak_action", str(scene.get("speak_action") or "")
+    return "speaking", str(scene.get("speaking") or "")
+
+
 def _num(value):
     try:
         return float(value)
@@ -149,7 +157,8 @@ def _num(value):
 def split_scene_by_text(scene: dict, max_units: int = MAX_UNITS) -> list:
     """没有文字稿时间时拆一场：按讲话拆成几段（深拷贝原场，只改 speaking）。
     原场有 start 和 end 就按字数比例分时间；只有 start 的只留给第一段。没超返回 [scene]。"""
-    texts = split_speaking_text(scene.get("speak_action") or "", max_units)
+    field, speech = _speech_field(scene)
+    texts = split_speaking_text(speech, max_units)
     if len(texts) < 2:
         return [scene]
     st, en = _num(scene.get("start")), _num(scene.get("end"))
@@ -158,7 +167,7 @@ def split_scene_by_text(scene: dict, max_units: int = MAX_UNITS) -> list:
     parts = []
     for j, text in enumerate(texts):
         part = copy.deepcopy(scene)
-        part["speak_action"] = text
+        part[field] = text
         part.pop("speaking_timing", None)
         if st is not None and en is not None and en > st:
             a = st + (en - st) * done / total
@@ -203,7 +212,7 @@ def split_scenes(scenes: list, transcript_text: str = "", *, max_units: int = MA
         while pos < len(scenes or []) and scenes[pos] is not s:
             pos += 1
         orig = pos if pos < len(scenes or []) else None
-        if isinstance(s, dict) and speaking_units(s.get("speak_action") or "") > max_units:
+        if isinstance(s, dict) and speaking_units(_speech_field(s)[1]) > max_units:
             parts = split_scene_by_text(s, max_units)
             if len(parts) > 1:
                 groups.append((orig, parts))
@@ -270,7 +279,7 @@ def remix_scene(scene: dict, *, strata=_Strata, language_label: str = "", conver
         log(f"整理场景：{label} 没有视觉文字，跳过")
         return False
     actor = str(scene.get("actor") or "")
-    speaking = str(scene.get("speak_action") or "")
+    speaking = _speech_field(scene)[1]
     image = _first_image(scene)
     new_actor = None
     if image:
@@ -299,7 +308,7 @@ def remix_group(parts: list, parent_visual: str, *, strata=_Strata, language_lab
     if not (parent_visual or "").strip():
         return False
     first = parts[0]
-    vis = strata.remix_group(parent_visual, [p.get("speak_action") or "" for p in parts],
+    vis = strata.remix_group(parent_visual, [_speech_field(p)[1] for p in parts],
                              names=scene_names(first.get("actor") or ""), language_label=language_label,
                              image_path=_first_image(first))
     vis = [conv(v or "") for v in (vis or [])]
@@ -360,8 +369,11 @@ def _set_shots(final: list, groups: list) -> None:
 def prepare_scenes(scenes: list, *, transcript_text: str = "", source_kind: str = "", source_path: str = "",
                    language_label: str = "", convert=None, strata=_Strata, frame_picker=None,
                    max_units: int = MAX_UNITS, max_seconds: float = MAX_SECONDS,
-                   progress=None, cancel=None, log=print) -> tuple:
-    """整理场景，返回 (新的场景列表, 报告)。不改输入。Strata 出错抛 PrepFailed，取消抛 PrepCancelled。"""
+                   split: bool = True, progress=None, cancel=None, log=print) -> tuple:
+    """整理场景，返回 (新的场景列表, 报告)。不改输入。Strata 出错抛 PrepFailed，取消抛 PrepCancelled。
+
+    split=False：每一场仍请 Strata 改写视觉，但不按字数或秒数切开。
+    """
     work = copy.deepcopy([s for s in (scenes or []) if isinstance(s, dict)])
     report = {"remixed": 0, "kept": 0, "split": 0, "added": 0, "group_remixed": 0, "frames": 0}
 
@@ -385,29 +397,32 @@ def prepare_scenes(scenes: list, *, transcript_text: str = "", source_kind: str 
         except Exception as exc:  # noqa: BLE001
             raise PrepFailed(f"第{i}场 Strata 改写视觉失败：{exc}") from exc
         report["remixed" if ok else "kept"] += 1
-    _check()
-    _say("按讲话长度拆分")
-    final, groups = split_scenes(work, transcript_text, max_units=max_units, max_seconds=max_seconds)
-    report["split"] = len(groups)
-    report["added"] = len(final) - len(work)
-    for g, (idx, parts) in enumerate(groups, 1):
+    if split:
         _check()
-        _say(f"分镜视觉连贯 {g}/{len(groups)}")
-        parent = work[idx] if idx is not None and 0 <= idx < len(work) else parts[0]
-        label = f"第{(idx or 0) + 1}场"
-        try:
-            if remix_group(parts, str(parent.get("visual") or ""), strata=strata, language_label=language_label,
-                           convert=convert, log=log, label=label):
-                report["group_remixed"] += 1
-        except (PrepCancelled, PrepFailed):
-            raise
-        except Exception as exc:  # noqa: BLE001
-            raise PrepFailed(f"{label} Strata 分镜改写失败：{exc}") from exc
-        if str(source_kind or "").strip().lower() == "video":
+        _say("按讲话长度拆分")
+        final, groups = split_scenes(work, transcript_text, max_units=max_units, max_seconds=max_seconds)
+        report["split"] = len(groups)
+        report["added"] = len(final) - len(work)
+        for g, (idx, parts) in enumerate(groups, 1):
+            _check()
+            _say(f"分镜视觉连贯 {g}/{len(groups)}")
+            parent = work[idx] if idx is not None and 0 <= idx < len(work) else parts[0]
+            label = f"第{(idx or 0) + 1}场"
             try:
-                report["frames"] += attach_part_frames(parts, source_path, picker=frame_picker, log=log)
+                if remix_group(parts, str(parent.get("visual") or ""), strata=strata, language_label=language_label,
+                               convert=convert, log=log, label=label):
+                    report["group_remixed"] += 1
+            except (PrepCancelled, PrepFailed):
+                raise
             except Exception as exc:  # noqa: BLE001
-                log(f"⚠️ 整理场景：{label} 拆开的几段没取到画面：{exc}")
+                raise PrepFailed(f"{label} Strata 分镜改写失败：{exc}") from exc
+            if str(source_kind or "").strip().lower() == "video":
+                try:
+                    report["frames"] += attach_part_frames(parts, source_path, picker=frame_picker, log=log)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"⚠️ 整理场景：{label} 拆开的几段没取到画面：{exc}")
+    else:
+        final, groups = work, []
     _set_shots(final, groups)
     try:  # 拆开以后人物编号再对一次（只重排 / 补位，不删内容）
         from utility.speaker_ids import align_story_speakers

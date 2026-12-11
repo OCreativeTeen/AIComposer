@@ -128,6 +128,13 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual([c[0] for c in fake.calls], ["full", "text", "group"])
         self.assertEqual((rep["remixed"], rep["split"], rep["added"], rep["group_remixed"]), (2, 1, 1, 1))
 
+    def test_without_split_keeps_every_scene(self):
+        out, rep = sp.prepare_scenes(self._scenes(), strata=FakeStrata(), split=False, log=lambda *_: None)
+        self.assertEqual(len(out), 2)
+        self.assertEqual(rep["split"], 0)
+        self.assertEqual(rep["added"], 0)
+        self.assertEqual([s["shot"] for s in out], ["1-1", "1-1"])
+
     def test_bad_group_keeps_parent_visual(self):
         out, rep = sp.prepare_scenes(self._scenes(), strata=FakeStrata(group=["只有一段"]), log=lambda *_: None)
         self.assertEqual(out[1]["visual"], out[2]["visual"])
@@ -195,6 +202,8 @@ class WiringTest(unittest.TestCase):
         self.assertIn('text="整理场景"', ed)
         prep = (ROOT / "utility" / "scene_prep.py").read_text(encoding="utf-8")
         self.assertIn("split_long_transcript_scenes(", prep)
+        self.assertIn("split=False", dlg)
+        self.assertIn('title="建项目前整理场景", split=False', dlg)
 
 
 if __name__ == "__main__":

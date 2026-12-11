@@ -40,7 +40,7 @@ def prep_inputs(video_detail: dict) -> dict:
 
 
 def run_scene_prep(scenes: list, video_detail: dict, language: str = "tw", *, progress=None, cancel=None,
-                   log=print) -> tuple:
+                   log=print, split: bool = True) -> tuple:
     """不带界面：返回 (新的场景列表 或 None, 说明)。"""
     import config
     from utility import scene_prep
@@ -58,6 +58,7 @@ def run_scene_prep(scenes: list, video_detail: dict, language: str = "tw", *, pr
             progress=progress,
             cancel=cancel,
             log=log,
+            split=split,
         )
     except scene_prep.PrepCancelled:
         return None, "整理场景取消了，用原来的场景"
@@ -69,7 +70,7 @@ def run_scene_prep(scenes: list, video_detail: dict, language: str = "tw", *, pr
 
 
 def run_scene_prep_modal(parent, scenes: list, video_detail: dict, language: str = "tw",
-                         title: str = "整理场景") -> tuple:
+                         title: str = "整理场景", split: bool = True) -> tuple:
     """带进度窗口（可取消）跑整理，等它跑完。返回 (新的场景列表 或 None, 说明)。"""
     import tkinter as tk
     import tkinter.ttk as ttk
@@ -84,6 +85,7 @@ def run_scene_prep_modal(parent, scenes: list, video_detail: dict, language: str
                 scenes, video_detail, language,
                 progress=lambda m: holder.__setitem__("status", m),
                 cancel=lambda: holder["cancel"],
+                split=split,
             )
         finally:
             holder["done"] = True
@@ -94,7 +96,8 @@ def run_scene_prep_modal(parent, scenes: list, video_detail: dict, language: str
     dlg.resizable(False, False)
     frm = ttk.Frame(dlg, padding=14)
     frm.pack(fill=tk.BOTH, expand=True)
-    ttk.Label(frm, text=f"Strata 正在整理 {len(scenes)} 个场景：改写视觉、拆长讲话、分镜视觉连贯。\n"
+    doing = "改写视觉、拆长讲话、分镜视觉连贯" if split else "改写视觉。长场在这一步不切开"
+    ttk.Label(frm, text=f"Strata 正在整理 {len(scenes)} 个场景：{doing}。\n"
                         "取消 = 用原来的场景。").pack(anchor=tk.W)
     status = tk.StringVar(value=holder["status"])
     ttk.Label(frm, textvariable=status, width=48).pack(anchor=tk.W, pady=(8, 8))
