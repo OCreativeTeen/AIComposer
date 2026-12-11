@@ -33,8 +33,15 @@ def _canonical(row):
 
 
 def is_extra_project_row(row):
-    """Copied list row that only keeps an older project. The story list does not show it."""
+    """Copied list row that only keeps an older project. The story list does not show it.
+
+    Only ids made by ``preserved_project_row`` (``story_...``) count. A story copied from a
+    template keeps the template's ``story_id`` and its own ``s...`` id; it has its own scenes
+    and must stay its own row. Folding it into the template drops those scenes.
+    """
     if not isinstance(row, dict) or _canonical(row):
+        return False
+    if not str(row.get("id") or "").startswith("story_"):
         return False
     sid = str(row.get("story_id") or "").strip()
     return bool(sid) and bool((row.get("project_profile") or {}).get("pid"))

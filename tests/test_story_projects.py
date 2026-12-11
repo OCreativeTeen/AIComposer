@@ -122,3 +122,18 @@ class StoryProjectTest(unittest.TestCase):
         self.assertEqual(opened["project_profile"]["pid"], "p2")
         self.assertEqual(opened["scene_source_range"]["start"], 16)
         self.assertFalse(fold_extra_project_rows(rows))
+
+    def test_template_copy_keeps_its_own_scenes(self):
+        template = {"id": "faith-default", "story_id": "faith-default", "title": "模板"}
+        story = {
+            "id": "s202612091756476822",
+            "story_id": "faith-default",
+            "title": "囤積智慧",
+            "scene_content": [{"caption": "第1集", "visual": "蘑菇村"}],
+            "project_profile": {"pid": "pnew", "video_title": "囤积智慧的困境与出路"},
+        }
+        rows = [template, story]
+        self.assertFalse(is_extra_project_row(story))
+        self.assertFalse(fold_extra_project_rows(rows))
+        self.assertEqual([row["id"] for row in rows], ["faith-default", "s202612091756476822"])
+        self.assertEqual(rows[1]["scene_content"][0]["caption"], "第1集")
