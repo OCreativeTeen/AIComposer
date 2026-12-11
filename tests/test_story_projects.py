@@ -137,3 +137,29 @@ class StoryProjectTest(unittest.TestCase):
         self.assertFalse(fold_extra_project_rows(rows))
         self.assertEqual([row["id"] for row in rows], ["faith-default", "s202612091756476822"])
         self.assertEqual(rows[1]["scene_content"][0]["caption"], "第1集")
+
+    def test_project_save_keeps_story_scenes_and_records_project_path(self):
+        from project_manager import sync_channel_list_item_from_full_config
+
+        story = {
+            "id": "s1",
+            "story_id": "s1",
+            "title": "原稿",
+            "scene_content": [{"caption": "原来的一场", "visual": "村口"}],
+            "projects": [{"pid": "p-old", "channel": "counseling", "video_title": "上一个"}],
+        }
+        sync_channel_list_item_from_full_config(story, {
+            "pid": "p-new",
+            "channel": "counseling",
+            "video_title": "这个项目",
+            "scene_content": [{"caption": "拆开以后", "visual": "不该写回故事", "clip": "x.mp4"}],
+            "analyzed_content": "分析还在",
+        })
+        self.assertEqual(story["scene_content"][0]["caption"], "原来的一场")
+        self.assertNotIn("clip", story["scene_content"][0])
+        self.assertEqual(story["analyzed_content"], "分析还在")
+        self.assertEqual(story["project_profile"]["pid"], "p-new")
+        new_path = story["project_profile"]["project_path"].replace("/", "\\")
+        old_path = story["projects"][0]["project_path"].replace("/", "\\")
+        self.assertTrue(new_path.endswith("counseling\\project\\p-new"), new_path)
+        self.assertTrue(old_path.endswith("counseling\\project\\p-old"), old_path)

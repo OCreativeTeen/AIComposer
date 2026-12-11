@@ -95,8 +95,8 @@ class SubmitRecordTest(unittest.TestCase):
     def test_on_go_records_flag(self):
         i = DLG.index('scenes[0]["video_speech_speed"] = {')
         block = DLG[i:i + 500]
-        self.assertIn("config_prompt.NO_SPEECH_RECORD_KEY: config_prompt.video_no_speech_mode(story_on, use_sp, _amode)",
-                      block)
+        self.assertIn("config_prompt.video_dub_scene_audio(_kind, _clip_audio_seconds > 0)", block)
+        self.assertIn('False if _kind == "speak"', block)
         # 记录在 _amode 被讲话当故事内容压成 none 之后
         self.assertLess(DLG.index('_amode = "none"', DLG.index("def on_go(")), i)
 

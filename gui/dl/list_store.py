@@ -102,6 +102,7 @@ def _normalize_channel_list_item_for_storage(item: dict, channel_path: str = "")
     prof = item.get(project_manager.PROJECT_PROFILE_KEY)
     if isinstance(prof, dict):
         item[project_manager.PROJECT_PROFILE_KEY] = project_manager.profile_for_list_storage(copy.deepcopy(prof))
+    project_manager.attach_story_project_paths(item)
     _sync_project_video_title_on_list_row(item)
     project_manager.sync_list_item_id_and_profile_pid(item)
 
@@ -257,7 +258,6 @@ def _apply_project_config_to_list_row(
     project_manager.mirror_story_look(row, selected_config)
     for k in (
         "analyzed_content",
-        "scene_content",
         "topic_category",
         "topic_subtype",
         "tags",
@@ -265,6 +265,8 @@ def _apply_project_config_to_list_row(
     ):
         if k in selected_config and selected_config.get(k) is not None:
             row[k] = copy.deepcopy(selected_config[k])
+    # scene_content 留在故事上，不换成建项目时整理过的那一份。项目自己的场景在 scenes.json。
+    project_manager.attach_story_project_paths(row)
     row.pop("project_id", None)
     row.pop("project_pid", None)
     row.pop("pid", None)

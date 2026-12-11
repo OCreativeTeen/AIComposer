@@ -231,7 +231,9 @@ class PromptFlowsMixin:
             try:
                 start, end = default_video_range(path)
                 _spd = spd
-                if not no_speech and _spd >= 0.999 and config_prompt.recorded_stretch_target(scene, path):
+                if not no_speech and _spd >= 0.999 and (
+                        config_prompt.recorded_stretch_target(scene, path)
+                        or config_prompt.recorded_fit_target(scene, path)):
                     # t493u: Grok / Gemini 固定长度比讲话短：按导入区间长度放慢拉到讲话长度（最多 2 倍）
                     _spd, why = config_prompt.import_speed_for_video(scene, path, max(0.0, float(end) - float(start)))
                     if why:
@@ -330,6 +332,93 @@ class PromptFlowsMixin:
         except Exception as exc:  # noqa: BLE001
             print(f"⚠️ 分节后保存 / 刷新失败：{exc}")
         return tok
+
+    def _split_story_scenes(self, scene, parts, bounds=None):
+        """表演故事 · 分节：按 story 把当前场拆成连续几场并保存。一段时只写 story，不插新场。"""
+        from project_manager import refresh_scene_media
+        from utility import video_segments as vs
+
+        wf = self.workflow
+        scenes = getattr(wf, "scenes", None) if wf else None
+        if not isinstance(scenes, list) or not isinstance(scene, dict):
+            return []
+        try:
+            self.update_current_scene()
+        except Exception:  # noqa: BLE001
+            pass
+        ap = wf.ffmpeg_audio_processor
+
+        def cut_audio(path, start, length):
+            return ap.audio_cut_fade(path, float(start), float(length), 0, 0)
+
+        def store(sc, key, ext, path):
+            refresh_scene_media(sc, key, ext, path)
+
+        made = vs.split_story_scenes(
+            scenes, scene, parts, bounds=bounds, cut_audio=cut_audio,
+            audio_seconds=lambda p: ap.get_duration(p), store_media=store,
+        )
+        token = vs.pop_story_undo(scene)
+        if token and len(made) > 1:
+            box = getattr(self, "_story_split_undos", None)
+            if not isinstance(box, dict):
+                box = {}
+                self._story_split_undos = box
+            box[scene.get("id")] = token
+        if not made:
+            return []
+        try:
+            wf.touch_episode_media(wf.scene_group(scene))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            wf.save_scenes_to_json()
+            refresh_now = getattr(self, "_refresh_gui_scenes_impl", None)
+            (refresh_now if callable(refresh_now) else self.refresh_gui_scenes)()
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 表演故事拆场后保存 / 刷新失败：{exc}")
+        return made
+
+    def _undo_story_split(self, scene) -> bool:
+        """这一原场有一节没生成成：拆开的场去掉，视频和音频退回拆之前。"""
+        from utility.video_segments import pop_story_undo, undo_story_split
+
+        if not isinstance(scene, dict):
+            return False
+        box = getattr(self, "_story_split_undos", None)
+        token = box.pop(scene.get("id"), None) if isinstance(box, dict) else None
+        if token is None:
+            token = pop_story_undo(scene)
+        wf = self.workflow
+        scenes = getattr(wf, "scenes", None) if wf else None
+        if not token or not isinstance(scenes, list) or not undo_story_split(scenes, token):
+            return False
+        for i, sc in enumerate(scenes):
+            if sc is token.get("scene") or (isinstance(sc, dict) and sc.get("id") == scene.get("id")):
+                self.current_scene_index = i
+                break
+        try:
+            wf.save_scenes_to_json()
+            refresh_now = getattr(self, "_refresh_gui_scenes_impl", None)
+            (refresh_now if callable(refresh_now) else self.refresh_gui_scenes)()
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 表演故事退回后保存 / 刷新失败：{exc}")
+        print("↩️ 表演故事：有一节没做成，已退回拆开之前的这一场，原来的视频和音频都还在")
+        return True
+
+    def _forget_story_split(self, scene) -> None:
+        """整组都做成了：不再退回。"""
+        box = getattr(self, "_story_split_undos", None)
+        if isinstance(box, dict) and isinstance(scene, dict):
+            box.pop(scene.get("id"), None)
+
+    def _story_group(self, scene):
+        """这一原场拆出来的连续几节（含它自己）。还没拆就只有它。"""
+        from utility.video_segments import story_group_of
+
+        wf = self.workflow
+        scenes = getattr(wf, "scenes", None) if wf else None
+        return story_group_of(scenes if isinstance(scenes, list) else [], scene)
 
     def _undo_video_segment(self, token) -> None:
         from utility import video_segments as vs
@@ -1489,6 +1578,11 @@ class PromptFlowsMixin:
                 # t370u: 生场视频动态分节（<Ns> / <s>）
                 "segments": self._video_segment_count,
                 "split": self._split_video_segment,
+                "split_story": self._split_story_scenes,
+                "story_group": self._story_group,
+                "unsplit_story": self._undo_story_split,
+                "keep_story": self._forget_story_split,
+                "sync": lambda: self.update_current_scene(),
                 "unsplit": self._undo_video_segment,
                 "chain": self._chain_video_segment,
                 # t190u: MiniMax 双机全集：工人线程里直接生成（不开手动窗口），key = minimax_5070ti / minimax_5060

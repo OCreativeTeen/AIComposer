@@ -1282,9 +1282,12 @@ PROJECT_PROFILE_STORAGE_KEYS = frozenset({
     "slide_prompt",
     "picture_prompt",
     "video_prompt",
+    "project_path",
 })
 
-# 列表行外层字段（不落进 project_profile，由 sync_channel_list_item_from_full_config 写入/同步）
+# 列表行外层字段（不落进 project_profile，由 sync_channel_list_item_from_full_config 写入/同步）。
+# scene_content 是故事窗的原稿：项目创建时读一次，写成该项目的 scenes.json。
+# 之后魔法工作流只改 scenes.json，保存项目配置时不再把场景写回故事。
 LIST_ITEM_TOP_PROJECT_KEYS = (
     "analyzed_content",
     "scene_content",
@@ -1403,6 +1406,31 @@ def migrate_legacy_project_channel_prompt(cfg: dict) -> dict:
     return cp
 
 
+def attach_project_path(profile: dict) -> dict:
+    """在项目资料上记下目录。不创建目录。没有 pid 就不写。"""
+    if not isinstance(profile, dict):
+        return profile
+    pid_text = str(profile.get("pid") or "").strip()
+    if not pid_text:
+        profile.pop("project_path", None)
+        return profile
+    channel = str(profile.get("channel") or "").strip() or None
+    profile["project_path"] = config.resolve_project_dir(pid_text, channel, create=False)
+    return profile
+
+
+def attach_story_project_paths(row: dict) -> None:
+    """当前项目和以前的项目都记下目录。"""
+    if not isinstance(row, dict):
+        return
+    prof = row.get(PROJECT_PROFILE_KEY)
+    if isinstance(prof, dict):
+        attach_project_path(prof)
+    for item in row.get("projects") or []:
+        if isinstance(item, dict):
+            attach_project_path(item)
+
+
 def profile_for_list_storage(cfg: dict) -> dict:
     """列表项内 ``project_profile`` 仅存白名单字段（含 topic_category / topic_subtype；不含 RAW / soul）。"""
     base = export_profile_for_storage(cfg or {})
@@ -1417,7 +1445,7 @@ def profile_for_list_storage(cfg: dict) -> dict:
         except (TypeError, ValueError):
             continue
         out[k] = copy.deepcopy(v)
-    return out
+    return attach_project_path(out)
 
 
 def resolve_soul_for_config(cfg: dict) -> str:
@@ -1456,8 +1484,12 @@ def sync_channel_list_item_from_full_config(item: dict, full_cfg_clean: dict) ->
     item.pop("video_title", None)
     fc = full_cfg_clean or {}
     for k in LIST_ITEM_TOP_PROJECT_KEYS:
+        # 故事原稿只由故事窗写入。项目配置里的 scene_content 是建项目时的那一份，不能盖掉后来的原稿。
+        if k == "scene_content":
+            continue
         if k in fc:
             item[k] = copy.deepcopy(fc[k])
+    attach_story_project_paths(item)
     file_pid = str((full_cfg_clean or {}).get("pid") or "").strip()
     if file_pid and not list_json_row_id(item):
         item["id"] = file_pid

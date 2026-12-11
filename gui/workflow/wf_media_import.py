@@ -952,7 +952,8 @@ class MediaImportMixin:
         import config_prompt
 
         scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
-        if not config_prompt.recorded_stretch_target(scene, path):
+        if not (config_prompt.recorded_stretch_target(scene, path)
+                or config_prompt.recorded_fit_target(scene, path)):
             return config_prompt.recorded_speech_speed(scene, path)
         try:  # t494u: 和导入窗口刚打开时的区间一样（终点吸到最后一帧起点），输出 = 区间 / 速度 ≈ 讲话长度
             from gui.mp4_pick_preview_dialog import default_video_range

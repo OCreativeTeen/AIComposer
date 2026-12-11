@@ -451,6 +451,7 @@ class ConfigMixin:
         scene_text_fields = [
             self.scene_speaking,
             self.scene_visual,
+            self.scene_story,
             self.scene_caption,
         ]
         for field in scene_text_fields:

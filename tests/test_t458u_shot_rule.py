@@ -53,8 +53,9 @@ class ShotRuleChoiceTest(unittest.TestCase):
 
     def test_evolve_page_or_dissolve_named_in_rule_1(self):
         cp = self.cp
-        self.assertIn("turns like book pages", cp.video_first_line("still", "to_style_page"))
-        self.assertIn("several soft dissolves", cp.video_first_line("still", "to_style_dissolve"))
+        self.assertIn("returns to picture 1's original style", cp.video_first_line("still", "to_style_return"))
+        self.assertIn("returns to picture 1's original style", cp.video_first_line("still", "to_style_page"))
+        self.assertIn("returns to picture 1's original style", cp.video_first_line("still", "to_style_dissolve"))
         self.assertEqual(cp.video_first_line("still", "to_style"), cp.video_first_line("still"))
 
     def test_builders_use_the_choice(self):
@@ -135,7 +136,7 @@ class ShotRuleChoiceTest(unittest.TestCase):
         src = Path(ROOT, "gui/video_prompt_dialog.py").read_text(encoding="utf-8")
         self.assertEqual(src.count("ensure_video_no_subtitle_first_line(") , src.count("**_shot_kw)") )
         self.assertIn("_shot_kw = dict(cut=selected(cut_var),", src)
-        self.assertEqual(src.count("**_shot_kw)"), 3)
+        self.assertEqual(src.count("**_shot_kw)"), 4)
 
 
 if __name__ == "__main__":

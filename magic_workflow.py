@@ -2691,6 +2691,7 @@ class MagicWorkflow(EpisodeOpsMixin):
 
 
     def save_scenes_to_json(self):
+        # 只写这个项目的 scenes.json。故事 list_by_topic 里的 scene_content 是原稿，不在这里改。
         # config.clear_temp_files()
         try:
             # 在保存之前规范化可能包含JSON字符串的字段

@@ -178,12 +178,13 @@ class DialogWiringTest(unittest.TestCase):
         self.assertIn('"last_frame_enhance": enhance_var.get()', dlg)  # 记在项目 video_prompt
         self.assertIn('normalize_last_frame_enhance(_sv.get("last_frame_enhance"))', dlg)
         self.assertIn("enhance=_enh, account=_enh_account", dlg)
-        # 放在 MiniMax 工作流后面、场景音频前面
         i_h3 = dlg.index('text="MiniMax 工作流"')
         i_enh = dlg.index('text="尾帧增强"')
-        i_audio = dlg.index('text="场景音频"')
+        i_kind = dlg.index('text="视频类型"')
+        i_text = dlg.index('text="说明文字"')
         self.assertLess(i_h3, i_enh)
-        self.assertLess(i_enh, i_audio)
+        self.assertLess(i_kind, i_text)
+        self.assertNotIn('text="场景音频"', dlg)
         self.assertNotIn("末帧用 MOSS 提高分辨率", dlg)
         self.assertIn("compact=True", dlg)
 

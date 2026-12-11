@@ -76,12 +76,9 @@ class DialogWiringTest(unittest.TestCase):
 
     def test_on_go_uses_fixed_length(self):
         go = DLG.split("    def on_go(", 1)[1].split("\n    def ", 1)[0]
-        i = go.index("_dur = selected(duration_var)")
-        j = go.index('if _dur == "auto":')
-        head = go[i:j]
-        self.assertIn("minimax_fixed_length_mode(", head)
-        self.assertIn("_dur = minimax_fixed_length(selected(mm_fixed_var))", head)
+        self.assertIn("minimax_named_seconds", go)
         self.assertIn("_secs = float(_sdp.minimax_submit_seconds(_dur))", go)
+        self.assertIn('video_kind', go)
 
     def test_no_segments_without_speech(self):
         seg = DLG.split("    def _seg_count(sc) -> int:", 1)[1].split("\n    def ", 1)[0]
@@ -89,11 +86,11 @@ class DialogWiringTest(unittest.TestCase):
         self.assertLess(seg.index("return 1"), seg.index('episode.get("segments")'))
 
     def test_length_box_switches(self):
-        self.assertIn("mm_fixed_radios = [ttk.Radiobutton(length_box, text=label, value=value, variable=mm_fixed_var)", DLG)
+        self.assertIn('("15s", "15秒"), ("10s", "10秒"), ("5s", "5秒")', DLG)
+        self.assertIn("自动（估算）", DLG)
+        self.assertIn('text="视频类型"', DLG)
         sb = DLG.split("    def _sync_backend(", 1)[1].split("\n    def ", 1)[0]
-        self.assertIn("fixed = minimax_fixed_length_mode(mm, bool(speaking_var.get()), bool(story_var.get()),", sb)
-        self.assertIn("rb.pack(anchor=tk.W, before=auto_info_lbl)", sb)
-        self.assertIn("没有讲话：MiniMax 长度要选（不自动）", sb)
+        self.assertIn("video_kind_var", sb)
         self.assertIn('speaking_var.trace_add("write", _sync_backend)', DLG)
         self.assertIn('story_var.trace_add("write", _sync_backend)', DLG)
 

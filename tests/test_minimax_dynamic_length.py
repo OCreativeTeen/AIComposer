@@ -195,7 +195,7 @@ class MiniMaxDynamicChoiceTest(unittest.TestCase):
         self.assertIn("自动: 10秒", info2)
         self.assertIn("说快", info2)
         dlg = Path(ROOT, "gui/video_prompt_dialog.py").read_text(encoding="utf-8")
-        self.assertIn("自动（范围）", dlg)
+        self.assertIn("自动（估算）", dlg)
         self.assertIn("auto_minimax_dynamic_choice", dlg)
         self.assertIn("minimax_submit_seconds", dlg)
         self.assertNotIn("minimax_snap_seconds(_dur)", dlg)

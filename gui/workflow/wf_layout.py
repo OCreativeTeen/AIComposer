@@ -693,6 +693,7 @@ class LayoutMixin:
             "2 末帧先停 0.72 秒，再用 0.5 秒转场（一共 1.22 秒）\n"
             "2b 各 0.61 秒淡出到黑再淡入（一共 1.22 秒）\n"
             "2w 各 0.61 秒淡出到白再淡入（一共 1.22 秒）\n"
+            "深视频按音频拆开的几节：前面几节是 0，最后一节保持原来的延长。\n"
             "3 末帧先停 1 秒，再用 0.5 秒转场（一共 1.5 秒）\n"
             "3b 各 0.75 秒淡出到黑再淡入（一共 1.5 秒）\n"
             "3w 各 0.75 秒淡出到白再淡入（一共 1.5 秒）",
@@ -728,6 +729,20 @@ class LayoutMixin:
         )
         self.scene_visual.grid(row=row_number, column=1, sticky=tk.EW, padx=5, pady=2)
         self.scene_visual.bind("<Double-3>", self.on_scene_voiceover_image_action_menu)
+        row_number += 1
+
+        _story_lbl = ttk.Label(self.video_edit_frame, text="故事:")
+        _story_lbl.grid(row=row_number, column=0, sticky=tk.NW, pady=2)
+        self.scene_story = scrolledtext.ScrolledText(
+            self.video_edit_frame, width=20, height=4, undo=True, maxundo=0, wrap=tk.WORD
+        )
+        self.scene_story.grid(row=row_number, column=1, sticky=tk.EW, padx=5, pady=2)
+        self._attach_hover_hint(
+            _story_lbl,
+            "story：表演故事时，Strata 从讲话动作里提出来的这一段要演的内容。\n"
+            "人物用动作和背景把这段演出来，不念讲话。\n"
+            "分节以后，每一场这里是它自己的那一段。",
+        )
         row_number += 1
 
         _caption_lbl = ttk.Label(self.video_edit_frame, text="字幕:")

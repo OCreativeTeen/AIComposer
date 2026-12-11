@@ -164,6 +164,9 @@ class SceneDisplayMixin:
         self.scene_visual.delete("1.0", tk.END)
         self.scene_visual.insert("1.0", scene_data.get("visual", ""))
 
+        self.scene_story.delete("1.0", tk.END)
+        self.scene_story.insert("1.0", scene_data.get("story", "") or "")
+
         self.scene_caption.delete("1.0", tk.END)
         self.scene_caption.insert("1.0", scene_data.get("caption", ""))
         if scene_data.pop("narrator", None) is not None:
@@ -202,6 +205,7 @@ class SceneDisplayMixin:
             self.scene_speaking.delete("1.0", tk.END)
             self._set_actor_text("")
             self.scene_visual.delete("1.0", tk.END)
+            self.scene_story.delete("1.0", tk.END)
             self.scene_caption.delete("1.0", tk.END)
             self._scene_form_scene = None
         finally:
@@ -400,6 +404,11 @@ class SceneDisplayMixin:
             "clip_animation": self.clip_animate.get(),
             "narration_animation": self.narration_animation.get()
         })
+        story = self.scene_story.get("1.0", tk.END).strip()
+        if story:
+            scene["story"] = story
+        else:
+            scene.pop("story", None)
         scene.pop("visual_style", None)
         scene.pop("title_font", None)
         scene.pop("narrator", None)

@@ -1304,17 +1304,17 @@ class ChannelVideosDialogImpl:
 
                     _sc_list = scene_list_of(scene_content)
                     if _sc_list:
-                        _prepped, _msg = run_scene_prep_modal(parent, _sc_list, vd, lang, title="建项目前整理场景", split=False)
+                        # 整理只给这个新项目用。故事上的 scene_content 保持打开项目前的原稿。
+                        _for_project = copy.deepcopy(_sc_list)
+                        _prepped, _msg = run_scene_prep_modal(parent, _for_project, vd, lang, title="建项目前整理场景", split=False)
                         print(f"整理场景：{_msg}")
                         if _prepped:
                             scene_content = _prepped
-                            vd["scene_content"] = _prepped
                         else:  # t440u: 没整理也要有 shot
                             from utility.scene_shot import ensure_scene_shots
 
-                            ensure_scene_shots(_sc_list)
-                            scene_content = _sc_list
-                            vd["scene_content"] = _sc_list
+                            ensure_scene_shots(_for_project)
+                            scene_content = _for_project
                         show_auto_close_popup(parent, "整理场景", _msg, duration_ms=2600)
                 except Exception as exc:  # noqa: BLE001
                     print(f"⚠️ 整理场景没有做，用原来的场景：{exc}")

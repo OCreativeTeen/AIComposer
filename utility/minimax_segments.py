@@ -112,11 +112,17 @@ def cut_audio(src: str, start: float, end: float, out: str) -> str:
     return out
 
 
-def trim_video(src: str, seconds: float, out: str) -> str:
-    """裁到正好 round(seconds*24) 帧（24fps 重编码，去掉音轨，最后统一换原声）。"""
+def trim_video(src: str, seconds: float, out: str, *, keep_audio: bool = False) -> str:
+    """裁到正好 round(seconds*24) 帧（24fps 重编码）。对口型去掉音轨，最后统一换原声。
+    表演故事留下模型生成的音效。"""
     frames = max(1, int(round(seconds * FPS)))
-    _run(["-i", src, "-an", "-vf", f"fps={FPS},format=yuv420p", "-frames:v", str(frames),
-          "-c:v", "libx264", "-preset", "medium", "-crf", "16", out])
+    args = ["-i", src, "-vf", f"fps={FPS},format=yuv420p", "-frames:v", str(frames),
+            "-c:v", "libx264", "-preset", "medium", "-crf", "16"]
+    if keep_audio:
+        args += ["-c:a", "aac", "-b:a", "192k"]
+    else:
+        args += ["-an"]
+    _run([*args, out])
     return out
 
 
@@ -125,6 +131,17 @@ def last_frame(src: str, out_png: str) -> str:
     if not os.path.isfile(out_png):
         raise RuntimeError(f"最后一帧没取出来：{src}")
     return out_png
+
+
+def concat_videos(parts: list, out: str) -> str:
+    """接成一条，保留每段自己的声音（表演故事的音效）。"""
+    lst = out + ".txt"
+    with open(lst, "w", encoding="utf-8") as f:
+        for p in parts:
+            f.write("file '" + os.path.abspath(p).replace("\\", "/").replace("'", "'\\''") + "'\n")
+    _run(["-f", "concat", "-safe", "0", "-i", lst, "-c:v", "libx264", "-preset", "medium", "-crf", "16",
+          "-r", str(FPS), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out])
+    return out
 
 
 def concat_with_audio(parts: list, audio_src: str, seconds: float, out: str) -> str:
@@ -207,17 +224,30 @@ def segment_prompt(prompt: str, k: int, m: int, start: float, end: float, keep_l
     return text + "\n\n" + note
 
 
+def story_segment_note(k: int, m: int, start: float, end: float) -> str:
+    """表演故事的一节：不说话，音效，接上一节的末帧。"""
+    note = (f"Segment {k} of {m}: this shot covers seconds {start:.1f}-{end:.1f} of one continuous performance. "
+            "Nobody speaks. Mouths stay closed. Sound is foley and the ambience of the place only, no music and no voice.")
+    if k > 1:
+        note += (" Continues directly from the previous shot: same people, same place, same clothing, same light. "
+                 "Picture 1 is the repaired last frame of the previous shot.")
+    return note
+
+
 def run_segmented(*, gen_one, image_path, prompt, audio_path, audio_seconds, dest_dir, base_name,
                   last_image_path=None, status=None, retry_same=1, is_unreachable=None, timeline=None,
-                  seg_max=None) -> str:
+                  seg_max=None, attach_audio: bool = True, repair_frame=None) -> str:
     """gen_one(image, prompt, seconds, audio, last_image, out_path, status) → mp4。返回接好的 mp4。
     每段失败在同一台重试 retry_same 次；连不上也留在这一台，不换机器；
-    按了停止：当前段做完就抛 SegmentStopped，不接、不导入。"""
+    按了停止：当前段做完就抛 SegmentStopped，不接、不导入。
+    attach_audio 为假：不送、不换原讲话，留下每段自己的音效，末帧可以先修好再当下一节的首帧。"""
     say = status if callable(status) else (lambda m: print("🎬 " + str(m)))
-    sil = detect_silences(audio_path)
+    sil = detect_silences(audio_path) if (attach_audio and audio_path and os.path.isfile(audio_path)) else (
+        detect_silences(audio_path) if (audio_path and os.path.isfile(audio_path)) else [])
     plan = plan_segments(audio_seconds, sil, seg_max=seg_max)
     m = len(plan)
-    say(f"场景音频 {audio_seconds:.2f} 秒 > {float(seg_max or SEG_MAX):.2f} 秒，分 {m} 段："
+    what = "对口型" if attach_audio else "表演故事"
+    say(f"{what} {audio_seconds:.2f} 秒 > {float(seg_max or SEG_MAX):.2f} 秒，分 {m} 段："
         + "，".join(f"{a:.2f}–{b:.2f}" + ("" if s or i == 0 else "（附近没静音）") for i, (a, b, s) in enumerate(plan)))
     seg_dir = os.path.join(dest_dir, base_name + "_segments")
     os.makedirs(seg_dir, exist_ok=True)
@@ -226,9 +256,16 @@ def run_segmented(*, gen_one, image_path, prompt, audio_path, audio_seconds, des
         if should_stop():
             raise SegmentStopped(f"已停止（做完 {k - 1}/{m} 段），这一场不导入")
         tag = f"第{k}/{m}段"
-        seg_audio = cut_audio(audio_path, a, b, os.path.join(seg_dir, f"seg{k}of{m}_audio.wav"))
-        # t150u: 没有结束图时（参考图工作流）不删「Picture 2」句：那是第 1 个肖像 / Speaker map，不是结束图
-        p = segment_prompt(prompt, k, m, a, b, keep_last=(k == m or not last_image_path), timeline=timeline)
+        seg_audio = None
+        if attach_audio:
+            seg_audio = cut_audio(audio_path, a, b, os.path.join(seg_dir, f"seg{k}of{m}_audio.wav"))
+            # t150u: 没有结束图时（参考图工作流）不删「Picture 2」句：那是第 1 个肖像 / Speaker map，不是结束图
+            p = segment_prompt(prompt, k, m, a, b, keep_last=(k == m or not last_image_path), timeline=timeline)
+        else:
+            body = prompt or ""
+            if not (k == m or not last_image_path):
+                body = _PIC2.sub("", body).rstrip()
+            p = body + "\n\n" + story_segment_note(k, m, a, b)
         raw = os.path.join(seg_dir, f"seg{k}of{m}_raw.mp4")
         for attempt in range(retry_same + 1):
             try:
@@ -245,10 +282,20 @@ def run_segmented(*, gen_one, image_path, prompt, audio_path, audio_seconds, des
                 if (callable(is_unreachable) and is_unreachable(exc)) or attempt >= retry_same:
                     raise RuntimeError(f"{tag} 失败：{exc}") from exc
                 say(f"⚠️ {tag} 失败（{exc}），同一台再试一次")
-        cut = trim_video(raw, b - a, os.path.join(seg_dir, f"seg{k}of{m}_trim.mp4"))
+        cut = trim_video(raw, b - a, os.path.join(seg_dir, f"seg{k}of{m}_trim.mp4"), keep_audio=not attach_audio)
         trimmed.append(cut)
         if k < m:
             start_img = last_frame(cut, os.path.join(seg_dir, f"seg{k}of{m}_lastframe.png"))
+            if callable(repair_frame):
+                try:
+                    repaired = repair_frame(start_img)
+                    if repaired and os.path.isfile(repaired):
+                        start_img = repaired
+                except Exception as exc:  # noqa: BLE001
+                    say(f"⚠️ {tag} 末帧没修好，用原帧：{exc}")
     out = os.path.join(dest_dir, base_name + f"_joined{m}.mp4")
-    say(f"{m} 段接起来 + 换原始场景音频 → {os.path.basename(out)}")
-    return concat_with_audio(trimmed, audio_path, audio_seconds, out)
+    if attach_audio:
+        say(f"{m} 段接起来 + 换原始场景音频 → {os.path.basename(out)}")
+        return concat_with_audio(trimmed, audio_path, audio_seconds, out)
+    say(f"{m} 段接起来（保留音效，不换原讲话）→ {os.path.basename(out)}")
+    return concat_videos(trimmed, out)

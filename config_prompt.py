@@ -2799,9 +2799,92 @@ def video_style_evolution_rule(style: str) -> str:
 VIDEO_FLOW_EVOLVE_CHOICES = (
     ("keep", "风格不变"),
     ("to_style", "演进到目标风格"),
-    ("to_style_page", "翻书到目标风格"),
-    ("to_style_dissolve", "叠化到目标风格"),
+    ("to_style_return", "演进到目标再回原风格"),
 )
+# 翻书 / 叠化收成来回演进：原风格走到目标风格，再走回原风格。
+_EVOLVE_ALIASES = {"to_style_page": "to_style_return", "to_style_dissolve": "to_style_return"}
+VIDEO_KIND_CHOICES = (
+    ("speak", "说话动作"),
+    ("talk", "配说话"),
+    ("sing", "配唱歌"),
+    ("story_chain", "表演故事 · 分节"),
+    ("story_fit", "表演故事 · 一次"),
+)
+
+
+def normalize_video_evolve(evolve: str) -> str:
+    """不认识的演进当风格不变。旧的翻书 / 叠化当成来回演进。"""
+    key = _EVOLVE_ALIASES.get(str(evolve or "").strip(), str(evolve or "").strip() or "keep")
+    if key not in {k for k, _ in VIDEO_FLOW_EVOLVE_CHOICES}:
+        return "keep"
+    return key
+
+
+def normalize_video_kind(kind: str, audio_mode: str = "") -> str:
+    """五种视频。旧项目只存了场景音频（作为说话 / 作为唱歌）时，对上配说话 / 配唱歌。"""
+    key = str(kind or "").strip()
+    if key in {k for k, _ in VIDEO_KIND_CHOICES}:
+        return key
+    audio = str(audio_mode or "").strip()
+    if audio in ("talk", "sing"):
+        return audio
+    return "speak"
+
+
+def video_style_roundtrip_rule(style: str, camera: str = "none", seconds: float = 15.08) -> str:
+    """一个连续镜头：原风格渐渐变成目标风格，再渐渐回到原风格。运镜嵌在同一次移动里。
+
+    时间比例照清明项目那条 15.08 秒的鸟瞰：前约 3.5 秒进入并苏醒，中间停在目标风格，
+    最后约 3.5 秒升回原来的构图和画风。秒数按这一段的实际长度缩放。
+    """
+    style = (style or "").strip() or "the target style"
+    try:
+        total = float(seconds or 0)
+    except (TypeError, ValueError):
+        total = 0.0
+    if total < 5:
+        total = 15.08
+    enter = total * 3.5 / 15.08
+    leave = total * 11.5 / 15.08
+    camera = normalize_video_camera(camera)
+    moves = {
+        "none": (
+            "The camera is one bird-like move: it swoops in from the wide view, glides low, "
+            "and makes one gentle circling arc, then climbs back out to the original wide framing."
+        ),
+        "wide": (
+            "The camera holds a wide view of the place and the people together. "
+            "It does not push in and does not pull out; only a very slight drift."
+        ),
+        "push": (
+            "The camera starts wide and dollies in to a near view while the style becomes the target look, "
+            "holds that near view, then pulls back to the original wide framing as the original style returns."
+        ),
+        "pull": (
+            "The camera starts near and dollies out to a wide view while the style becomes the target look, "
+            "holds that wide view, then moves back to the original near framing as the original style returns."
+        ),
+        "track": (
+            "While the picture is in the target style, the camera travels alongside the action and stays with it, "
+            "then eases back to picture 1's original framing as the original style returns."
+        ),
+        "arc": (
+            "While the picture is in the target style, the camera slowly circles partway around the subject, one smooth turn, "
+            "then eases back to picture 1's original framing as the original style returns."
+        ),
+    }
+    move = moves.get(camera, moves["none"])
+    return (
+        "Style round trip, one continuous shot, gradual, no cut. "
+        f"0.00s–{enter:.2f}s: begin exactly on picture 1 in its own style. {move} "
+        f"As the camera moves, that original look deepens step by step into {style}: "
+        "show the starting look, a halfway look, and the finished look. Do not land on the finished style in the first moment. "
+        f"{enter:.2f}s–{leave:.2f}s: the picture is fully {style}. Same people, same place, same objects as picture 1. "
+        "The action of this clip plays in this middle. "
+        f"{leave:.2f}s–{total:.2f}s: the camera eases back to picture 1's original framing and the look resolves "
+        "back into picture 1's original style, settling on that original picture at the last frame. "
+        "No page turn, no flash, and no second scene. The style change is not a cut."
+    )
 VIDEO_FLOW_CAMERA_CHOICES = (
     ("none", "默认"),
     ("wide", "广角"),
@@ -3014,6 +3097,7 @@ def _video_flow_instruction(
     has_speaker: bool = True,
 ) -> str:
     """按这一次的画面、背景、演进、叙事风格和说明文字，只写用得上的那几段。"""
+    evolve = normalize_video_evolve(evolve)
     style = (visual_style or "").strip() or "realistic"
     chunks: list[str] = []
     if frames == "two":
@@ -3050,24 +3134,8 @@ def _video_flow_instruction(
                 f"""** {video_style_evolution_rule(style)}
 ** If a 讲员 is in ``actor``, their commentary may play while the style is still changing. If there is no 讲员, keep the clip silent of speech."""
             )
-        elif evolve == "to_style_page":
-            chunks.append(
-                f"""** Evolve picture 1 into the target visual style: {style}, by turning pages.
-** The whole change takes about four to five seconds.
-** Each turned page is visibly closer to {style} than the page before. The audience must see the approach. Do not land on the finished style at the first turn.
-** The last page is {style}.
-** Same people, same place, recognizable on every page.
-** This is a page turn. Do not replace it with a plain fade or a jump cut."""
-            )
-        elif evolve == "to_style_dissolve":
-            chunks.append(
-                f"""** Evolve picture 1 into the target visual style: {style}, through several soft dissolves.
-** The whole change takes about four to five seconds.
-** Each dissolve lands closer to {style}. Show the starting look, at least two in-between looks, and the finished {style}.
-** The audience must see the approach. Do not finish it in one blend.
-** No page curl, no wipe, no flash. The dissolves themselves carry the change.
-** Same people, same place, recognizable in every blend."""
-            )
+        elif evolve == "to_style_return":
+            chunks.append("** " + video_style_roundtrip_rule(style, camera))
         else:
             chunks.append(
                 f"""** Keep the visual style of picture 1 for the whole clip. Do not restyle it.
@@ -3127,7 +3195,8 @@ def _video_flow_instruction(
             )
     else:
         chunks.append(video_caption_rule(text))
-    chunks.append(_video_flow_camera_line(camera))
+    if evolve != "to_style_return":  # 来回演进的运镜已经写在风格那一句里
+        chunks.append(_video_flow_camera_line(camera))
     motion_line = _video_flow_motion_line(motion)
     if motion_line:
         chunks.append(motion_line)
@@ -3155,8 +3224,7 @@ def build_video_fyi_only_prompt(
     request = (fyi or "").strip()
     if frames not in {k for k, _ in VIDEO_FLOW_FRAME_CHOICES}:
         frames = "one"
-    if evolve not in {k for k, _ in VIDEO_FLOW_EVOLVE_CHOICES} or frames == "two":
-        evolve = "keep"
+    evolve = "keep" if frames == "two" else normalize_video_evolve(evolve)
     cut = normalize_video_transition(cut, camera)
     camera = normalize_video_camera(camera)
     if text not in {k for k, _ in FLOW_CAPTION_CHOICES}:
@@ -3188,21 +3256,15 @@ def build_video_fyi_only_prompt(
     elif evolve == "to_style":
         lines.append(video_style_evolution_rule(style))
     else:
-        how = {
-            "to_style_page": "turning pages, each page closer to the target style",
-            "to_style_dissolve": "several soft dissolves, each closer to the target style",
-        }[evolve]
-        lines.append(
-            f"Open on picture 1's own style, then evolve the look into the target visual style: {style}, by {how}. "
-            "The same people and place stay recognizable throughout."
-        )
+        lines.append(video_style_roundtrip_rule(style, camera, float("".join(ch for ch in (duration or "") if ch.isdigit() or ch == ".") or 0)))
     lines.append(video_caption_rule(text))
     secs = "".join(ch for ch in (duration or "") if ch.isdigit())
     if secs:
         lines.append(f"Clip length: about {secs} seconds. Pace the main action to fill the clip; do not rush it or freeze at the end.")
-    cam = _video_flow_camera_line(camera)
-    if cam:
-        lines.append(cam.lstrip("* ").strip())
+    if evolve != "to_style_return":
+        cam = _video_flow_camera_line(camera)
+        if cam:
+            lines.append(cam.lstrip("* ").strip())
     lines.append(_video_transition_line(cut).lstrip("* ").strip())
     lines.append(
         "Sound: no narration, no voice-over, and no dialogue, unless the main action asks for speech. "
@@ -5039,19 +5101,16 @@ def _video_text_line(text: str, background: str, narrative: str) -> str:
     return video_caption_rule(text)
 
 
-def _video_style_line(frames: str, evolve: str, style: str) -> str:
+def _video_style_line(frames: str, evolve: str, style: str, camera: str = "none", seconds: float = 0.0) -> str:
+    evolve = normalize_video_evolve(evolve)
     if frames == "two":
         return ("Pictures: picture 1 is the opening frame, picture 2 the ending frame. Move from 1 to 2 so the start, "
                 "the change, and the end are all seen; their own looks set the style, invent no third look.")
     head = "Pictures: picture 1 is the scene, the first frame; keep the same place. "
     if evolve == "to_style":
         return video_style_evolution_rule(style)
-    if evolve == "to_style_page":
-        return head + (f"Over about 4-5 seconds, turn pages, each one closer to {style}; the last page is {style}. "
-                       "Same people and place on every page.")
-    if evolve == "to_style_dissolve":
-        return head + (f"Over about 4-5 seconds, several soft dissolves, each closer to {style}, ending in {style}. "
-                       "Same people and place in every blend.")
+    if evolve == "to_style_return":
+        return video_style_roundtrip_rule(style, camera, seconds)
     return head + "Keep picture 1's own look for the whole clip; do not restyle it. The motion stays gentle and natural."
 
 
@@ -6100,28 +6159,22 @@ _VIDEO_SHOT_RULES = {
         "转场前、转场后各是一个连续镜头，时间和光线可以随片子变化。"
     ),
 }
-# t458u: 「演进」选了翻书 / 叠化到目标风格（Grok / Gemini）：第一条里写明这是选定的风格变化，不算切镜头 / 转场
+# 演进选了「到目标再回原风格」：第一条里写明这是选定的风格变化，不算切镜头 / 转场
 _VIDEO_EVOLVE_EXCEPTIONS = {
-    "to_style_page": (
-        "The style change chosen for this video — over about 4–5 seconds the picture turns like book pages, each "
-        "page closer to the target style — keeps the same place and the same people on every page and does not "
-        "count as a cut, a shot change or a transition. "
-        "（选定的风格演进：约 4–5 秒里像翻书一样一页页变到目标画风，每页都是同一个地方、同一批人；翻页不算切镜头、不算转场。）"
-    ),
-    "to_style_dissolve": (
-        "The style change chosen for this video — over about 4–5 seconds several soft dissolves, each closer to the "
-        "target style — keeps the same place and the same people in every blend and does not count as a cut, a shot "
-        "change or a transition. "
-        "（选定的风格演进：约 4–5 秒里几次柔和叠化变到目标画风，同一个地方、同一批人；这些叠化不算切镜头、不算转场。）"
+    "to_style_return": (
+        "The style change chosen for this video — the picture gradually becomes the target style, holds that look, "
+        "then gradually returns to picture 1's original style, all inside one continuous camera move — keeps the "
+        "same place and the same people and does not count as a cut, a shot change or a transition. "
+        "（选定的风格演进：画面渐渐变成目标风格，停在那里，再渐渐回到起始图原来的风格，一个镜头里走完；不算切镜头、不算转场。）"
     ),
 }
 
 
 def video_shot_rule(cut: str = "still", evolve: str = "keep") -> str:
-    """t458u: 第一条（绝对优先）：按对话框「转场」选择写镜头怎么处理；「演进」翻书 / 叠化时加一句例外。"""
+    """第一条（绝对优先）：按对话框「转场」选择写镜头怎么处理；来回演进时加一句例外。"""
     key = normalize_video_transition(cut)
     rule = _VIDEO_SHOT_RULES[key]
-    exc = _VIDEO_EVOLVE_EXCEPTIONS.get(str(evolve or "").strip(), "")
+    exc = _VIDEO_EVOLVE_EXCEPTIONS.get(normalize_video_evolve(evolve), "")
     return rule + (" " + exc.strip() if exc else "")
 
 
@@ -6649,6 +6702,85 @@ SPEAKING_STORY_SOUND_RULE = (
     "Sound effects only: ambient sound of the place and foley of the action (footsteps, cloth, objects), "
     "with no music, no background music and no voice."
 )
+
+
+def performed_story_prompts(speak_action: str, *, visual: str = "", stage: str = "", actors: str = "") -> tuple:
+    """表演故事：让 Strata 从局外人的讲话里提炼要演的事。返回 (系统, 用户)。"""
+    system = (
+        "You extract the event a video should perform. The speech was said by outsiders. "
+        "It is source material, not lines for the people in the picture. "
+        "Write 2 to 5 English sentences: the event, the place it happens, and what the listed people do. "
+        "They perform the event. They do not sit and discuss it, and they do not speak the source. "
+        "If a stage or world is named, the event happens inside that world, not in the room where the outsiders talked. "
+        "The room described as the scene is the talk room: do not draw it. No dialogue. No camera instructions."
+    )
+    user = "\n".join([
+        f"Stage / world: {(stage or '').strip() or '(none)'}",
+        f"People who perform: {(actors or '').strip() or '(the people already in the picture)'}",
+        f"Talk room, do not draw: {(visual or '').strip() or '(none)'}",
+        "Outsider speech:",
+        (speak_action or "").strip() or "(empty)",
+    ])
+    return system, user
+
+
+def performed_story_parts_prompts(speak_action: str, *, visual: str = "", stage: str = "",
+                                  actors: str = "", parts: int = 2) -> tuple:
+    """表演故事 · 分节：让 Strata 把要演的事切成连续的几段。返回 (系统, 用户)。"""
+    n = max(2, int(parts))
+    system = (
+        "You divide one performance into continuous parts. "
+        "The speech was said by outsiders. It is source material, not lines for the people in the picture. "
+        f"Return a JSON array of exactly {n} strings and nothing else. "
+        "String 1 starts the event. Each later string continues the previous one and does not repeat it. "
+        "The last string finishes the event. "
+        "Each string is 2 to 4 English sentences of what the listed people do in that part, "
+        "through their actions and the place. They do not speak the source. "
+        "If a stage or world is named, the event happens inside that world. "
+        "The room described as the scene is the talk room: do not draw it. "
+        "No dialogue. No camera instructions. No markdown."
+    )
+    user = "\n".join([
+        f"Number of parts: {n}",
+        f"Stage / world: {(stage or '').strip() or '(none)'}",
+        f"People who perform: {(actors or '').strip() or '(the people already in the picture)'}",
+        f"Talk room, do not draw: {(visual or '').strip() or '(none)'}",
+        "Outsider speech:",
+        (speak_action or "").strip() or "(empty)",
+    ])
+    return system, user
+
+
+def parse_story_parts(text: str, n: int) -> list:
+    """Strata 的回复里取出恰好 n 段故事。段数不对或不是 JSON 数组就返回空，调用方不拆场。"""
+    n = max(1, int(n))
+    raw = text or ""
+    start, end = raw.find("["), raw.rfind("]")
+    blob = raw
+    if start >= 0 and end > start:
+        blob = raw[start:end + 1]
+    else:
+        a, b = raw.find("{"), raw.rfind("}")
+        blob = raw[a:b + 1] if a >= 0 and b > a else ""
+    if not blob:
+        return []
+    try:
+        data = json.loads(blob)
+    except json.JSONDecodeError:
+        return []
+    if isinstance(data, dict):
+        for key in ("parts", "story", "stories"):
+            if isinstance(data.get(key), list):
+                data = data[key]
+                break
+    if not isinstance(data, list):
+        return []
+    parts = [" ".join(str(item).split()) for item in data if str(item or "").strip()]
+    if len(parts) != n:
+        return []
+    return parts
+
+
 _PLAIN_SOUND_LINE = "Sound: natural sound of the place only. No music of any kind (music is added to the whole film later)."
 # t464u: 纯动作（没有说出来的字）的场景 / 拆出来的动作短片：不说话，但可以按场面需要加音效（正面写法）
 ACTION_ONLY_SFX_PREFIX = "Pure action, sound effects welcome:"
@@ -6716,11 +6848,42 @@ def scenes_are_action_only(scenes) -> bool:
 
 
 def speaking_story_text(scene) -> str:
-    """t416u: 这一场的讲话（去掉 <N> / <Ns> / 停顿标记，连同 voiceover）当作故事内容；没有讲话时用 story_content。"""
+    """t416u: 这一场的讲话（去掉 <N> / <Ns> / 停顿标记，连同 voiceover）当作故事内容；没有讲话时用 story_content。
+    表演故事分节写过 story / story_parts 时，演的是这一场的 story，不把局外人的讲话当内容。"""
     if not isinstance(scene, dict):
         return ""
+    written = str(scene.get("story") or "").strip()
+    try:
+        indexed = int(scene.get("story_parts") or 0) >= 1
+    except (TypeError, ValueError):
+        indexed = False
+    if written and indexed:
+        return " ".join(written.split())
     sp = str(scene.get("speak_action") or "").strip()
     return " ".join(_strip_speech_marks(sp).split())
+
+
+def story_part_line(scene) -> str:
+    """分节后的提示：这一场是连续 story 的第几段，人物用动作和环境演出来。"""
+    if not isinstance(scene, dict):
+        return ""
+    try:
+        part = int(scene.get("story_part") or 0)
+        total = int(scene.get("story_parts") or 0)
+    except (TypeError, ValueError):
+        return ""
+    if part < 1 or total < 2 or part > total:
+        return ""
+    place = ("The listed people perform this part through what they do and through the place around them. "
+             "They do not speak it.")
+    if part == 1:
+        return (f"This is part {part} of {total} of one continuous story. "
+                f"Start the event. Do not play the later parts. {place}")
+    if part == total:
+        return (f"This is part {part} of {total} of one continuous story. "
+                f"Continue from the previous part and bring the event to its end. Do not start over. {place}")
+    return (f"This is part {part} of {total} of one continuous story. "
+            f"Continue the action from the previous part. Do not start over and do not finish the event yet. {place}")
 
 
 def story_performance_video_scenes(scenes, *, include_cast: bool, audible: bool) -> tuple[list, bool]:
@@ -6766,11 +6929,13 @@ def speaking_story_scenes(scenes) -> list:
     return out
 
 
-def apply_speaking_story(prompt: str, story_texts) -> str:
+def apply_speaking_story(prompt: str, story_texts, part_line: str = "") -> str:
     """t416u: 一般格式（Grok / Gemini / 过渡）提示词：说明最前面加三条规则（换掉原来那句声音规则），
     Story_Scene_Content 前面加 Story_Content 一段。没有故事内容时只加「没人说话」和「只有音效」。"""
     texts = [str(t).strip() for t in (story_texts or []) if str(t or "").strip()]
     rules = [SPEAKING_STORY_SILENT_RULE] + ([SPEAKING_STORY_SHOW_RULE] if texts else []) + [SPEAKING_STORY_SOUND_RULE]
+    if str(part_line or "").strip():
+        rules.append(str(part_line).strip())
     out = (prompt or "").replace("- " + _PLAIN_SOUND_LINE + "\n", "").replace("- " + _PLAIN_SOUND_LINE, "")
     out = out.replace(_PLAIN_SOUND_LINE, "")
     block = "\n".join(f"- {r}" for r in rules)
@@ -7316,6 +7481,9 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
                     if rows else "Only gentle natural movement in the scene.")
     if speaking_as_story:  # t416u
         shot.append(SPEAKING_STORY_SILENT_RULE)
+        _part_line = story_part_line(sc)
+        if _part_line:
+            shot.append(_part_line)
         if story_texts:
             shot.append(SPEAKING_STORY_SHOW_RULE)
             shot.append(f"{SPEAKING_STORY_LABEL}: " + " ".join(t.rstrip("。.") + "." for t in story_texts))
@@ -7368,7 +7536,8 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     )
     # t336u: 不再在末尾附整段 BEGIN_SPOKEN_TRANSCRIPT：台词已经（带说话人和时间）在 <d> 里，
     # 再写一遍 MiniMax 会把一句话说两遍。没有台词时上面已经写了「Nobody speaks」。
-    return ensure_video_no_subtitle_first_line(result, cut=cut)  # t244 / t458u: 第一行 = 按转场选择的第一条 + 禁字幕
+    _ev = "to_style_return" if "Style round trip" in str(style_evolution or "") else "keep"
+    return ensure_video_no_subtitle_first_line(result, cut=cut, evolve=_ev)  # 来回演进时第一条注明这不是切镜头
 
 
 def _video_prompt_assemble(*, head_label: str, style: str, choices: str, instruction: list,
@@ -7514,6 +7683,7 @@ def build_video_flow_prompt(
     story_style: str | None = None,
     speaking_as_story: bool = False,
     host_portrait: bool | None = None,
+    seconds: float = 0.0,
 ) -> str:
     """生场视频提示词。每一点只写一次：画面 / 风格、表现形式（叙事风格）、谁说话（故事风格）、人物、文字、运镜、声音，
     然后是口语语言和场景内容。
@@ -7524,8 +7694,7 @@ def build_video_flow_prompt(
         frames = "one"
     if background not in {k for k, _ in VIDEO_FLOW_BACKGROUND_CHOICES}:
         background = "none"
-    if evolve not in {k for k, _ in VIDEO_FLOW_EVOLVE_CHOICES} or frames == "two":
-        evolve = "keep"
+    evolve = "keep" if frames == "two" else normalize_video_evolve(evolve)
     raw_camera = str(camera or "").strip()
     if (raw_camera in ("", "none")) and (motion or "").strip() in _MOTION_TO_CAMERA:
         raw_camera = _MOTION_TO_CAMERA[(motion or "").strip()]
@@ -7542,6 +7711,7 @@ def build_video_flow_prompt(
     scenes = [s for s in (scene_content if isinstance(scene_content, list) else []) if isinstance(s, dict)]
     use_visual, use_speaking, use_actor = bool(use_visual), bool(use_speaking), bool(use_actor)
     story_texts = []
+    _part_line = story_part_line(scenes[0]) if (speaking_as_story and scenes) else ""
     if speaking_as_story:  # t416u
         story_texts = [t for t in (speaking_story_text(s) for s in scenes) if t]
         scenes = speaking_story_scenes(scenes)
@@ -7551,7 +7721,7 @@ def build_video_flow_prompt(
     cast = _video_cast(scenes, use_actor)
     mode, host_case, vis_cast, vis_scenes, dir_scenes = _video_act_plan(sstyle, cast, scenes, host_portrait, style)  # t263
     speech, content_key = _video_speech_rules(sstyle, narrative, cast, scenes, host_narrator, use_speaking, host_case)
-    instruction = [_video_style_line(frames, evolve, style)]
+    instruction = [_video_style_line(frames, evolve, style, camera, seconds)]
     if evolve == "keep":  # t369u: 画风锁定（演进到目标风格时不锁）
         instruction.append(video_art_style_lock_rule(style, pic="picture 1"))
     instruction.append(video_one_shot_rule("picture 1", speaking=use_speaking, cut=cut))  # t382u / t422u / t458u
@@ -7573,7 +7743,8 @@ def build_video_flow_prompt(
     instruction += _video_people_lines(vis_cast, frames, host_narrator, (actor_override or "").strip(), narrative)
     instruction += _video_direction_lines(dir_scenes, use_visual)  # t181u
     instruction.append(_video_text_line(text, background, narrative))
-    instruction.append(_video_camera_short(camera))
+    if evolve != "to_style_return":
+        instruction.append(_video_camera_short(camera))
     instruction.append(_video_transition_line(cut).lstrip("* ").strip())
     _flow_cues = []
     for _sc in scenes:
@@ -7616,7 +7787,7 @@ def build_video_flow_prompt(
         has_monologue=flags["any_mono"], single_inner=flags["single"],
     )
     raw = ensure_spoken_transcript_block(raw, scenes)
-    return apply_speaking_story(raw, story_texts) if speaking_as_story else raw
+    return apply_speaking_story(raw, story_texts, _part_line) if speaking_as_story else raw
 
 
 def _transition_video_choice_lines(transition: dict) -> str:
@@ -7733,6 +7904,7 @@ def build_transition_video_prompt(
     scenes = [s for s in (scene_content if isinstance(scene_content, list) else []) if isinstance(s, dict)]
     use_visual, use_speaking, use_actor = bool(use_visual), bool(use_speaking), bool(use_actor)
     story_texts = []
+    _part_line = story_part_line(scenes[0]) if (speaking_as_story and scenes) else ""
     if speaking_as_story:  # t416u
         story_texts = [t for t in (speaking_story_text(s) for s in scenes) if t]
         scenes = speaking_story_scenes(scenes)
@@ -7772,7 +7944,7 @@ def build_transition_video_prompt(
         language=language if (content_key in ("speaking", "narration") and not silent) else "", payload=payload,
         extra_sections={"Transition_choices": _transition_video_choice_lines(chosen) or "（这场没有记下选择）"},
     )
-    return apply_speaking_story(raw, story_texts) if speaking_as_story else raw  # t416u
+    return apply_speaking_story(raw, story_texts, _part_line) if speaking_as_story else raw  # t416u
 
 
 
@@ -10271,12 +10443,53 @@ def recorded_stretch_target(scene, path: str) -> float:
     return t if t > 0 else 0.0
 
 
+def fit_playback_speed(video_secs, target_secs, max_factor: float = STRETCH_MAX_FACTOR,
+                       tol: float = STRETCH_TOLERANCE) -> tuple:
+    """表演故事 · 一次：把这一段视频缩放到音频那么长。视频短就放慢，视频长就加快，最多 2 倍。"""
+    try:
+        v = float(video_secs or 0)
+        t = float(target_secs or 0)
+    except (TypeError, ValueError):
+        return 1.0, ""
+    if v <= 0 or t <= 0 or abs(t - v) <= tol:
+        return 1.0, ""
+    factor = t / v
+    warn = ""
+    if factor > max_factor + 1e-9:
+        warn = f"只放到 {max_factor:g} 倍（约 {v * max_factor:.2f} 秒）"
+        factor = float(max_factor)
+    elif factor < (1.0 / max_factor) - 1e-9:
+        warn = f"只快到 {max_factor:g} 倍（约 {v / max_factor:.2f} 秒）"
+        factor = 1.0 / float(max_factor)
+    speed = round(1.0 / factor, 4)
+    note = f"缩放到音频 {t:.2f} 秒（视频 {v:.2f} 秒，速度 {speed:g}）"
+    return speed, note + (f"；{warn}" if warn else "")
+
+
+def recorded_fit_target(scene, path: str) -> float:
+    """表演故事 · 一次记下的音频秒数。MiniMax 也认。没有 fit_audio 就返回 0。"""
+    rec = scene.get("video_speech_speed") if isinstance(scene, dict) else None
+    if not isinstance(rec, dict) or not rec.get("fit_audio"):
+        return 0.0
+    if recorded_speech_speed(scene, path) is None:
+        return 0.0
+    try:
+        t = float(rec.get(STRETCH_TARGET_KEY) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return t if t > 0 else 0.0
+
+
 def import_speed_for_video(scene, path: str, video_secs) -> tuple:
     """t493u: 导入生成的视频时用的速度（输出 = 区间 / 速度）和说明。
+    表演故事 · 一次（fit_audio）→ 缩放到记下的音频长度，短了放慢、长了加快。
     没有讲话 → 1.0（照旧配声对齐本场音频）；「自动」记了语速档 < 1 → 用它（照旧）；
     Grok / Gemini 固定长度记了讲话秒数且视频更短 → 放慢拉到讲话长度（最多 2 倍）；其余 1.0。"""
     if not isinstance(scene, dict) or not path:
         return 1.0, ""
+    fit = recorded_fit_target(scene, path)
+    if fit:
+        return fit_playback_speed(video_secs, fit)
     if recorded_no_speech(scene, path):
         return 1.0, ""
     s = recorded_speech_speed(scene, path)
@@ -10324,6 +10537,14 @@ def recorded_speech_speed(scene, path: str):
 # t420u: 导入这个文件时声音一律用本场原来的音频（配声），视频自带的声音（音效）不用；
 # 固定 6 / 9 / 12 秒的视频按「配声」变速对齐到本场音频长度（同手动导入默认），本场音频和时间轴不变。
 NO_SPEECH_RECORD_KEY = "no_speech"
+
+
+def video_dub_scene_audio(kind: str, has_audio: bool) -> bool:
+    """配说话、配唱歌、表演故事：这一场原来有音频时，导入丢掉新视频的声音，接上原来的音频。
+    说话动作留下新视频自己的声音。"""
+    if not has_audio:
+        return False
+    return normalize_video_kind(kind) in ("talk", "sing", "story_chain", "story_fit")
 
 
 def video_no_speech_mode(story_on: bool, speaking: bool, audio_mode: str = "none") -> bool:

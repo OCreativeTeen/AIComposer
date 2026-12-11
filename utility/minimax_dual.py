@@ -180,6 +180,12 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
     # 2026-12-08d: tela 上限 362 帧（15.08 秒）；ComfyUI 单机不传 = 277 帧
     _mf = _sdp.TELA_MAX_FRAMES if v.get("tela") else None
     _maxs = (_mf or _sdp.MINIMAX_MAX_FRAMES) / _sdp.MINIMAX_H3_FPS
+    try:
+        _cap = float(extra.get("segment_max_seconds") or 0)
+    except (TypeError, ValueError):
+        _cap = 0.0
+    if _cap > 0:
+        _maxs = min(_maxs, _cap)
     _secs = _sdp.minimax_submit_seconds(extra.get("duration") or "", max_frames=_mf)
     if extra.get("h3_frames"):
         try:
@@ -212,22 +218,40 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
         + " …")
     _dest = dest_dir or config.WORKING_DIR  # temp gen output goes to D:\AI_MEDIA\working, not Downloads
     _name = time.strftime("minimax_h3_%Y%m%d_%H%M%S") + "_" + key.replace("minimax_", "") + ".mp4"
-    if _audio and _adur > _maxs:
-        # 音频超过上限（11.54 秒，277 帧）：同一台机器上分段依次生成、裁准、接起来、换原声，返回一个 mp4 给原来的导入
+    try:
+        _chain = float(extra.get("chain_seconds") or 0)
+    except (TypeError, ValueError):
+        _chain = 0.0
+    _chain_audio = str(extra.get("chain_audio") or "").strip()
+    if _chain > _maxs + 0.05 or (_audio and _adur > _maxs):
+        # 超过一节：同一台机器上分段依次生成再接起来。对口型换上原声；表演故事不送原讲话，留下音效。
         from utility import minimax_segments as _seg
+        from utility.video_segments import enhance_segment_last_frame
+
+        _lip = bool(_audio) and not _chain
+        _cover = _adur if _lip else _chain
+        _plan_audio = _audio if _lip else _chain_audio
+
+        def _repair(frame, _mode=str(extra.get("last_frame_enhance") or ""), _style=str(extra.get("visual_style") or "")):
+            if _lip:
+                return frame
+            out, _ok, note = enhance_segment_last_frame(frame, mode=_mode, style=_style, status=_st)
+            _st(f"末帧：{note}")
+            return out
 
         _orient = str(extra.get("orientation") or "landscape")
 
         def _one(img, p, secs, aud, last, out, st):
             # t178u/t498u: 每段按自己的长度挑分辨率（≤ 192 帧 1344x768，209 帧 1312x736，210–277 帧 1184x672）
-            sw, sh, swhy = _sdp.minimax_size_for(_orient, secs, True, secs, max_frames=_mf, tela=bool(v.get("tela")))
+            sw, sh, swhy = _sdp.minimax_size_for(
+                _orient, secs, bool(aud), secs if aud else 0, max_frames=_mf, tela=bool(v.get("tela")))
             st(f"分段 {secs:.2f} 秒 → {sw}×{sh}（{swhy}）")
             return _generate_one(_sdp, img, p, secs, sw, sh, out, v, st, aud, last, refs=_refs)
 
         return _seg.run_segmented(
-            gen_one=_one, image_path=image_path, prompt=prompt, audio_path=_audio, audio_seconds=_adur,
+            gen_one=_one, image_path=image_path, prompt=prompt, audio_path=_plan_audio, audio_seconds=_cover,
             dest_dir=_dest, base_name=_name[:-4], last_image_path=_last, status=_st, is_unreachable=is_unreachable,
-            timeline=extra.get("speaker_timeline"), seg_max=_maxs)  # t150u
+            timeline=extra.get("speaker_timeline"), seg_max=_maxs, attach_audio=_lip, repair_frame=_repair)
     return _generate_one(_sdp, image_path, prompt, _secs, _w, _h, os.path.join(_dest, _name), v, _st, _audio, _last,
                          refs=_refs)
 

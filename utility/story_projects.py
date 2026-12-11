@@ -115,7 +115,9 @@ def pack_project_profile(row):
     for key in CARRY_KEYS:
         if key in row and key not in profile:
             profile[key] = copy.deepcopy(row[key])
-    return profile
+    from project_manager import attach_project_path
+
+    return attach_project_path(profile)
 
 
 def remember_previous_project(story):
@@ -138,6 +140,9 @@ def upsert_project_profile(story, profile):
     """Write one project's profile onto the story. A different current project stays current."""
     if not isinstance(story, dict) or not isinstance(profile, dict) or not profile.get("pid"):
         return
+    from project_manager import attach_project_path
+
+    profile = attach_project_path(copy.deepcopy(profile))
     current = story.get("project_profile")
     if not isinstance(current, dict) or not current.get("pid") or current.get("pid") == profile["pid"]:
         story["project_profile"] = copy.deepcopy(profile)

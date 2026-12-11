@@ -973,6 +973,17 @@ def minimax_action_clip_seconds(seconds) -> float:
     return minimax_seconds_from_frames(minimax_action_clip_frames(seconds))
 
 
+def minimax_named_seconds(choice, *, tela: bool = False) -> float:
+    """对话框的 5 / 10 / 15 秒 → 合法帧格上的秒数。5 秒用 124 帧（5.17 秒），不用 4 秒那一档。
+    15 秒在 tela 上是 362 帧（15.08 秒），在 ComfyUI 上夹到 277 帧（11.54 秒）。"""
+    nominal = {"5s": 5.0, "10s": 10.0, "15s": 15.0833333}.get(str(choice or "").strip().lower())
+    if nominal is None:
+        raise ValueError(choice)
+    mf = TELA_MAX_FRAMES if tela else MINIMAX_MAX_FRAMES
+    frames = max(MINIMAX_MIN_FRAMES, min(int(mf), minimax_h3_frames(nominal)))
+    return minimax_seconds_from_frames(frames)
+
+
 def minimax_snap_seconds(seconds) -> int:
     """t200u/t178u: 任意秒数（含 Grok 的 6 / 10 / 15）→ 最近的 6 / 9 / 12：旧 7→6，10→9，15→12（t179u）。
 

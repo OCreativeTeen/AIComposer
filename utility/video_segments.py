@@ -179,6 +179,239 @@ def _timing_for(turns: list, spans: list, offset: float, text: str, duration=Non
     return rec
 
 
+def is_story_child(scene) -> bool:
+    """已经拆开的后面几节（story 第 2 节起）。全集提交不把它们当成新的原场。"""
+    if not isinstance(scene, dict):
+        return False
+    try:
+        part = int(scene.get("story_part") or 0)
+        total = int(scene.get("story_parts") or 0)
+    except (TypeError, ValueError):
+        return False
+    return total >= 2 and part > 1
+
+
+def original_scene_rows(scenes) -> list:
+    """拆场之前的原场顺序。后面几节跟着第 1 节，不单独占一台机器。"""
+    return [s for s in (scenes or []) if isinstance(s, dict) and not is_story_child(s)]
+
+
+def story_group_of(scenes, scene) -> list:
+    """从第 1 节往后，把紧挨着的同一组分节收成一组。还没拆、或对不上，就只返回这一场。"""
+    if not isinstance(scenes, list) or not isinstance(scene, dict):
+        return []
+    try:
+        idx = next(i for i, s in enumerate(scenes) if s is scene)
+    except StopIteration:
+        return []
+    try:
+        total = int(scene.get("story_parts") or 0)
+        part = int(scene.get("story_part") or 0)
+    except (TypeError, ValueError):
+        return [scene]
+    if total < 2 or part != 1:
+        return [scene]
+    origin = str(scene.get("id") or "")
+    group = [scene]
+    for nxt in scenes[idx + 1:]:
+        if not isinstance(nxt, dict):
+            break
+        try:
+            sp = int(nxt.get("story_part") or 0)
+            st = int(nxt.get("story_parts") or 0)
+        except (TypeError, ValueError):
+            break
+        if st != total or sp != len(group) + 1:
+            break
+        if str(nxt.get("story_of") or "") != origin:
+            break
+        group.append(nxt)
+        if len(group) >= total:
+            break
+    return group
+
+
+_STORY_UNDO = {}
+_STORY_UNDO_KEYS = ("clip", "clip_audio", "video_speech_speed", "video_prompt_log",
+                    "story", "story_part", "story_parts", "story_of", "extension")
+
+
+def _story_snapshot(scene: dict) -> dict:
+    return {k: (copy.deepcopy(scene[k]) if k in scene else _MISSING) for k in _STORY_UNDO_KEYS}
+
+
+def pop_story_undo(scene) -> dict | None:
+    if not isinstance(scene, dict):
+        return None
+    return _STORY_UNDO.pop(id(scene), None)
+
+
+def undo_story_split(scenes: list, token: dict) -> bool:
+    """拆场后有一节没做成：去掉插进去的场，原场的视频、音频和拆之前的字段都放回去。"""
+    if not isinstance(scenes, list) or not isinstance(token, dict) or token.get("done"):
+        return False
+    scene = token.get("scene")
+    if scene not in scenes:
+        want = token.get("id")
+        scene = next((s for s in scenes if isinstance(s, dict) and s.get("id") == want), None)
+    if not isinstance(scene, dict):
+        return False
+    drop = {i for i in (token.get("clone_ids") or [])}
+    kept = []
+    for s in scenes:
+        if isinstance(s, dict) and s is not scene and s.get("id") in drop:
+            continue
+        kept.append(s)
+    scenes[:] = kept
+    for key, value in (token.get("snapshot") or {}).items():
+        if value is _MISSING:
+            scene.pop(key, None)
+        else:
+            scene[key] = copy.deepcopy(value)
+    token["done"] = True
+    return True
+
+
+def video_file_usable(path) -> str:
+    """生成结果不能导入时返回原因。空文件、时长为 0 的文件都算失败。"""
+    if not path or not os.path.isfile(str(path)):
+        return "没有视频文件"
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return "视频文件读不到"
+    if size < 4096:
+        return "视频文件是空的"
+    try:
+        import subprocess
+
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, timeout=20,
+        )
+        text = (probe.stdout or "").strip()
+        if text:
+            if float(text) < 0.15:
+                return "视频时长是 0"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def split_story_scenes(scenes: list, scene: dict, parts, *, bounds=None, cut_audio=None,
+                       audio_seconds=None, store_media=None, clone_images=None) -> list:
+    """表演故事 · 分节：按连续的 story 把一场拆成几场。
+
+    每一场的 speak_action、visual 保持原样。``story`` 是这一段要演的内容：
+    第一段起头，中间接着演，最后一段收束。只给一段时不插新场，只把 story 写在原场上。
+    ``bounds`` 是 [(开始秒, 结束秒), ...]，和 parts 一样长时按它切开场景音频。
+    拆成多场时，前面几场的延长改成 0（直接接上下一节），最后一场保持原来的延长
+    （没写过就是 2w，用来接下一个原场）。
+    返回按顺序的场景（含原场）。场景不在列表里、或没有内容时返回空。
+    """
+    texts = [" ".join(str(p).split()) for p in (parts or []) if str(p or "").strip()]
+    if not isinstance(scenes, list) or not isinstance(scene, dict) or not texts:
+        return []
+    try:
+        idx = next(i for i, s in enumerate(scenes) if s is scene)
+    except StopIteration:
+        return []
+    n = len(texts)
+    _undo_snap = _story_snapshot(scene)
+    scene["story"] = texts[0]
+    scene["story_part"] = 1
+    scene["story_parts"] = n
+    if n == 1:
+        return [scene]
+    if clone_images is None:
+        from utility.scene_image_slots import clone_image_slots as clone_images
+
+    base = new_scene_id(scenes)
+    clones = []
+    for i, text in enumerate(texts[1:], start=2):
+        clone = copy.deepcopy(scene)
+        clone["id"] = base + (i - 2) * 100
+        for key in ("clip", "clip_audio", "video_speech_speed", "video_prompt_log"):
+            clone.pop(key, None)
+        try:
+            clone_images(scene, clone)
+        except Exception as exc:  # noqa: BLE001
+            from utility.scene_image_slots import COVER_SEED_SLOTS
+
+            has_still = any(isinstance(scene.get(slot), str) and scene.get(slot)
+                            and os.path.isfile(scene.get(slot)) for slot in COVER_SEED_SLOTS)
+            if has_still:
+                print(f"⚠️ 表演故事没拆成多场：{exc}")
+                scene["story"] = " ".join(texts)
+                scene["story_part"] = 1
+                scene["story_parts"] = 1
+                scene.pop("story_of", None)
+                return [scene]
+            print(f"⚠️ 表演故事：这一场没有画面文件，新场不另拷图：{exc}")
+        clone["story"] = text
+        clone["story_part"] = i
+        clone["story_parts"] = n
+        clone["story_of"] = scene.get("id")
+        clones.append(clone)
+
+    audio = scene.get("clip_audio") or ""
+    has_audio = bool(isinstance(audio, str) and audio and os.path.isfile(audio))
+    pieces = [None] * n
+    cut_ok = False
+    if (has_audio and isinstance(bounds, list) and len(bounds) == n
+            and callable(cut_audio) and callable(store_media)):
+        try:
+            for i, span in enumerate(bounds):
+                start, end = float(span[0]), float(span[1])
+                length = end - start
+                if length <= 0.05:
+                    raise RuntimeError("这一节太短")
+                piece = cut_audio(audio, start, length)
+                if not piece or not os.path.isfile(piece):
+                    raise RuntimeError("切出来的音频不在")
+                pieces[i] = piece
+            cut_ok = True
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 表演故事：场景音频没按节切开，后面几场不带音频：{exc}")
+            pieces = [None] * n
+    if cut_ok:
+        try:
+            store_media(scene, "clip_audio", ".wav", pieces[0])
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 表演故事：第 1 节的音频没写回：{exc}")
+        for clone, piece in zip(clones, pieces[1:]):
+            if not piece:
+                continue
+            try:
+                store_media(clone, "clip_audio", ".wav", piece)
+            except Exception as exc:  # noqa: BLE001
+                print(f"⚠️ 表演故事：后面一节的音频没写上：{exc}")
+                clone.pop("clip_audio", None)
+    else:
+        for clone in clones:
+            clone.pop("clip_audio", None)
+    for key in ("clip", "video_speech_speed", "video_prompt_log"):
+        scene.pop(key, None)
+    from utility.scene_join import extension_value
+
+    kept_extension = extension_value(scene)
+    for part in [scene] + clones[:-1]:
+        part["extension"] = 0
+    clones[-1]["extension"] = kept_extension
+    at = idx + 1
+    for clone in clones:
+        scenes.insert(at, clone)
+        at += 1
+    print(f"表演故事分节：拆成 {n} 场。第 1 场起头，后面接着演，最后一场收束。"
+          f"讲话和画面不动，story 各写各的。")
+    _STORY_UNDO[id(scene)] = {
+        "scene": scene, "id": scene.get("id"),
+        "clone_ids": [c.get("id") for c in clones], "snapshot": _undo_snap,
+    }
+    return [scene] + clones
+
+
 def new_scene_id(scenes) -> int:
     ids = []
     for s in scenes or []:
