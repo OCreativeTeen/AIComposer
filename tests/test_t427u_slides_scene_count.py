@@ -113,13 +113,13 @@ class ContentPdfTest(unittest.TestCase):
 
     def test_slides_numbered(self):
         h = self._html(output="slides", style=STYLE, place="中东 · 古巴比伦")
-        self.assertIn("共 21 场 = 演示文稿正好 21 页 / 21 scenes = exactly 21 slides", h)
+        self.assertIn("共 21 场 = 一场一页，一共 21 页 / 21 scenes = exactly 21 pictures, one scene each", h)
         self.assertIn("场景 1 / Scene 1 · 第 1 页（共 21 页）/ Slide 1 of 21", h)
         self.assertIn("Slide 21 of 21", h)
-        self.assertIn("End of scenes: 21 scenes = 21 slides", h)
+        self.assertIn("End of scenes: 21 scenes = 21 pictures", h)
         self.assertIn(STYLE, h)
         self.assertIn("中东 · 古巴比伦", h)
-        self.assertLess(h.index("exactly 21 slides"), h.index("Slide 1 of 21"))
+        self.assertLess(h.index("exactly 21 pictures"), h.index("Slide 1 of 21"))
 
     def test_other_outputs_unchanged(self):
         h = self._html(output="infographic")

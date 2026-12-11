@@ -1,5 +1,6 @@
 """NotebookLM / scene prompt text builders (moved verbatim from gui/downloader.py)."""
 import os
+import json
 import string
 import config
 import config_channel
@@ -417,19 +418,32 @@ def build_program_cast_block(video_detail, mode_label: str = "", output: str = "
     if mode:
         if host_case is None:
             host_case = scene_host_case(video_detail)
-        lines.append("    ** NARRATION MODE RULES (the same rules the scene window and the video window use for this mode):")
-        lines.append("    ** " + _narration_modes.speaking_rule(mode, host_case))
-        lines.append("    ** " + _narration_modes.performance_rule(mode, host_case))
+        if mode == "story" and not audio and output == "slides":
+            lines.append(
+                "    ** STORY FILM: speak_action is source material said by outsiders. Do not show the listed people speaking it, "
+                "and do not draw them sitting in the talk room. Extract the event and its place: a flood is the flood, a tower is a huge tower. "
+                "The listed people are the protagonists of that extracted story. They perform the event in that place, inside the chosen stage world. "
+                "A 讲员, if any, is only a guest cameo, not the lead. Print the keywords in the performed scene."
+            )
+        else:
+            lines.append("    ** NARRATION MODE RULES (the same rules the scene window and the video window use for this mode):")
+            lines.append("    ** " + _narration_modes.speaking_rule(mode, host_case))
+            lines.append("    ** " + _narration_modes.performance_rule(mode, host_case))
     if audio:
         lines.append(
             "    ** This is audio only: make the voices match these people and roles. Speakers name or address "
             "each other so the listener can tell who is who and how they are related."
         )
     else:
-        lines.append(
-            "    ** In every visual, show where each person is and what they are doing, with emotion and action "
-            "that fit the words at that moment and the setting."
-        )
+        if mode == "story" and output == "slides":
+            lines.append(
+                "    ** The picture shows the extracted event in its own place. It does not show the conversation."
+            )
+        else:
+            lines.append(
+                "    ** In every visual, show where each person is and what they are doing, with emotion and action "
+                "that fit the words at that moment and the setting."
+            )
     return "\n".join(lines)
 
 
@@ -608,26 +622,130 @@ def _media_material_override(video: dict, media_path: str) -> str:
     return _media_source_blurb(media_path)
 
 
-_MEDIA_SCENE_LENGTH_NOTE = (
-    # t436u: 生成场景时只按故事片段分场，不限时长 / 字数（建项目时再整理、拆分）
-    "Scenes for a recording: one scene is one relatively independent, complete story fragment of the speech "
-    "(a story moment, one exchange, or one point being made), as long as that fragment needs. "
-    "There is no time limit and no length limit for a scene; the program refines long scenes later. "
-    "Do not cut one fragment in two just to keep scenes short, and do not glue two fragments into one scene. "
-    "A scene starts at the start time of its first sentence. Its end is the start time of the first sentence "
-    "of the next scene, and the last scene ends at N. "
-    "Never cut in the middle of a sentence. Cut where a story fragment or a point is finished, "
-    "where a question has been answered, or where the matter turns. "
-    "Scenes need not be equal and the ends follow the sentence times, so do not repeat round numbers "
-    "such as 30.00 or 60.00 as ends. "
-    "Do not mix two matters in one scene, and keep the order of the speech, "
-    "so the story or the levels stay clear from one scene to the next. "
-    "A recording shorter than 15 seconds is one scene."
-)
+# 音视频一场的秒数。最短、最长由生成对话框选择；默认 10 到 30。最短不能超过最长的一半。
+SCENE_SPAN_MINS = (10, 15, 20, 30)
+SCENE_SPAN_MAXS = (30, 40, 50, 60)
+SCENE_SPAN_DEFAULT = (10, 30)
 
 
-_MEDIA_SCENE_TIMING_NOTE = (
-    _MEDIA_SCENE_LENGTH_NOTE + " "
+def clamp_scene_span(lo, hi) -> tuple[int, int]:
+    """落回允许的一对。不合法就用 10 和 30。最短不超过最长的一半。"""
+    try:
+        lo_n, hi_n = int(lo), int(hi)
+    except (TypeError, ValueError):
+        return SCENE_SPAN_DEFAULT
+    if hi_n not in SCENE_SPAN_MAXS:
+        hi_n = SCENE_SPAN_DEFAULT[1]
+    allowed = [m for m in SCENE_SPAN_MINS if m * 2 <= hi_n]
+    if lo_n not in allowed:
+        lo_n = allowed[-1] if allowed else SCENE_SPAN_DEFAULT[0]
+    return lo_n, hi_n
+
+
+def story_scene_span(owner) -> tuple[int, int]:
+    """这条故事生成场景时选的最短、最长秒数。
+
+    先看传进来的配置，再看它对应的故事行。都没有就用上次在对话框里选的，再没有就是 10 和 30。
+    """
+    srcs = []
+    if isinstance(owner, dict):
+        srcs.append(owner)
+        try:
+            pp = owner.get(project_manager.PROJECT_PROFILE_KEY)
+        except Exception:  # noqa: BLE001
+            pp = None
+        if isinstance(pp, dict):
+            srcs.append(pp)
+        try:
+            _path, _index, row = project_manager.find_project_topic_list_row(owner)
+        except Exception:  # noqa: BLE001
+            row = None
+        if isinstance(row, dict) and row not in srcs:
+            srcs.append(row)
+    for src in srcs:
+        if src.get("scene_span_min") is not None and src.get("scene_span_max") is not None:
+            return clamp_scene_span(src.get("scene_span_min"), src.get("scene_span_max"))
+    try:
+        prefs = config.load_yt_tools_prefs()
+    except Exception:  # noqa: BLE001
+        prefs = {}
+    return clamp_scene_span(
+        prefs.get("scene_gen_span_min", SCENE_SPAN_DEFAULT[0]),
+        prefs.get("scene_gen_span_max", SCENE_SPAN_DEFAULT[1]),
+    )
+
+
+def split_current_scene_prompt(scene: dict, lo: int, hi: int) -> str:
+    """把已经生成的一场再拆细。输入只有这一场。意思转到下一件事情就换一场，再按最短、最长收长度。"""
+    lo, hi = clamp_scene_span(lo, hi)
+    try:
+        start_n, end_n = float(scene.get("start")), float(scene.get("end"))
+        timed = end_n > start_n
+    except (TypeError, ValueError):
+        start_n = end_n = 0.0
+        timed = False
+    lines = [
+        "You are splitting ONE existing scene into finer scenes. Do not write any other part of the program.",
+        "The scene below is already one scene, and it is too long. Replace it with several finer scenes.",
+        "Split by meaning first. A new scene starts when the matter turns: a new point, a new exchange, or a new moment.",
+        f"Then fit the length. Each finer scene is {lo} to {hi} seconds.",
+        f"A piece shorter than {lo} seconds stays with the neighboring piece.",
+        f"A piece longer than {hi} seconds is split again at a sentence end.",
+        "Do not cut in the middle of a sentence.",
+        "Do not rewrite the spoken words. Divide the existing speak_action, in order, across the finer scenes.",
+        "Keep each <N> mark, and the parentheses, with the words they belong to.",
+        "Keep the same episode. Keep the same actor, and drop a person only when that finer piece never shows them.",
+        "caption names that finer piece. visual is only the place for that finer piece: background, light, camera.",
+        "Do not put a person's action in visual.",
+        "Return only a JSON array of the finer scenes. At least 2 objects. No explanation.",
+    ]
+    if timed:
+        lines.append(
+            f"This scene runs from {start_n:.2f} to {end_n:.2f} seconds. "
+            f"The first finer scene starts at {start_n:.2f}. The last finer scene ends at {end_n:.2f}. "
+            "The next scene's start equals this scene's end. "
+            "Every start and every end stays inside that stretch. "
+            "Each scene object includes start and end, in seconds, two decimal places. "
+            "Do not repeat round ends such as 30.00 or 60.00."
+        )
+    else:
+        lines.append("This scene has no start or end. Do not invent start or end.")
+    lines.append("")
+    lines.append("The one scene to split:")
+    lines.append(json.dumps(scene, ensure_ascii=False, indent=2))
+    try:
+        import config_prompt
+
+        lines.append("")
+        lines.append(config_prompt.scene_speaker_id_block().strip())
+    except Exception:  # noqa: BLE001
+        pass
+    return "\n".join(lines)
+
+
+def media_scene_length_note(lo: int = 10, hi: int = 30) -> str:
+    """录音分场的时长。数字是这一次用户选的最短和最长。"""
+    lo, hi = clamp_scene_span(lo, hi)
+    return (
+        "Scenes for a recording: one scene is one relatively independent, complete story fragment of the speech "
+        "(a story moment, one exchange, or one point being made). "
+        f"Each scene is {lo} to {hi} seconds. "
+        f"These two numbers are the minimum and the maximum for this run. "
+        f"A piece shorter than {lo} seconds stays with the neighboring piece. "
+        f"A piece longer than {hi} seconds is split at a sentence end. "
+        f"If the speaker turns to another matter and this piece is already longer than {lo} seconds, start a new scene. "
+        "Do not cut in the middle of a sentence. "
+        "A scene starts at the start time of its first sentence. Its end is the start time of the first sentence "
+        "of the next scene, and the last scene ends at N. "
+        "Scenes need not be equal and the ends follow the sentence times, so do not repeat round numbers "
+        "such as 30.00 or 60.00 as ends. "
+        "Do not mix two matters in one scene, and keep the order of the speech, "
+        "so the story or the levels stay clear from one scene to the next. "
+        f"A recording shorter than {lo} seconds is one scene."
+    )
+
+
+_MEDIA_SCENE_TIMING_TAIL = (
     "When this run splits the recording into more than one scene, every scene object "
     "must include \"start\" and \"end\": seconds on that file, two decimal places. "
     "0.00 is the first moment of the file. N is the Recording length of this file. "
@@ -640,10 +758,20 @@ _MEDIA_SCENE_TIMING_NOTE = (
 )
 
 
-def _prompt_text_for_material(prompt: str, material: str) -> str:
+def media_scene_timing_note(lo: int = 10, hi: int = 30) -> str:
+    return media_scene_length_note(lo, hi) + " " + _MEDIA_SCENE_TIMING_TAIL
+
+
+_MEDIA_SCENE_LENGTH_NOTE = media_scene_length_note()
+_MEDIA_SCENE_TIMING_NOTE = media_scene_timing_note()
+
+
+def _prompt_text_for_material(prompt: str, material: str, span=None) -> str:
     """按这次选中的材料，说明内容来自文字、PDF、音频里的话，还是视频里的话。"""
     if not prompt:
         return prompt
+    lo, hi = clamp_scene_span(*(span if span else SCENE_SPAN_DEFAULT))
+    timing = media_scene_timing_note(lo, hi)
     kind = (material or "analyzed").strip().lower()
     notes = {
         "analyzed": (
@@ -665,14 +793,14 @@ def _prompt_text_for_material(prompt: str, material: str) -> str:
             "Use what is spoken. Do not treat it as a written article or a PDF. "
             "An item may instead supply written analyzed_content, a PDF, or a video whose content is its spoken words. "
             "This run uses the audio.\n"
-            + _MEDIA_SCENE_TIMING_NOTE
+            + timing
         ),
         "video": (
             "Content source for this run: a video file. The material is the speech in that video. "
             "Use the spoken words. Do not use the pictures as the script. "
             "An item may instead supply written analyzed_content, a PDF, or an audio recording. "
             "This run uses the video.\n"
-            + _MEDIA_SCENE_TIMING_NOTE
+            + timing
         ),
         "transcript": (
             "Content source for this run: the written transcript of an audio or video recording, "
@@ -686,8 +814,11 @@ def _prompt_text_for_material(prompt: str, material: str) -> str:
             "The first line is always <1>. There are at most 4 speakers.\n"
             "Scenes from the transcript:\n"
             "- Group whole sentences into scenes. A scene never cuts a sentence. One scene is one relatively "
-            "independent, complete story fragment (a story moment, one exchange, or one point being made), as long as "
-            "that fragment needs. There is no time limit and no length limit for a scene.\n"
+            f"independent, complete story fragment (a story moment, one exchange, or one point being made). "
+            f"Each scene is {lo} to {hi} seconds. "
+            f"A piece shorter than {lo} seconds stays with the neighboring piece. "
+            f"A piece longer than {hi} seconds is split at a sentence end. "
+            f"If the matter turns and the piece is already longer than {lo} seconds, start a new scene.\n"
             "- Walk down the transcript and start a new scene where a story fragment or a point is finished, where a "
             "question has been answered, or where the matter turns. That sentence start is the next scene's start.\n"
             "- A scene's \"start\" is the start time of its first sentence. Its \"end\" is the start time of the "
@@ -702,7 +833,7 @@ def _prompt_text_for_material(prompt: str, material: str) -> str:
             "- Your only job for the speech is the cut: start and end must be sentence start times from the transcript, "
             "so the copied sentences are exactly the ones that belong in the scene.\n"
             "- The 10-second dialogue budget does not apply to this run. Do not condense the speech. "
-            "There is no length limit for a scene.\n"
+            f"The scene length for this run is {lo} to {hi} seconds.\n"
             "- The actor list of each scene follows the transcript speaker numbers of the sentences in that scene. "
             "Place N in the actor list is the person marked <N>: <1> is the first entry, <2> the second, "
             "<3> the third, and so on. Look at the highest transcript speaker number among the sentences in this scene; "
@@ -712,7 +843,7 @@ def _prompt_text_for_material(prompt: str, material: str) -> str:
             "and a person keeps the same place in every scene.\n"
             "The episode rules of this prompt are not changed by any of this. "
             "This run uses the transcript.\n"
-            + _MEDIA_SCENE_TIMING_NOTE
+            + timing
         ),
     }
     names = {

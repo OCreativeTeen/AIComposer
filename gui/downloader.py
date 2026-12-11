@@ -1750,6 +1750,151 @@ class MediaGUIManager:
         threading.Thread(target=work, daemon=True).start()
         return True
 
+    def _split_current_scene_async(
+        self,
+        parent,
+        video_detail: dict,
+        scenes: list,
+        index: int,
+        *,
+        text_backend: str,
+        span: tuple | None,
+        set_scene_json,
+        on_busy=None,
+        on_idle=None,
+        persist_fn=None,
+        on_saved=None,
+        scene_source: str = "",
+        scene_source_path: str = "",
+    ) -> bool:
+        """只把数组里的第 index 条（从 1 计）再拆细，换掉这一条，其它场不动。"""
+        from gui.dl.prompts_notebooklm import SCENE_SPAN_DEFAULT, split_current_scene_prompt
+
+        if not (1 <= index <= len(scenes)) or not isinstance(scenes[index - 1], dict):
+            messagebox.showwarning("场景生成", "当前这一条不在数组里，没有拆。", parent=parent)
+            return False
+        original = scenes[index - 1]
+        lo, hi = span if span else SCENE_SPAN_DEFAULT
+        prompt = split_current_scene_prompt(original, lo, hi)
+        if on_busy:
+            on_busy()
+
+        def work():
+            err_msg = ""
+            pieces = None
+            try:
+                pieces = self._generate_json_list(prompt, text_backend)
+            except Exception as exc:  # noqa: BLE001
+                err_msg = str(exc)
+
+            def apply():
+                if on_idle:
+                    on_idle()
+                if err_msg:
+                    show_auto_close_popup(parent, "生成失败", err_msg, kind="error")
+                    return
+                if not pieces or len(pieces) < 2:
+                    messagebox.showinfo(
+                        "场景生成",
+                        f"第 {index} 条没有拆成多场，原来的这一条还在。",
+                        parent=parent,
+                    )
+                    return
+                kept = []
+                for piece in pieces:
+                    if not isinstance(piece, dict):
+                        continue
+                    piece["episode"] = original.get("episode") or piece.get("episode") or ""
+                    if not str(piece.get("actor") or "").strip():
+                        piece["actor"] = original.get("actor") or ""
+                    kept.append(piece)
+                if len(kept) < 2:
+                    messagebox.showinfo(
+                        "场景生成",
+                        f"第 {index} 条没有拆成多场，原来的这一条还在。",
+                        parent=parent,
+                    )
+                    return
+                for j, piece in enumerate(kept, 1):
+                    piece["shot"] = f"{j}-{len(kept)}"
+                src_kind = project_manager.normalize_scene_source(scene_source) if str(scene_source or "").strip() else ""
+                if src_kind in (project_manager.SCENE_SOURCE_AUDIO, project_manager.SCENE_SOURCE_VIDEO):
+                    try:
+                        from utility.media_transcript import apply_verbatim_speaking, read_timed_transcript_text
+
+                        transcript_text = read_timed_transcript_text(scene_source_path, video_detail)
+                        if transcript_text:
+                            copied, _missed = apply_verbatim_speaking(kept, transcript_text)
+                            print(f"SPEAKING: 拆开的第 {index} 条，按文字稿写回 {copied} 场")
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"⚠️ 文字稿原句没有写回：{exc}")
+                try:
+                    from utility.speaker_ids import align_story_speakers
+
+                    kept, notes = align_story_speakers(kept)
+                    for note in notes:
+                        print(f"⚠️ 人物编号：{note}")
+                except Exception as exc:  # noqa: BLE001
+                    print(f"⚠️ 人物编号检查没做：{exc}")
+                try:
+                    from utility.speaker_order import normalize_scenes
+
+                    normalize_scenes(kept)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"⚠️ 人物对位没做：{exc}")
+                merged = list(scenes[: index - 1]) + list(kept) + list(scenes[index:])
+                video_detail["scene_content"] = merged
+                set_scene_json(json.dumps(merged, ensure_ascii=False, indent=2))
+                persist = persist_fn or (lambda vd, parent=None: self._persist_video_detail_story(vd, parent=parent))
+                if not persist(video_detail, parent=parent):
+                    return
+                if callable(on_saved):
+                    try:
+                        on_saved()
+                    except Exception:
+                        pass
+                show_auto_close_popup(
+                    parent,
+                    "已拆细这一场",
+                    f"第 {index} 条拆成 {len(kept)} 场。现在一共 {len(merged)} 场。",
+                )
+
+            self.root.after(0, apply)
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def _generate_json_list(self, prompt: str, text_backend: str) -> list | None:
+        """场景文字：按所选后端要一份 JSON 数组。只发文字，不带音视频附件。"""
+        backend = (text_backend or "").strip().lower()
+        if backend in ("deepseek", "strata"):
+            who = "DeepSeek" if backend == "deepseek" else "Strata"
+            if backend == "deepseek" and not os.getenv("DEEPSEEK_API_KEY"):
+                raise RuntimeError("没有找到 DeepSeek 密钥：请在 .env 里加一行 DEEPSEEK_API_KEY=你的密钥。")
+            ds = llm_api.LLMApi(llm_api.DEEPSEEK if backend == "deepseek" else llm_api.STRATA)
+            ds.manual_fallback = False
+            if backend == "strata":
+                ds.strata_client = ds.strata_client.with_options(timeout=llm_api.STRATA_SCENE_TIMEOUT_S)
+            parsed = ds.generate_json(prompt, "", expect_list=True)
+            if not parsed and ds.last_error:
+                raise RuntimeError(f"{who} 调用失败：{ds.last_error}")
+        else:
+            parsed = self.llm_api_manual.generate_json(
+                prompt, "", expect_list=True,
+                extra=({"text_backend": backend} if backend in ("grok", "gemini") else None),
+            )
+        if isinstance(parsed, dict):
+            one = _normalize_scene_dict_entry(parsed)
+            return [one] if one else None
+        if isinstance(parsed, list):
+            out = []
+            for item in parsed:
+                one = _normalize_scene_dict_entry(item) if isinstance(item, dict) else None
+                if one:
+                    out.append(one)
+            return out or None
+        return None
+
     def _story_profile(self, video_detail: dict) -> dict:
         prof = video_detail.get(project_manager.PROJECT_PROFILE_KEY) if isinstance(video_detail, dict) else None
         return prof if isinstance(prof, dict) else {}

@@ -1739,6 +1739,9 @@ def hydrate_config_cover_media(cfg: dict, video_detail: dict | None = None) -> N
         src_path = str(row.get("scene_source_path") or "").strip()
         if src_path and not str(cfg.get("scene_source_path") or "").strip():
             cfg["scene_source_path"] = src_path
+        if row.get("scene_span_min") is not None and row.get("scene_span_max") is not None:
+            cfg["scene_span_min"] = row.get("scene_span_min")
+            cfg["scene_span_max"] = row.get("scene_span_max")
 
     for k, v in media.items():
         if not v:

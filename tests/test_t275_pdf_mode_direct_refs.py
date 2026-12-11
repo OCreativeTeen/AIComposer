@@ -274,7 +274,8 @@ class SceneEditorWiring(unittest.TestCase):
         self.assertIn("if not pdf_text_mode:\n                                    attachment = _eff_pdf", body.replace("\r\n", "\n"))
         self.assertIn("if kind == \"pdf\" or pdf_text_mode:\n                            source_kind = project_manager.SCENE_SOURCE_PDF", body.replace("\r\n", "\n"))
         # 后端窗：文字模式没有附件 → DeepSeek / Strata 文字都可选；一页一个场景 → t272 那样
-        self.assertIn("text_only_blocked=self.llm_api.__class__._attachment_kind(attachment or \"\")", body)
+        self.assertIn("text_only_blocked=material_var.get() == \"media\"", body)
+        self.assertIn("self.llm_api.__class__._attachment_kind(attachment or \"\")", body)
 
     def test_steps_note_only_in_per_page_mode(self):
         se = self.se

@@ -76,7 +76,8 @@ class LabelTest(unittest.TestCase):
         src = (ROOT / "config.py").read_text(encoding="utf-8")
         self.assertNotIn('("Series . Podcast"', src)
         self.assertNotIn('("Series · Counselor"', src)
-        self.assertIn('config_channel.SERIES_STYLE_LABELS["story_act"]', src)
+        self.assertIn('config_channel.SERIES_STYLE_LABELS["story"]', src)
+        self.assertNotIn('config_channel.SERIES_STYLE_LABELS["story_act"]', src)
 
 
 class StoryStyleTest(unittest.TestCase):

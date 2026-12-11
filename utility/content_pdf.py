@@ -39,7 +39,34 @@ FIELD_LABELS = {
     "Slide caption": "说明文字（写在这一页上）/ Slide caption",
 }
 
-# t428u: 演示文稿：每一场写明这一页上能有什么字（按说明文字）
+# 生成节目 · 故事：讲话是素材，场景描述里的房间不要画
+STORY_PDF_NOTE = (
+    "讲话是局外人的素材，不是台词。从每一场的素材里提出要演的事和发生的地方。"
+    "大洪水就画大洪水，巴别塔就画一座很大的塔。名单里的人物是这个故事的主角，在这个场景里把这件事演出来，不坐着谈话。"
+    "场景描述里的房间不要画。选了舞台时，这件事发生在那个作品的世界里。"
+    " The talk is source material. Extract the event and its place. The listed people are the protagonists of that event. "
+    "Do not draw them sitting and talking, and do not draw the talk room."
+)
+
+
+def story_pdf_field(label: str, text: str) -> tuple[str, str]:
+    """故事幻灯片：场景描述是谈话房间，讲话是待提取的素材。"""
+    if label == "场景描述 / Shown":
+        return (
+            "谈话房间（不要画）/ Talk room (do not draw)",
+            "不要把这个房间画出来。这一页的场景从下面的素材里提出来。\n" + text,
+        )
+    if label == "讲话 / Dialogue":
+        return (
+            "素材（从这里提取要演的故事）/ Source (extract the story to perform)",
+            "这是局外人说的话，不是台词。提出这一场的事、发生的地方，和 1 到 2 个关键词。"
+            "名单里的人物是这个故事的主角，在那个场景里演出来。\n" + text,
+        )
+    if label.startswith("人物"):
+        return label, "这些人是抽出来的故事里的主角，不是坐着谈话的人。\n" + text
+    return label, text
+
+
 DECK_TEXT_NOTES = {
     "keywords": ("这一页的文字 / On-slide text",
                  "只有 1 到 2 个关键词，融进背景画面；下面的内容只用来理解这一场，由声音讲出来。"
@@ -108,6 +135,7 @@ def build_content_pdf(
     style: str = "",
     place: str = "",
     text: str = "",
+    story: bool = False,
 ) -> str:
     """生成 content.pdf（覆盖），返回路径。
 
@@ -159,16 +187,23 @@ def build_content_pdf(
     total = len(payload)
     deck = output == "slides"
     if deck:  # t427u
-        parts.append(f"<h1>共 {total} 场 = 演示文稿正好 {total} 页 / {total} scenes = exactly {total} slides</h1>")
+        parts.append(f"<h1>共 {total} 场 = 一场一页，一共 {total} 页 / {total} scenes = exactly {total} pictures, one scene each</h1>")
         parts.append(f'<p class="text">一场一页，按顺序：第 k 页 = 场景 k（k = 1–{total}）。'
-                     f"Slide k shows scene k (k = 1–{total}), in this order, one scene per slide.</p>")
+                     f"每一页是这一场在场景里演出来的画面。"
+                     f"Page k is scene k (k = 1–{total}), in this order, one scene per page.</p>")
         if (style or "").strip():
             parts.append(f'<p class="text">画风 / Art style（每一页 / every slide）：{html.escape(style.strip())}</p>')
         if (place or "").strip():
             parts.append(f'<p class="text">地域 · 时代 / Place and period（每一页 / every slide）：{html.escape(place.strip())}</p>')
         if deck_text:  # t428u
+            note = DECK_TEXT_NOTES[deck_text][1]
+            if story and deck_text == "keywords":
+                note = ("从素材里提出 1 到 2 个关键词，印在演出来的场景里。不要把素材念出来，也不要画成两个人在谈话。"
+                        " Print 1-2 keywords from the source into the performed scene. Do not draw the talk.")
             parts.append(f'<p class="text">说明文字 / On-slide text（每一页 / every slide）：'
-                         f'{html.escape(DECK_TEXT_NOTES[deck_text][1])}</p>')
+                         f'{html.escape(note)}</p>')
+        if story:
+            parts.append(f'<p class="text">{html.escape(STORY_PDF_NOTE)}</p>')
     for n, (scene, item) in enumerate(zip(scenes, payload), start=1):
         if multi and groups[n - 1] != last_group:
             last_group = groups[n - 1]
@@ -188,16 +223,23 @@ def build_content_pdf(
                 parts.append(f'<p><img src="{name}"/></p>')
         fields = _split_fields(item.get("show_this_content", ""))
         if deck and deck_text:  # t428u: 先写这一页上能有什么字
-            fields.insert(0, DECK_TEXT_NOTES[deck_text])
+            note = DECK_TEXT_NOTES[deck_text]
+            if story and deck_text == "keywords":
+                note = ("这一页的文字 / On-slide text",
+                        "从素材里提出 1 到 2 个关键词，印在演出来的场景里。素材不是台词。"
+                        " Print 1-2 keywords from the source into the performed scene. The source is not spoken lines.")
+            fields.insert(0, note)
         if override and (has_speaker or silent):
             fields.append(("换成 / People override", f"draw every person as {override}"))
         for label, text in fields:
+            if story:
+                label, text = story_pdf_field(label, text)
             if label:
                 parts.append(f'<p class="label">{html.escape(label)}:</p>')
             body = html.escape(text).replace("\n", "<br/>")
             parts.append(f'<p class="text">{body}</p>')
     if deck:
-        parts.append(f"<h2>场景到此结束：共 {total} 场 = {total} 页 / End of scenes: {total} scenes = {total} slides</h2>")
+        parts.append(f"<h2>场景到此结束：共 {total} 场 = {total} 页 / End of scenes: {total} scenes = {total} pictures</h2>")
     parts.append("</body>")
     archive = fitz.Archive(tmp)
     if font:

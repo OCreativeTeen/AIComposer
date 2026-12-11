@@ -202,7 +202,8 @@ class WiringTest(unittest.TestCase):
     def test_dialog(self):
         with open(os.path.join(_ROOT, "gui", "slide_prompt_dialog.py"), encoding="utf-8") as f:
             s = f.read()
-        self.assertIn("content_source=CONTENT_PDF_NAME, text=text_var.get()))", s)
+        self.assertIn("text=text_var.get(),", s)
+        self.assertIn("_story_film = _deck and _norm_mode(program_key) == \"story\"", s)
         self.assertIn('text=text_var.get() if _deck else "",', s)
         self.assertEqual(s.count("prompt = _with_text_lock(prompt, output_var.get(), style, text_var.get()"), 2)
         self.assertIn("def _with_text_lock(", s)

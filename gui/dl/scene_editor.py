@@ -2561,7 +2561,7 @@ class SceneEditorImpl:
                 textvariable=setting_region_var,
                 values=list(config_prompt.SETTING_PLACES.keys()),
                 state="readonly",
-                width=7,
+                width=10,
             )
             setting_region_combo.pack(side=tk.LEFT, padx=(0, 6))
             ttk.Label(size_frm, text="时代").pack(side=tk.LEFT, padx=(0, 4))
@@ -2576,8 +2576,13 @@ class SceneEditorImpl:
                 if setting_era_var.get() not in eras:
                     setting_era_var.set(eras[0] if eras else "")
 
+            _stage_refresh = {"fn": None}
+
             def _commit_setting_place(_e=None):
                 _sync_setting_eras()
+                fn = _stage_refresh.get("fn")
+                if callable(fn):
+                    fn()
                 project_manager.remember_setting_place(setting_region_var.get(), setting_era_var.get())
                 project_manager.channel_pref_set(  # t224u
                     _ch_key, setting_region=setting_region_var.get(), setting_era=setting_era_var.get())
@@ -2623,10 +2628,11 @@ class SceneEditorImpl:
                 except Exception:  # noqa: BLE001
                     pass
 
-            _story_stage.build_controls(
+            _stage_box, _stage_sync = _story_stage.build_controls(
                 size_frm, get_owner=lambda: video_detail, get_topic=_stage_topic, persist=_stage_persist,
                 set_place=_stage_set_place, get_place=lambda: (setting_region_var.get(), setting_era_var.get()),
             )
+            _stage_refresh["fn"] = getattr(_stage_box, "refresh_for_place", None)
 
             ttk.Label(size_frm, text="风格").pack(side=tk.LEFT, padx=(12, 2))
             visual_style_combo = ttk.Combobox(
@@ -2890,7 +2896,18 @@ class SceneEditorImpl:
                         dialogue_mode=(dialogue_mode_var.get() or "").strip(),
                         prompt_params=_scene_prompt_params(),
                     )
-                    return _prompt_text_for_material(prompt, kind) or ""
+                    span = None
+                    if kind in ("audio", "video", "transcript"):
+                        try:
+                            from gui.dl.prompts_notebooklm import clamp_scene_span
+
+                            _prefs = config.load_yt_tools_prefs()
+                            span = clamp_scene_span(
+                                _prefs.get("scene_gen_span_min"), _prefs.get("scene_gen_span_max")
+                            )
+                        except Exception:
+                            span = None
+                    return _prompt_text_for_material(prompt, kind, span) or ""
                 except Exception:
                     return ""
 
@@ -3314,23 +3331,66 @@ class SceneEditorImpl:
             _selected_material_kind = scene_ui["selected_material_kind"]
             _require_media_transcript = scene_ui["require_media_transcript"]
             scene_source_var = tk.StringVar()
+            scene_pos_var = tk.StringVar(value="共 0 条")
 
             def _refresh_scene_source_label() -> None:
                 kind = video_detail.get("scene_source") if isinstance(video_detail, dict) else ""
                 try:
                     scene_source_var.set(
-                        f"scene_content（JSON 数组）    来源：{project_manager.scene_source_label(kind)}"
+                        f"来源：{project_manager.scene_source_label(kind)}"
                     )
                 except tk.TclError:
                     pass
 
             dlg._refresh_scene_source_label = _refresh_scene_source_label
             _refresh_scene_source_label()
-            ttk.Label(frm, textvariable=scene_source_var).pack(anchor=tk.W, pady=(0, 2))
+            scene_head = ttk.Frame(frm)
+            scene_head.pack(anchor=tk.W, fill=tk.X, pady=(0, 2))
+            ttk.Label(scene_head, text="scene_content（JSON 数组）").pack(side=tk.LEFT)
+            ttk.Label(scene_head, textvariable=scene_pos_var, foreground="#0b57d0").pack(
+                side=tk.LEFT, padx=(12, 0)
+            )
+            ttk.Label(scene_head, textvariable=scene_source_var).pack(side=tk.LEFT, padx=(16, 0))
             tx = scrolledtext.ScrolledText(
                 frm, wrap=tk.WORD, width=100, height=5, font=("Consolas", 10)
             )
             tx.pack(fill=tk.X, expand=False, pady=(0, 8))
+
+            _pos_busy = {"on": False}
+
+            def _scene_cursor_offset() -> int:
+                n = tx.count("1.0", "insert", "chars")
+                if not n:
+                    return 0
+                return int(n[0] if isinstance(n, tuple) else n)
+
+            def _refresh_scene_pos(_event=None) -> None:
+                from utility.scene_json import scene_array_place_label
+
+                try:
+                    raw = tx.get("1.0", "end-1c")
+                    scene_pos_var.set(scene_array_place_label(raw, _scene_cursor_offset()))
+                except tk.TclError:
+                    pass
+
+            def _on_scene_text_modified(_event=None) -> None:
+                if _pos_busy["on"]:
+                    return
+                try:
+                    if not tx.edit_modified():
+                        return
+                    _pos_busy["on"] = True
+                    tx.edit_modified(False)
+                except tk.TclError:
+                    return
+                finally:
+                    _pos_busy["on"] = False
+                _refresh_scene_pos()
+
+            tx.bind("<<Modified>>", _on_scene_text_modified, add="+")
+            tx.bind("<KeyRelease>", _refresh_scene_pos, add="+")
+            tx.bind("<ButtonRelease-1>", _refresh_scene_pos, add="+")
+            scene_ui["refresh_scene_pos"] = _refresh_scene_pos
             # t439u: 去掉「双击用剪贴板替换全文」；普通双击 = Tk 默认选词，Ctrl+双击 = 看参考图（见下）
             scene_ui["tx"] = tx
 
@@ -3593,13 +3653,19 @@ class SceneEditorImpl:
                         except Exception as exc:  # noqa: BLE001
                             print(f"⚠️ 自动摘要没有启动:{exc}")
 
-                    def _ask_scene_text_backend(parent, text_only_blocked: bool = False, pdf_source: bool = False) -> str:
+                    def _ask_scene_text_backend(parent, text_only_blocked: bool = False, pdf_source: bool = False, ask_span: bool = False, current_index: int = 0, current_caption: str = ""):
                         """t119u/t121u: 场景生成前选 Grok / Gemini / DeepSeek / Strata（记住上次；DeepSeek 直接调 API）。取消 / Esc 返回空串。
-                        t272: 素材是 PDF（pdf_source）时 Strata 可选（一页一页看图，一页一场）；DeepSeek 仍不行；音频 / 视频两个都不行。"""
+                        音视频（含文字稿）只许 Grok / Gemini。PDF 时 Strata 可以一页一看，DeepSeek 不行。
+                        音视频再选一场的最短、最长秒数。光标在某一条上时，可以只把这一条再拆细。
+                        返回 (后端, (最短, 最长) 或 None, 要拆的第几条或 0)。"""
+                        from gui.dl.prompts_notebooklm import SCENE_SPAN_DEFAULT, SCENE_SPAN_MAXS, SCENE_SPAN_MINS, clamp_scene_span
+
                         pref_key = "scene_gen_text_backend"
                         try:
-                            last = str(config.load_yt_tools_prefs().get(pref_key) or "grok").lower()
+                            prefs = config.load_yt_tools_prefs()
+                            last = str(prefs.get(pref_key) or "grok").lower()
                         except Exception:
+                            prefs = {}
                             last = "grok"
                         if last not in ("grok", "gemini", "deepseek", "strata"):
                             last = "grok"
@@ -3611,14 +3677,43 @@ class SceneEditorImpl:
                         box.transient(parent)
                         box.resizable(False, False)
                         res = {"v": ""}
+                        span_pick = {"v": None}
+                        split_pick = {"v": 0}
+                        mode = tk.StringVar(value="all")
+                        show_span = ask_span or current_index >= 1
                         ttk.Label(box, text="用哪个生成场景文字？", font=("Microsoft YaHei UI", 11)).pack(padx=20, pady=(14, 8))
+                        if current_index >= 1:
+                            cap = (current_caption or "").strip()
+                            if len(cap) > 18:
+                                cap = cap[:18] + "…"
+                            which = f"当前第 {current_index} 条" + (f" · {cap}" if cap else "")
+                            mode_box = ttk.Frame(box)
+                            mode_box.pack(padx=20, pady=(0, 8), anchor=tk.W)
+                            ttk.Radiobutton(mode_box, text="全部重新生成", variable=mode, value="all").pack(anchor=tk.W)
+                            ttk.Radiobutton(
+                                mode_box, text=f"只把{which}再拆细", variable=mode, value="one",
+                            ).pack(anchor=tk.W)
                         row = ttk.Frame(box)
-                        row.pack(padx=20, pady=(0, 14))
+                        row.pack(padx=20, pady=(0, 8 if show_span else 14))
+                        span_boxes = {}
 
                         def pick(v):
+                            if text_only_blocked and v in text_only and mode.get() != "one":
+                                return
                             res["v"] = v
+                            remembered = {pref_key: v}
+                            if show_span and span_boxes:
+                                lo_s, hi_s = clamp_scene_span(
+                                    str(span_boxes["lo"].get()).replace("秒", ""),
+                                    str(span_boxes["hi"].get()).replace("秒", ""),
+                                )
+                                span_pick["v"] = (lo_s, hi_s)
+                                remembered["scene_gen_span_min"] = lo_s
+                                remembered["scene_gen_span_max"] = hi_s
+                            if mode.get() == "one" and current_index >= 1:
+                                split_pick["v"] = current_index
                             try:
-                                config.save_yt_tools_prefs({pref_key: v})
+                                config.save_yt_tools_prefs(remembered)
                             except Exception as exc:
                                 print(f"⚠️ 场景生成选择没有记下：{exc}")
                             box.destroy()
@@ -3633,9 +3728,83 @@ class SceneEditorImpl:
                             ttk.Label(
                                 box,
                                 text=("素材是 PDF：DeepSeek 不支持；Strata 一页一页看图，一页一个场景" if pdf_source
-                                      else "素材是音频 / 视频，DeepSeek / Strata 不支持"),
+                                      else "音视频生成场景用 Grok 或 Gemini。只拆当前这一条时，四个都可以，因为只把这一场的文字送进去。"),
+                                foreground="gray40",
+                            ).pack(padx=20, pady=(0, 6 if show_span else 12))
+                        if show_span:
+                            lo0, hi0 = clamp_scene_span(
+                                prefs.get("scene_gen_span_min", SCENE_SPAN_DEFAULT[0]),
+                                prefs.get("scene_gen_span_max", SCENE_SPAN_DEFAULT[1]),
+                            )
+                            span_row = ttk.Frame(box)
+                            span_row.pack(padx=20, pady=(0, 4))
+                            ttk.Label(span_row, text="一场最短").pack(side=tk.LEFT)
+                            min_box = ttk.Combobox(span_row, width=7, state="readonly")
+                            min_box.pack(side=tk.LEFT, padx=(6, 14))
+                            ttk.Label(span_row, text="一场最长").pack(side=tk.LEFT)
+                            max_box = ttk.Combobox(span_row, width=7, state="readonly")
+                            max_box.pack(side=tk.LEFT, padx=(6, 0))
+                            span_boxes["lo"] = min_box
+                            span_boxes["hi"] = max_box
+                            guard = {"on": False}
+
+                            def _sec(text) -> int:
+                                return int(str(text).replace("秒", "").strip())
+
+                            def _show_min(hi_n: int) -> None:
+                                allowed = [m for m in SCENE_SPAN_MINS if m * 2 <= hi_n]
+                                min_box["values"] = [f"{m} 秒" for m in allowed]
+                                cur = _sec(min_box.get()) if min_box.get() else lo0
+                                if cur not in allowed:
+                                    cur = allowed[-1]
+                                min_box.set(f"{cur} 秒")
+
+                            def _show_max(lo_n: int) -> None:
+                                allowed = [m for m in SCENE_SPAN_MAXS if lo_n * 2 <= m]
+                                max_box["values"] = [f"{m} 秒" for m in allowed]
+                                cur = _sec(max_box.get()) if max_box.get() else hi0
+                                if cur not in allowed:
+                                    cur = allowed[0]
+                                max_box.set(f"{cur} 秒")
+
+                            def _on_max(_e=None):
+                                if guard["on"]:
+                                    return
+                                guard["on"] = True
+                                try:
+                                    _show_min(_sec(max_box.get()))
+                                finally:
+                                    guard["on"] = False
+
+                            def _on_min(_e=None):
+                                if guard["on"]:
+                                    return
+                                guard["on"] = True
+                                try:
+                                    _show_max(_sec(min_box.get()))
+                                finally:
+                                    guard["on"] = False
+
+                            max_box.set(f"{hi0} 秒")
+                            _show_max(lo0)
+                            min_box.set(f"{lo0} 秒")
+                            _show_min(hi0)
+                            min_box.bind("<<ComboboxSelected>>", _on_min)
+                            max_box.bind("<<ComboboxSelected>>", _on_max)
+                            ttk.Label(
+                                box,
+                                text="最短不超过最长的一半。最长 30 秒时，最短最多 15 秒；最长 60 秒时，最短可以到 30 秒。",
                                 foreground="gray40",
                             ).pack(padx=20, pady=(0, 12))
+
+                        def _sync_backend_buttons(*_a):
+                            splitting = mode.get() == "one"
+                            for name, button in btns.items():
+                                blocked = text_only_blocked and name in text_only and not splitting
+                                button.state(["disabled"] if blocked else ["!disabled"])
+
+                        if current_index >= 1:
+                            mode.trace_add("write", _sync_backend_buttons)
                         ttk.Button(row, text="取消", width=8, command=box.destroy).pack(side=tk.LEFT, padx=6)
                         box.bind("<Escape>", lambda _e: box.destroy())
                         box.bind("<Return>", lambda _e: pick(last))
@@ -3653,7 +3822,7 @@ class SceneEditorImpl:
                             pass
                         box.grab_set()
                         parent.wait_window(box)
-                        return res["v"]
+                        return res["v"], span_pick["v"], split_pick["v"]
 
                     def on_smart_generate():
                         label = (prompt_combo_var.get() or "").strip()
@@ -3885,10 +4054,6 @@ class SceneEditorImpl:
                                 return
                             kind = _selected_material_kind()
                             override = _media_material_override(video_detail, media_path)
-                        source_note = _prompt_text_for_material(" ", kind).strip()
-                        if source_note:
-                            user_instr = (user_instr + "\n\n" + source_note).strip() if user_instr else source_note
-                            _pdf_raw_instr = (_pdf_raw_instr + "\n\n" + source_note).strip() if _pdf_raw_instr else source_note
                         attachment = ""
                         pdf_original = ""
                         pdf_source_range = None  # t271: 场景生成用的页范围，和场景一起存（scene_source_range）
@@ -3924,14 +4089,62 @@ class SceneEditorImpl:
                                 if _media_kind_for_path(source_path) == "video"
                                 else project_manager.SCENE_SOURCE_AUDIO
                             )
-                        backend = _ask_scene_text_backend(
+                        from utility.scene_json import scene_array_index
+
+                        _raw_now = tx.get("1.0", "end-1c")
+                        _split_index = scene_array_index(_raw_now, _scene_cursor_offset())
+                        _split_scenes = _parse_scene_json_list(_raw_now) or []
+                        _split_caption = ""
+                        if (
+                            not (1 <= _split_index <= len(_split_scenes))
+                            or not isinstance(_split_scenes[_split_index - 1], dict)
+                        ):
+                            _split_index = 0
+                        else:
+                            _split_caption = str(_split_scenes[_split_index - 1].get("caption") or "")
+                        backend, span, split_at = _ask_scene_text_backend(
                             dlg,
-                            text_only_blocked=self.llm_api.__class__._attachment_kind(attachment or "")
+                            text_only_blocked=material_var.get() == "media"
+                            or self.llm_api.__class__._attachment_kind(attachment or "")
                             in ("pdf", "audio", "video"),
                             pdf_source=self.llm_api.__class__._attachment_kind(attachment or "") == "pdf",
+                            ask_span=source_kind in (
+                                project_manager.SCENE_SOURCE_AUDIO,
+                                project_manager.SCENE_SOURCE_VIDEO,
+                            ),
+                            current_index=_split_index,
+                            current_caption=_split_caption,
                         )
                         if not backend:
                             return  # 取消 / Esc
+                        if span:
+                            video_detail["scene_span_min"] = int(span[0])
+                            video_detail["scene_span_max"] = int(span[1])
+                            _span_pp = video_detail.get(project_manager.PROJECT_PROFILE_KEY)
+                            if isinstance(_span_pp, dict):
+                                _span_pp["scene_span_min"] = int(span[0])
+                                _span_pp["scene_span_max"] = int(span[1])
+                        if split_at:
+                            self._split_current_scene_async(
+                                dlg,
+                                video_detail,
+                                _split_scenes,
+                                split_at,
+                                text_backend=backend,
+                                span=span,
+                                set_scene_json=lambda merged: (tx.delete("1.0", tk.END), tx.insert("1.0", merged)),
+                                on_busy=lambda: _busy(smart_btn),
+                                on_idle=lambda: _idle(smart_btn),
+                                persist_fn=persist,
+                                on_saved=_on_smart_saved,
+                                scene_source=source_kind,
+                                scene_source_path=source_path,
+                            )
+                            return
+                        source_note = _prompt_text_for_material(" ", kind, span).strip()
+                        if source_note:
+                            user_instr = (user_instr + "\n\n" + source_note).strip() if user_instr else source_note
+                            _pdf_raw_instr = (_pdf_raw_instr + "\n\n" + source_note).strip() if _pdf_raw_instr else source_note
                         scene_ui["last_text_backend"] = backend
                         self._run_scene_smart_generate_async(
                             dlg,

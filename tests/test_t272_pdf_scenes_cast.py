@@ -536,7 +536,8 @@ class SceneWindowWiring(unittest.TestCase):
     def test_backend_dialog_unlocks_strata_for_pdf_only(self):
         self.assertIn('text_only = ("deepseek",) if pdf_source else ("deepseek", "strata")', self.se)
         self.assertIn("素材是 PDF：DeepSeek 不支持；Strata 一页一页看图，一页一个场景", self.se)
-        self.assertIn("素材是音频 / 视频，DeepSeek / Strata 不支持", self.se)
+        self.assertIn("音视频生成场景用 Grok 或 Gemini。", self.se)
+        self.assertIn('text_only_blocked=material_var.get() == "media"', self.se)
         self.assertNotIn("素材是 PDF/音视频，DeepSeek / Strata 不支持", self.se)
         self.assertIn('pdf_source=self.llm_api.__class__._attachment_kind(attachment or "") == "pdf"', self.se)
         self.assertIn("pdf_user_instruction=_pdf_raw_instr", self.se)

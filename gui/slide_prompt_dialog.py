@@ -881,10 +881,15 @@ def open_slide_prompt_dialog(
         prompt = prepend_fyi(prompt, get_fyi_text(), include=bool(fyi_include_var.get()))
         _bg_on = bool(bg_include_var.get())
         _deck = output_var.get() == "slides"
+        from utility.narration_modes import normalize as _norm_mode
+        _story_film = _deck and _norm_mode(program_key) == "story"
         if _deck:  # t427u: 页数 + 画风 + 地域时代：放在最前面，也是填进 NotebookLM 自定义框的第一段
+            _stage_name = str(stage_info.get("stage") or "").strip() if isinstance(stage_info, dict) else ""
             prompt = config_prompt.with_notebooklm_deck_lock(prompt, config_prompt.notebooklm_deck_lock(
                 len(scenes), style, region=region if _bg_on else "", era=era if _bg_on else "",
-                content_source=CONTENT_PDF_NAME, text=text_var.get()))  # t428u: 说明文字紧跟画风
+                content_source=CONTENT_PDF_NAME, text=text_var.get(),
+                story=_story_film, stage=_stage_name if _story_film else "",
+            ))
             print(f"全集生成：演示文稿硬性要求 = 正好 {len(scenes)} 页，画风 {style}"
                   + (f"，{region} · {era}" if _bg_on and config_prompt.setting_place_phrase(region, era) else ""))
         prompt = _with_program_performance(prompt)
@@ -913,6 +918,7 @@ def open_slide_prompt_dialog(
                 text=text_var.get() if _deck else "",  # t428u: 每页写明这一页上能有什么字
                 place=(f"{region} · {era}" if (_deck and _bg_on and config_prompt.setting_place_phrase(region, era))
                        else ""),
+                story=_story_film,
             )
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("全集生成", f"生成 {CONTENT_PDF_NAME} 失败：{exc}", parent=dlg)

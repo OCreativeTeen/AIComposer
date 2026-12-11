@@ -118,14 +118,20 @@ class WiringTest(unittest.TestCase):
         self.assertNotIn("split_long_transcript_scenes(", src)
 
     def test_llm_not_limited(self):
-        # t436u: 提示词只按完整的故事片段分场，不限时长 / 字数
+        # 录音分场默认 10 到 30 秒；生成对话框可以改成另一对最短、最长。
+        from gui.dl.prompts_notebooklm import media_scene_length_note
+
+        note = media_scene_length_note()
+        self.assertIn("complete story fragment", note)
+        self.assertIn("10 to 30 seconds", note)
         for rel in ("gui/dl/prompts_notebooklm.py", "config_channel.py"):
             src = (ROOT / rel).read_text(encoding="utf-8")
             with self.subTest(rel=rel):
                 self.assertNotIn("115 units", src)
                 self.assertIn("complete story fragment", src)
-                self.assertIn("no length limit", src)
+                self.assertNotIn("no length limit", src)
                 self.assertNotIn("15 to 50", src)
+        self.assertIn("10 to 30 seconds", (ROOT / "config_channel.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

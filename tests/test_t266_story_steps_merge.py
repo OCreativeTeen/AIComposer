@@ -72,7 +72,8 @@ class ThreeModesOnly(unittest.TestCase):
             '                   for ch, c in config.CHANNEL_CONFIG.items()},\n'
             '       "fallback": commands.scene_lm_choice_labels_fallback()}\n'
             'print(json.dumps(out, ensure_ascii=False))')
-        self.assertEqual(res["choices"]["counseling"], THREE)
+        self.assertEqual(res["choices"]["counseling"], ["播客", "故事"])
+        self.assertEqual(res["choices"]["comic"], ["播客", "故事"])
         for ch, labels in res["choices"].items():
             for lab in labels:
                 self.assertNotIn("短故事", lab, ch)

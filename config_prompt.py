@@ -866,6 +866,33 @@ NOTEBOOKLM_VISUAL_RULE = (
     "- 幻灯片和信息图上也不要出现「材料中的第一点」「资料指出」这类说法；画面上若有文字（标题或关键词），也用第一人称、自己的视角来写。\n"
     "- Slides and infographics: no \"point one of the material\" style wording; any text that does appear (a title or a keyword) keeps the first-person, own-perspective framing."
 )
+NOTEBOOKLM_STORY_SLIDE_MARK = "【这一页在演】"
+NOTEBOOKLM_STORY_SLIDE_LEAD = (
+    "产物：故事片，一场一页。讲话是局外人的素材，不是台词。"
+    "从每一场的话里提出要演的事和发生的地方，画那件事。不要画两个人坐着谈话，也不要画谈话的房间。"
+    "Output: a story film, one shot per scene. The talk is source material, not lines to perform. "
+    "Extract the event and its place, and draw that. Do not draw two people sitting and talking, and do not draw the talk room."
+)
+NOTEBOOKLM_STORY_SLIDE_RULE = (
+    "画面（必须遵守）：\n"
+    "- 讲话（speak_action）是局外人说的素材。不要让名单里的人把这些话对着镜头说出来，也不要画他们坐着谈话。\n"
+    "- 从这一场的话里提出真正要演的事、这件事发生的地方，和 1 到 2 个关键词。大洪水就画大洪水，巴别塔就画一座很大的塔。\n"
+    "- 场景描述里的房间是谈话时坐的地方，不要画。这一页的场景是提出来的那件事发生的地方。选了舞台时，这件事发生在那个作品的世界里。\n"
+    "- 名单里的人物是这个故事里的主角，在提出来的场景里把这件事演出来。有讲员时，讲员只客串，不是主角。\n"
+    "- 关键词印在演出来的场景里。\n"
+    "Picture (must follow):\n"
+    "- speak_action is source material said by outsiders. Do not show the listed people speaking those lines, and do not draw them sitting and talking.\n"
+    "- From that talk, extract the event, the place of the event, and 1 or 2 keywords. A flood is the flood. A tower is a huge tower.\n"
+    "- The room in the scene description is where the talk happened. Do not draw it. The page's place is the place of the extracted event. "
+    "When a stage is chosen, the event happens in that work's world.\n"
+    "- The listed people are the protagonists of that story. They perform the event in that place. A 讲员, if any, is only a guest cameo, not the lead.\n"
+    "- Print the keywords in the performed scene."
+)
+NOTEBOOKLM_STORY_SLIDE_FYI = (
+    "讲话是素材，不是台词。从话里提出要演的事和发生的地方，画那件事。"
+    "大洪水画大洪水，巴别塔画一座大塔。不要画两个人坐着谈话，也不要画谈话的房间。"
+    "名单里的人是这个故事的主角。关键词印在场景里。"
+)
 NOTEBOOKLM_OUTPUT_LEADS = {
     "slides": "产物：演示文稿（每场一页幻灯片）。Output: a slide deck, one slide per scene.",
     "infographic": "产物：一张信息图，把全集内容按场景顺序排在一张图里。Output: one infographic that lays out all scenes in order.",
@@ -1274,24 +1301,36 @@ def build_slide_flow_prompt(
         lines.extend(["", ACTOR_AGE_LOOK])
     parts = {}
     if output in NOTEBOOKLM_OUTPUT_LEADS:
-        rule = notebooklm_speaker_rule(output)
-        if output in ("slides", "infographic"):
-            rule += "\n" + NOTEBOOKLM_VISUAL_RULE
-        if mode and narrative == "story":
-            rule += ("\n- 谁说话、人物怎么演：照最前面「人物与呈现」里这个方式的规则，一字不改。"
-                     "\n- Who speaks and how the people perform: follow the NARRATION MODE rules in PEOPLE AND PRESENTATION "
-                     "exactly.")
-        elif narrative == "story":
-            rule += ("\n- 故事：内容由故事人物彼此对话来讲，用他们自己的口吻；讲员（若有）只在开头或结尾用第一人称说几句。"
-                     "\n- Story: the characters carry it by talking to each other in their own voices; the 讲员, if any, "
-                     "only speaks a few first-person lines at the start or the end.")
+        story_film = output == "slides" and _narration_modes.normalize(mode) == "story"
+        if story_film:
+            rule = NOTEBOOKLM_STORY_SLIDE_RULE
         else:
-            rule += ("\n- 讲述 / 汇报：讲员用第一人称讲，画面中的人物不说话。"
-                     "\n- Telling / report: the 讲员 speaks in the first person; people in the pictures do not speak.")
+            rule = notebooklm_speaker_rule(output)
+            if output in ("slides", "infographic"):
+                rule += "\n" + NOTEBOOKLM_VISUAL_RULE
+            if mode and narrative == "story":
+                rule += ("\n- 谁说话、人物怎么演：照最前面「人物与呈现」里这个方式的规则，一字不改。"
+                         "\n- Who speaks and how the people perform: follow the NARRATION MODE rules in PEOPLE AND PRESENTATION "
+                         "exactly.")
+            elif narrative == "story":
+                rule += ("\n- 故事：内容由故事人物彼此对话来讲，用他们自己的口吻；讲员（若有）只在开头或结尾用第一人称说几句。"
+                         "\n- Story: the characters carry it by talking to each other in their own voices; the 讲员, if any, "
+                         "only speaks a few first-person lines at the start or the end.")
+            else:
+                rule += ("\n- 讲述 / 汇报：讲员用第一人称讲，画面中的人物不说话。"
+                         "\n- Telling / report: the 讲员 speaks in the first person; people in the pictures do not speak.")
         text_rule = _notebooklm_text_rule(text, output, presentation)
         if text_rule:
             rule += "\n" + text_rule
-        lead = NOTEBOOKLM_OUTPUT_LEADS[output]
+        if story_film:
+            rule = rule.replace(
+                "这一场的讲述内容由声音讲出来，画面里只有场景和融进背景的关键词。",
+                "关键词印在这个场景里。这一页是人物在场景中演出的画面。",
+            ).replace(
+                "The scene's narration is told by the voice; the slide shows the scene with the keywords woven into its background.",
+                "The keywords are printed in the scene. The page is the people performing in that place.",
+            )
+        lead = NOTEBOOKLM_STORY_SLIDE_LEAD if story_film else NOTEBOOKLM_OUTPUT_LEADS[output]
         # 场景对应规则说的是 content.pdf 的场景，只在全集生成（有 content_source、每场一项）时加。
         order_rule = (
             NOTEBOOKLM_SCENE_ORDER_RULES.get(output, "").replace("content.pdf", content_source)
@@ -1383,9 +1422,12 @@ SETTING_PLACES: dict[str, dict] = {
     "中国": {
         "en": "China",
         "eras": [
-            ("唐朝", "the Tang dynasty"),
+            ("远古传说", "Chinese legendary antiquity, before the dynasties"),
+            ("夏商周", "the Xia, Shang and Zhou dynasties"),
             ("东汉末三国", "the late Eastern Han and Three Kingdoms period"),  # t191u: 舞台「三国演义」
+            ("唐朝", "the Tang dynasty"),
             ("宋朝", "the Song dynasty"),
+            ("元朝", "the Yuan dynasty"),
             ("明朝", "the Ming dynasty"),
             ("清朝", "the Qing dynasty"),
             ("民国", "Republican China"),
@@ -1400,6 +1442,7 @@ SETTING_PLACES: dict[str, dict] = {
     "日本": {
         "en": "Japan",
         "eras": [
+            ("神话时代", "the age of Japanese myth"),
             ("平安时代", "the Heian period"),
             ("江户时代", "the Edo period"),
             ("明治时代", "the Meiji period"),
@@ -1466,11 +1509,55 @@ SETTING_PLACES: dict[str, dict] = {
     "印度": {
         "en": "India",
         "eras": [
+            ("吠陀远古", "Vedic antiquity"),
+            ("史诗时代", "the age of the Indian epics"),
             ("孔雀王朝", "the Maurya period"),
             ("莫卧儿帝国", "the Mughal Empire"),
             ("英属印度", "British India (19th to mid 20th century)"),
             ("1970-80年代", "1970s and 1980s India"),
             ("现代", "present-day India"),
+        ],
+    },
+    # 奇幻地域：真实地方保持原列表，不再按国家拆细。神话 / 卡通 / 科幻各作一个地域，细处放在时代里。
+    "中国神话": {
+        "en": "the world of Chinese mythology",
+        "eras": [
+            ("远古传说", "Chinese mythic antiquity, the age of gods and legends"),
+            ("洪荒", "the primeval wilderness of Chinese myth"),
+            ("封神", "the mythic age of the Investiture of the Gods"),
+        ],
+    },
+    "西方神话": {
+        "en": "the world of Western mythology",
+        "eras": [
+            ("希腊神话", "the world of Greek mythology"),
+            ("北欧神话", "the world of Norse mythology"),
+            ("凯尔特传说", "the world of Celtic legend"),
+        ],
+    },
+    "印度神话": {
+        "en": "the world of Indian mythology",
+        "eras": [
+            ("吠陀", "the Vedic age of Indian myth"),
+            ("史诗", "the age of the Indian epics"),
+        ],
+    },
+    "卡通世界": {
+        "en": "a cartoon world",
+        "eras": [
+            ("古代", "a storybook past, fairy-tale cartoon worlds"),
+            ("现代", "a present-day cartoon world"),
+            ("未来", "a future cartoon world"),
+        ],
+    },
+    "未来科幻": {
+        "en": "a future science-fiction world",
+        "eras": [
+            ("近未来", "the near future on Earth"),
+            ("月球", "the Moon"),
+            ("火星", "Mars"),
+            ("深空", "deep space, far from Earth"),
+            ("平行宇宙", "a parallel universe"),
         ],
     },
 }
@@ -11089,7 +11176,8 @@ def _deck_style_en(style: str) -> str:
 
 
 def notebooklm_deck_lock(n: int, style: str, *, region: str = "", era: str = "",
-                         content_source: str = "content.pdf", text: str = "") -> str:
+                         content_source: str = "content.pdf", text: str = "", story: bool = False,
+                         stage: str = "") -> str:
     """t427u: 演示文稿的硬性要求：正好 n 页、第 k 页 = 场景 k；每页画面的画风；勾了背景时的地域 · 时代。
     都用正面的说法，页数和画风放最前面。"""
     n = int(n or 0)
@@ -11117,7 +11205,31 @@ def notebooklm_deck_lock(n: int, style: str, *, region: str = "", era: str = "",
             f"【地域 · 时代】{(region or '').strip()} · {(era or '').strip()}：每一页的人物、衣着、建筑和物品都属于这个地方、这个时代。",
             f"Place and period: {phrase}. On every slide the people, clothing, buildings and objects belong to this place and time.",
         ]
-    return "\n".join(lines)
+    if story:
+        lines += [
+            NOTEBOOKLM_STORY_SLIDE_MARK + "讲话是局外人的素材，不是台词。从这一场的话里提出要演的事和发生的地方，画那件事。"
+            "大洪水就画大洪水，巴别塔就画一座很大的塔。不要画两个人坐着谈话，也不要画谈话的房间。",
+            "名单里的人物是这个故事里的主角，在提出来的场景里把这件事演出来。有讲员时，讲员只客串，不是主角。"
+            "关键词从这些话里提出来，印在这个场景里。",
+            "speak_action is source material. Extract the event and its place and draw that. "
+            "The listed people are the protagonists of that event. Do not draw the talk or the talk room.",
+        ]
+        stage_name = (stage or "").strip()
+        if stage_name:
+            lines.append(
+                f"【舞台】{stage_name}：每一页都发生在这个作品的世界里，不换成谈话的房间。"
+                f" Stage: {stage_name}. Every page happens in this work's world, not in the talk room."
+            )
+    text_out = "\n".join(lines)
+    if story and slide_text_choice(text) == "keywords":
+        text_out = text_out.replace(
+            "讲述由声音讲，整页其余都是画面。",
+            "关键词印在这个场景里。整页是人物在这个场景中演出的画面。",
+        ).replace(
+            "The narration is spoken; the rest of each slide is picture.",
+            "The keywords are printed in the scene. The rest of the page is the people performing in that place.",
+        )
+    return text_out
 
 
 def with_notebooklm_deck_lock(prompt: str, lock: str) -> str:
@@ -11152,7 +11264,8 @@ def notebooklm_deck_slide_count(prompt_or_lock: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def notebooklm_topic_box_text(kind: str, topic: str, *, prompt: str = "", max_chars: int | None = None) -> str:
+def notebooklm_topic_box_text(kind: str, topic: str, *, prompt: str = "", max_chars: int | None = None,
+                              fyi: str | None = None) -> str:
     """拼进 NotebookLM 自定义框的文字。
 
     演示文稿 / 音频概览 / 视频概览：固定 FYI，后面才是用户的内容主题；
@@ -11167,13 +11280,16 @@ def notebooklm_topic_box_text(kind: str, topic: str, *, prompt: str = "", max_ch
         limit = NOTEBOOKLM_TOPIC_MAX_CHARS
     if limit < 1:
         limit = NOTEBOOKLM_TOPIC_MAX_CHARS
+    if fyi is None:
+        story_film = kind == "slides" and NOTEBOOKLM_STORY_SLIDE_MARK in prompt
+        fyi = NOTEBOOKLM_STORY_SLIDE_FYI if story_film else NOTEBOOKLM_STUDIO_FYI
     if kind not in NOTEBOOKLM_STUDIO_FYI_KINDS:
         return topic or prompt
     lock = notebooklm_deck_lock_of(prompt) if kind == "slides" else ""
     if lock:  # t427u: 硬性要求（页数 + 画风 + 地域时代）在框的最前面，不截
-        rest = notebooklm_topic_box_text(kind, topic, max_chars=max(1, limit - len(lock) - 2))
+        rest = notebooklm_topic_box_text(kind, topic, max_chars=max(1, limit - len(lock) - 2), fyi=fyi)
         return lock + ("\n\n" + rest if rest else "")
-    fyi = (NOTEBOOKLM_STUDIO_FYI or "").strip()
+    fyi = (fyi or "").strip()
     if not topic:
         return "FYI：\n" + fyi if fyi else ""
     prefix = "FYI：\n" + fyi + "\n\n内容主题：\n"

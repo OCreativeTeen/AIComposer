@@ -2184,7 +2184,7 @@ class SceneStructureMixin:
         ),
         (
             "场景拆分",
-            "文字拆分只改说法，每场复制原来的整段。音频转录按每句的起止，把画面和声音切开。",
+            "文字拆分只改说法，每场复制原来的整段。音频转录先对齐、补标点，再按生成场景时最短和最长的 60% 收成一场一场，并切开画面和声音。",
             [
                 ("s_content", "按文字内容拆分，媒体照原样复制"),
                 ("s_audio", "音频转录拆分，按语句切开画面和声音"),
@@ -2409,24 +2409,27 @@ class SceneStructureMixin:
         if not audio or not os.path.isfile(audio):
             messagebox.showwarning(title, "这一场没有声音，无法转录。", parent=self.root)
             return
-        scene_min = project_manager.PROJECT_CONFIG.get("scene_min_length", 9) if project_manager.PROJECT_CONFIG else 9
-        try:
-            scene_min = float(scene_min)
-        except (TypeError, ValueError):
-            scene_min = 9
+        from gui.dl.prompts_notebooklm import story_scene_span
+        from utility.transcript_split import detail_limits, pack_pieces, sentences_from_words
+
+        span_lo, span_hi = story_scene_span(project_manager.PROJECT_CONFIG or {})
+        min_sec, max_sec, min_units, max_units = detail_limits(span_lo, span_hi)
         try:
             self.root.config(cursor="watch")
             self.root.update_idletasks()
             transcriber = audio_transcriber.AudioTranscriber(self.workflow.pid, model_size="small", device="cuda")
-            segments = transcriber.transcribe_with_whisper(
-                audio,
+            aligned = transcriber.aligned_words(audio, self.workflow.language)
+            words = aligned.get("words") or []
+            if not words:
+                raise RuntimeError(transcriber.last_error or "没有对齐出词")
+            raw_text = "".join(str(word.get("word") or "") for word in words)
+            marked = transcriber.punctuate_segments(
+                [{"start": words[0].get("start"), "end": words[-1].get("end"), "caption": raw_text}],
                 self.workflow.language,
-                False,
-                True,
-                False,
-                scene_min,
-                int(scene_min * 1.5),
             )
+            punctuated = (marked[0].get("caption") if marked else "") or raw_text
+            sentences = sentences_from_words(words, punctuated)
+            packed = pack_pieces(sentences, min_sec, max_sec, min_units, max_units)
         except Exception as exc:
             messagebox.showerror(title, f"转录失败: {exc}", parent=self.root)
             return
@@ -2435,16 +2438,40 @@ class SceneStructureMixin:
                 self.root.config(cursor="")
             except tk.TclError:
                 pass
-        if not segments:
-            messagebox.showinfo(title, "没有转录出语句，这一场保持原样。", parent=self.root)
-            return
         full = float(self.workflow.ffmpeg_audio_processor.get_duration(audio) or 0.0)
-        if full > 0:
-            segments[-1]["end"] = full
-        if len(segments) < 2:
-            messagebox.showinfo(title, "没有拆成多场，这一场保持原样。", parent=self.root)
+        if full > 0 and packed:
+            packed[-1]["end"] = max(float(packed[-1]["end"]), full)
+        if len(packed) < 2:
+            messagebox.showinfo(
+                title,
+                f"按 {min_sec:.0f}–{max_sec:.0f} 秒没有拆成多场，这一场保持原样。",
+                parent=self.root,
+            )
             return
+        replace = messagebox.askyesno(
+            title,
+            f"已按语句分成 {len(packed)} 场。\n"
+            f"这场参考长度是 {min_sec:.0f}–{max_sec:.0f} 秒"
+            f"（生成场景时 {span_lo}–{span_hi} 秒的 60%，大约 {min_units}–{max_units} 个字）。\n\n"
+            "用转录文字替换每一场的讲话吗？\n"
+            "选「是」：每一场写成这一段转录的文字。\n"
+            "选「否」：只切开画面和声音，讲话仍用原来的文字，你可以再改。",
+            parent=self.root,
+        )
+        segments = [{"start": piece["start"], "end": piece["end"], "caption": piece["text"]} for piece in packed]
         pieces = self._scenes_from_transcript(scene, segments)
+        original_speech = scene.get("speak_action") or scene.get("speaking") or ""
+        original_caption = scene.get("caption") or ""
+        for piece, seg in zip(pieces, segments):
+            piece["caption"] = original_caption
+            if replace:
+                piece["speak_action"] = seg["caption"]
+                if "speaking" in piece:
+                    piece["speaking"] = seg["caption"]
+            else:
+                piece["speak_action"] = original_speech
+                if "speaking" in scene:
+                    piece["speaking"] = scene.get("speaking") or ""
         if len(pieces) < 2:
             messagebox.showinfo(title, "没有拆成多场，这一场保持原样。", parent=self.root)
             return
@@ -2480,6 +2507,7 @@ class SceneStructureMixin:
                 style=project_manager.current_visual_style(),
             )
             pool.append(piece)
+        self._rewrite_split_visuals(scene, pieces, [piece["text"] for piece in packed])
         self.workflow.replace_scene_with_others(index, pieces)
         for piece in pieces:
             piece["clip_status"] = "ORIG"
@@ -2487,6 +2515,32 @@ class SceneStructureMixin:
         self.current_scene_index = index
         self.refresh_gui_scenes()
         show_auto_close_popup(self.root, title, f"已按语句拆成 {len(pieces)} 场")
+
+    def _rewrite_split_visuals(self, scene: dict, pieces: list, texts: list) -> None:
+        """同一场切开的几段，按各段讲话重写视觉，让画面顺着往下走。失败就留原来的视觉。"""
+        parent = str(scene.get("visual") or "").strip()
+        if not parent or len(pieces) < 2 or len(texts) != len(pieces):
+            return
+        try:
+            import config
+            from utility import scene_prep
+            from utility.visual_remix import remix_split_group
+
+            visuals = remix_split_group(
+                parent,
+                texts,
+                names=scene_prep.scene_names(scene.get("actor") or ""),
+                language_label=config.llm_language_label(getattr(self.workflow, "language", "") or "tw"),
+                image_path=scene_prep._first_image(scene),
+            )
+            if len(visuals) != len(pieces) or not all(scene_prep._split_visual_ok(parent, item) for item in visuals):
+                print("音频转录拆分：分镜视觉不合用，几段都保留原来的画面文字")
+                return
+            for piece, visual in zip(pieces, visuals):
+                piece.setdefault("visual_before_remix", parent)
+                piece["visual"] = visual
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 音频转录拆分：画面没有改写：{exc}")
 
     def _scenes_from_transcript(self, scene: dict, segments: list) -> list:
         """按转录段生成场景。有起止的段不继承原来的画面和声音，留给后面按时间切开。"""

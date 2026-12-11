@@ -109,7 +109,7 @@ class NotOfferedAnywhere(unittest.TestCase):
             '    ch_labels = [l for l, _t in (c.get("scenes_prompt_choices") or [])]\n'
             '    out[ch] = ch_labels\n'
             'print(json.dumps(out, ensure_ascii=False))')
-        self.assertEqual(res["counseling"], FOUR)
+        self.assertEqual(res["counseling"], ["播客", "故事"])
         for ch, labels in res.items():
             for lab in labels:
                 self.assertNotIn("主持人节目", lab, ch)

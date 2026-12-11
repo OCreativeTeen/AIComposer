@@ -2700,10 +2700,9 @@ CHANNEL_CONFIG = {
         },
 
         "scenes_prompt_choices": [
-            # t266: 短故事已并入故事对话（步数 0 = 自由规划，1–6 = 固定场景数）；新条目默认选故事对话（config_channel.default_scene_prompt_label）
-            (config_channel.SERIES_STYLE_LABELS["podcast"], config_channel.COUNSELING_TALK_SCENES),  # t447u: 播客
-            (config_channel.SERIES_STYLE_LABELS["story_speak"], config_channel.COUNSELING_SERIES_STORY_SPEAK),  # 故事对话
-            (config_channel.SERIES_STYLE_LABELS["story_act"], config_channel.COUNSELING_SERIES_STORY_ACT),  # 故事表演
+            # 方式只有两个：播客、故事。故事对话和故事表演已并成这一个「故事」。
+            (config_channel.SERIES_STYLE_LABELS["podcast"], config_channel.COUNSELING_TALK_SCENES),
+            (config_channel.SERIES_STYLE_LABELS["story"], config_channel.COUNSELING_SERIES_STORY_SPEAK),
         ],
 
         "channel_prompt": {
@@ -2773,11 +2772,9 @@ CHANNEL_CONFIG = {
         },
 
         "scenes_prompt_choices": [
-            # t272: 连环画 / 所有 topic（含 Chinese_AncientStory）的「叙事方式」= 和 counseling 完全一样的三种共用方式；
-            # 不再有 Comic to Scenes 这类频道自己的方式。PDF 一页一场是「PDF 来源」的做法（场景生成时按选中页数规定），不是叙事方式。
+            # 和 counseling 一样，只有播客、故事。PDF 一页一场是「PDF 来源」的做法，不是叙事方式。
             (config_channel.SERIES_STYLE_LABELS["podcast"], config_channel.COUNSELING_TALK_SCENES),
-            (config_channel.SERIES_STYLE_LABELS["story_speak"], config_channel.COUNSELING_SERIES_STORY_SPEAK),
-            (config_channel.SERIES_STYLE_LABELS["story_act"], config_channel.COUNSELING_SERIES_STORY_ACT),
+            (config_channel.SERIES_STYLE_LABELS["story"], config_channel.COUNSELING_SERIES_STORY_SPEAK),
         ],
 
         "channel_prompt": {
