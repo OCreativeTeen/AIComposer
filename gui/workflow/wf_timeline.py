@@ -405,10 +405,6 @@ class TimelineMixin:
             head = None
         if tail and (tail["cut"] < 0.12 or duration - tail["cut"] < 0.12):
             tail = None
-        lead_zone = bool(sections) and play < float(sections[0].get("start") or 0.0) - 0.001
-        tail_zone = bool(sections) and play > float(sections[-1].get("end") or 0.0) + 0.001
-        on_first = (not sections) or lead_zone or hit == 0
-        on_last = (not sections) or tail_zone or (hit is not None and hit == len(sections) - 1)
         cut_ok = 0.12 <= play <= duration - 0.12
         if hit is None and sections:
             place = "空白"
@@ -425,8 +421,9 @@ class TimelineMixin:
             "split": split_ok,
             "head": head,
             "tail": tail,
-            "media_prev": cut_ok and on_first,
-            "media_next": cut_ok and on_last,
+            # 只移媒体不看讲稿对位：播放点在哪一段都能往上、往下挪。讲稿时间只是参考。
+            "media_prev": cut_ok,
+            "media_next": cut_ok,
         }
 
     def _open_progress_action_dialog(self, click_x: int | None = None) -> None:

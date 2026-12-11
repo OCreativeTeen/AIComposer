@@ -1057,6 +1057,8 @@ class MagicWorkflow(EpisodeOpsMixin):
         where = f" ({os.path.basename(path)})" if path else ""
         print(f"SOURCE: scene source = {kind}{where}")
         self._apply_cover_media_to_scenes(scene_list)
+        # 故事材料里最上面那份 PDF：第 k 页放进第 k 场。页比场多就丢掉多余的页；场比页多，后面的场不动。
+        self._apply_top_pdf_pages_to_scenes()
         # t409u: 场景上记了 ref_images（PDF / 视频配的图）→ 第一张作这一场的图；音频来源接着用它合成 clip
         self._apply_ref_images_to_scenes(kind)
         if kind in (project_manager.SCENE_SOURCE_AUDIO, project_manager.SCENE_SOURCE_VIDEO):
@@ -2256,6 +2258,57 @@ class MagicWorkflow(EpisodeOpsMixin):
     def _source_warning(self, title: str, text: str) -> None:
         """t409u: 建项目时不弹窗（来源在生成场景时已经选好），只在控制台说明。"""
         print(f"⚠️ {title}: " + " ".join(str(text or "").split()))
+
+    def _top_story_pdf(self) -> tuple[str, dict]:
+        """材料列表最上面那份还在的 PDF，以及记下页范围的那一条。没有就 ("", {})。"""
+        from utility.program_media import get_primary_program_media
+
+        cfg = project_manager.PROJECT_CONFIG if isinstance(project_manager.PROJECT_CONFIG, dict) else {}
+        row = None
+        try:
+            _path, _index, row = project_manager.find_project_topic_list_row(cfg)
+        except Exception:  # noqa: BLE001
+            row = None
+        for item in (row, cfg):
+            if not isinstance(item, dict):
+                continue
+            path = get_primary_program_media(item, "slides")
+            if path and os.path.isfile(path):
+                return os.path.abspath(path), item
+        return "", {}
+
+    def _apply_top_pdf_pages_to_scenes(self) -> int:
+        """最上面那份 PDF 按页序放进场景。写到场用完或页用完为止，多出来的页不要。"""
+        from utility import pdf_range
+        from utility.material_image_matcher import ref_entry, render_page_images
+
+        pdf_path, owner = self._top_story_pdf()
+        scenes = [s for s in (self.scenes or []) if isinstance(s, dict)]
+        if not pdf_path or not scenes:
+            return 0
+        cfg = project_manager.PROJECT_CONFIG if isinstance(project_manager.PROJECT_CONFIG, dict) else {}
+        pages = pdf_range.pages_arg(owner, pdf_path, cfg) if owner is not cfg else pdf_range.pages_arg(cfg, pdf_path)
+        try:
+            media = config.get_media_path(self.pid)
+        except Exception:  # noqa: BLE001
+            media = ""
+        out_dir = os.path.join(media or os.path.dirname(pdf_path), "_pdf_pages")
+        try:
+            images = render_page_images(pdf_path, pages, out_dir)
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 最上面的 PDF 没有拆成页图：{exc}")
+            return 0
+        n = min(len(images), len(scenes))
+        if n <= 0:
+            return 0
+        for i in range(n):
+            img = dict(images[i])
+            img["material"] = pdf_path
+            scenes[i]["ref_images"] = [ref_entry(img)]
+        extra = len(images) - n
+        tail = f"，多出的 {extra} 页不用" if extra else ""
+        print(f"PDF: 最上面的 {os.path.basename(pdf_path)} 前 {n} 页放进前 {n} 场{tail}")
+        return n
 
     def _apply_ref_images_to_scenes(self, kind: str) -> int:
         """t409u: 不是信息图来源时，每场 ref_images 里第一张还在的图 → 这一场的 clip_image（默认图放的那一格）。
