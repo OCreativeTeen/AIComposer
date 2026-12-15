@@ -32,6 +32,20 @@ class ImageHdFlagTest(unittest.TestCase):
         self.assertFalse(hd.image_is_hd(scene, "clip_image"))
         self.assertTrue(hd.image_is_hd(scene, "clip_image_last"))
 
+    def test_swap_keeps_the_mark_on_the_file_even_through_a_frame_slot(self):
+        clip = os.path.join(self.tmp, "clip.webp")
+        frame = os.path.join(self.tmp, "frame.webp")
+        Path(clip).write_bytes(b"CLIP")
+        Path(frame).write_bytes(b"FRAME")
+        scene = {"clip_image": clip, "narration_image": frame}
+        hd.mark_image_hd(scene, "clip_image", clip)
+        hd.swap_hd_marks(scene, "clip_image", "narration_image")
+        scene["clip_image"], scene["narration_image"] = frame, clip
+        self.assertFalse(hd.image_is_hd(scene, "clip_image"))
+        hd.swap_hd_marks(scene, "narration_image", "clip_image")
+        scene["narration_image"], scene["clip_image"] = scene["clip_image"], scene["narration_image"]
+        self.assertTrue(hd.image_is_hd(scene, "clip_image"))
+
     def test_dropped_image_is_marked_without_restore(self):
         scene = {"id": 2, "clip_image": self.cover}
         hd.mark_image_hd(scene, "clip_image", self.cover)

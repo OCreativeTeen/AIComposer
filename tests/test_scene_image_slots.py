@@ -339,16 +339,9 @@ class ClipTailChainTest(unittest.TestCase):
 
         self.assertTrue(os.path.isfile(current["clip_image_last"]))
         self.assertEqual(Path(current["clip_image_last"]).read_bytes(), b"CLIP-TAIL-FRAME")
-        self.assertEqual(Path(nxt["zero_image_last"]).read_bytes(), b"CLIP-TAIL-FRAME")
-        self.assertNotEqual(os.path.abspath(nxt["zero_image_last"]), os.path.abspath(current["clip_image_last"]))
-        self.assertNotEqual(
-            (os.stat(nxt["zero_image_last"]).st_dev, os.stat(nxt["zero_image_last"]).st_ino),
-            (os.stat(current["clip_image_last"]).st_dev, os.stat(current["clip_image_last"]).st_ino),
-        )
-        self.assertNotEqual(os.path.abspath(nxt["zero_image_last"]), os.path.abspath(old_next_last))
-        self.assertEqual(os.path.abspath(nxt["zero_image"]), os.path.abspath(old_next_zero))
+        self.assertEqual(Path(nxt["zero_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
+        self.assertNotIn(ZERO_LAST_CHAIN_KEY, nxt)
         self.assertEqual(Path(nxt["zero_image"]).read_bytes(), old_next_zero_bytes)
-        self.assertEqual(nxt.get(ZERO_LAST_CHAIN_KEY), ZERO_LAST_CHAIN_CLIP)
         self.assertTrue(is_frozen_zero_last_write(nxt, "zero_image_last"))
 
         chained = nxt["zero_image_last"]
@@ -387,7 +380,7 @@ class ClipTailChainTest(unittest.TestCase):
         scanner = self._scanner(nxt)
         scanner.last_image_replacement(current, os.path.join(self.tmp, "n.mp4"), "narration")
         self.assertEqual(nxt["zero_image_last"], old_last)
-        self.assertEqual(Path(current["narration_image_last"]).read_bytes(), b"CLIP-TAIL-FRAME")
+        self.assertNotIn("narration_image_last", current)
 
         current_z = self._seed(523)
         nxt_z = self._seed(524)
@@ -413,7 +406,7 @@ class ClipTailChainTest(unittest.TestCase):
         self.assertEqual(current["clip_image"], old_cur_clip)
         self.assertTrue(os.path.isfile(current["clip_image_last"]))
         self.assertEqual(Path(current["clip_image_last"]).read_bytes(), b"CLIP-TAIL-FRAME")
-        self.assertEqual(Path(nxt["zero_image_last"]).read_bytes(), b"CLIP-TAIL-FRAME")
+        self.assertEqual(Path(nxt["zero_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
         self.assertEqual(os.path.abspath(nxt["zero_image"]), os.path.abspath(old_zero))
         self.assertEqual(Path(nxt["zero_image"]).read_bytes(), b"COVER-BYTES-AAAA")
 
@@ -768,6 +761,85 @@ class CoverListAndPickerHelperTest(unittest.TestCase):
         body = wf[fn:nxt if nxt != -1 else fn + 2500]
         self.assertIn("cover_seeded_path", body)
         self.assertIn("cover_extract_source(", body)
+
+
+class PreviewSwapTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="preview_swap_")
+        self.clip = os.path.join(self.tmp, "clip.webp")
+        self.frame = os.path.join(self.tmp, "frame.webp")
+        Path(self.clip).write_bytes(b"CLIP")
+        Path(self.frame).write_bytes(b"FRAME")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_drag_swaps_clip_and_frame_and_keeps_the_repair_mark(self):
+        from utility.image_hd import image_is_hd, mark_image_hd
+        from utility.scene_image_slots import mark_cover_origin, swap_preview_images
+
+        scene = {"clip_image": self.clip, "narration_image": self.frame, "zero_image_last": self.clip}
+        mark_image_hd(scene, "clip_image", self.clip)
+        self.assertEqual(swap_preview_images(scene, "clip_image", "narration_image"), "")
+        self.assertEqual(scene["clip_image"], self.frame)
+        self.assertEqual(scene["narration_image"], self.clip)
+        self.assertFalse(image_is_hd(scene, "clip_image"))
+        self.assertEqual(swap_preview_images(scene, "narration_image", "clip_image"), "")
+        self.assertTrue(image_is_hd(scene, "clip_image"))
+        mark_cover_origin(scene)
+        before = dict(scene)
+        reason = swap_preview_images(scene, "clip_image", "zero_image_last")
+        self.assertIn("Repair", reason)
+        self.assertEqual(scene["clip_image"], before["clip_image"])
+        self.assertEqual(scene["zero_image_last"], before["zero_image_last"])
+        empty = {"clip_image": "", "narration_image_last": ""}
+        self.assertIn("没有图", swap_preview_images(empty, "clip_image", "narration_image_last"))
+
+    def test_drop_onto_an_empty_frame_moves_the_picture(self):
+        from utility.scene_image_slots import swap_preview_images
+
+        scene = {"narration_image": self.frame, "zero_image": ""}
+        self.assertEqual(swap_preview_images(scene, "narration_image", "zero_image"), "")
+        self.assertEqual(scene["narration_image"], "")
+        self.assertEqual(scene["zero_image"], self.frame)
+
+    def test_delete_compacts_frames_and_refills_clip_last_from_the_end(self):
+        from utility.image_hd import image_is_hd, mark_image_hd
+        from utility.scene_image_slots import clear_preview_image
+
+        frame1 = os.path.join(self.tmp, "f1.webp")
+        frame2 = os.path.join(self.tmp, "f2.webp")
+        frame3 = os.path.join(self.tmp, "f3.webp")
+        Path(frame1).write_bytes(b"F1")
+        Path(frame2).write_bytes(b"F2")
+        Path(frame3).write_bytes(b"F3")
+        scene = {
+            "clip_image": self.clip,
+            "clip_image_last": self.frame,
+            "narration_image": frame1,
+            "narration_image_last": frame2,
+            "zero_image": frame3,
+        }
+        mark_image_hd(scene, "zero_image", frame3)
+        self.assertEqual(clear_preview_image(scene, "narration_image"), "")
+        self.assertEqual(scene["narration_image"], frame2)
+        self.assertEqual(scene["narration_image_last"], frame3)
+        self.assertEqual(scene["zero_image"], "")
+        self.assertEqual(clear_preview_image(scene, "clip_image"), "这一格不能清除。")
+        self.assertEqual(scene["clip_image"], self.clip)
+        self.assertEqual(clear_preview_image(scene, "clip_image_last"), "")
+        self.assertEqual(scene["clip_image_last"], frame3)
+        self.assertEqual(scene["narration_image"], "")
+        self.assertEqual(scene["narration_image_last"], frame2)
+        self.assertEqual(scene["zero_image"], "")
+        self.assertTrue(image_is_hd(scene, "clip_image_last"))
+        self.assertEqual(clear_preview_image(scene, "clip_image_last"), "")
+        self.assertEqual(scene["clip_image_last"], frame2)
+        self.assertEqual(scene["narration_image"], "")
+        self.assertEqual(scene["narration_image_last"], "")
+        self.assertEqual(scene["zero_image"], "")
+        self.assertIn("要留着", clear_preview_image(scene, "clip_image_last"))
+        self.assertEqual(scene["clip_image_last"], frame2)
 
 
 if __name__ == "__main__":

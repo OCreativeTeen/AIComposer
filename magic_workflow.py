@@ -1248,16 +1248,9 @@ class MagicWorkflow(EpisodeOpsMixin):
             if not wav or not os.path.isfile(wav):
                 print("ZERO: video has no audio track, skip shared zero")
                 return
-            fp = self.ffmpeg_processor
-            first = fp.extract_frame(media, True)
-            last_frame = fp.extract_frame(media, False)
             self._share_one_media(scenes, "zero_audio", ".wav", wav)
             self._share_one_media(scenes, "zero", ".mp4", media)
-            if first and os.path.isfile(first):
-                self._share_one_media(scenes, "zero_image", ".webp", first)
-            if last_frame and os.path.isfile(last_frame):
-                self._share_one_media(scenes, "zero_image_last", ".webp", last_frame)
-            print(f"ZERO: shared video+audio+frames on {len(scenes)} scenes (cover-origin stills kept)")
+            print(f"ZERO: shared video+audio on {len(scenes)} scenes (Frame pictures left alone)")
             return
 
         if ext not in audio_ext:

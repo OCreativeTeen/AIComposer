@@ -43,9 +43,12 @@ class NoPortraitCutTest(unittest.TestCase):
         self.assertNotIn("framing", r)
         self.assertEqual(r.count("）"), 1)
         self.assertTrue(r.endswith("）"))
+        held = cp.video_one_shot_rule("<Picture 1>", hold_camera=True)
+        self.assertIn("holds still", held)
+        self.assertNotIn("may move slowly", held)
         p = _h3_r2v()
         sp = cp._rule_span(p, cp.VIDEO_ONE_SHOT_PREFIX)
-        self.assertEqual(p[sp[0]:sp[1]], r)
+        self.assertEqual(p[sp[0]:sp[1]], cp.video_one_shot_rule("<Picture 1>"))
 
     def test_no_object_named(self):
         r = cp.video_one_shot_rule("<Picture 1>").lower()

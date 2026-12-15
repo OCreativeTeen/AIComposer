@@ -126,14 +126,16 @@ def pick_single_server(backend, status=None) -> str:
     return key
 
 
-def pick_dual_server(status=None) -> str:
-    """下一场用上次的另一台。这一场拆开的几段不要再调，调用方把返回的 key 留住。"""
+def pick_dual_server(status=None, backend=None) -> str:
+    """下一场用上次的另一台。这一场拆开的几段不要再调，调用方把返回的 key 留住。
+    t500u: backend 是 tela 的 key 时只在两台 tela 里挑（以前永远查 ComfyUI 的 8188，tela 双机会误报“两台 ComfyUI 都连不上”）。"""
     with _pick_lock:
         last = last_server()
-        loads = probe_servers()
+        loads = probe_servers(dual_servers(backend))
         key = choose_server(loads, last)
         if not key:
-            raise RuntimeError("MiniMax 双机：两台 ComfyUI 都连不上（"
+            _kind = "tela" if (backend is not None and config.is_tela(backend)) else "ComfyUI"
+            raise RuntimeError(f"MiniMax 双机：两台 {_kind} 都连不上（"
                                + "、".join(server_label(k) for k in loads) + "）")
         remember_last(key)
         msg = "MiniMax 双机：用 " + server_label(key) + "（" + "，".join(
@@ -170,7 +172,7 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
     elif pinned and (config.is_tela(pinned) == _want_tela) and (pinned in config.MINIMAX_VARIANTS or config.is_tela(pinned)):
         key = pinned  # 这一场已经分好机器：拆开的几段都用它
     elif str(backend or "").strip().lower() == DUAL_KEY:
-        key = pick_dual_server(_st)
+        key = pick_dual_server(_st, extra.get("video_backend"))  # t500u: 按窗口里选的是 tela 还是 ComfyUI 挑机器
     else:
         key = config.minimax_variant_key(backend) or config.MINIMAX_DEFAULT_VARIANT
     if config.is_tela(key):
@@ -449,6 +451,12 @@ class DualRunner:
         self._say(f"{lab} → {sv}：生成中…")
         try:
             path = self.generate(j, key, lambda m, _j=j, _s=sv: self._say(f"{_j.get('label') or lab} @ {_s}：{m}"))
+            # 分节导入会把下载文件移进项目。移走之后原路径不在了，但这一场已经导入，不能再报没拿到文件。
+            if j.get("imported"):
+                msg = j.get("result_msg") or "已导入"
+                self._say(f"✅ {j.get('label') or lab} @ {sv}：{msg}")
+                self._result(j, key, True, msg, str(path or ""))
+                return
             if not (path and os.path.isfile(str(path))):
                 raise RuntimeError("没有拿到视频文件")
         except Exception as exc:  # noqa: BLE001

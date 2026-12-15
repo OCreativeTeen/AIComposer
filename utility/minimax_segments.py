@@ -68,6 +68,29 @@ def _q(t: float) -> float:
     return round(t * FPS) / FPS
 
 
+def plan_packed_segments(duration: float, seg_max=None) -> list:
+    """表演故事分节：前面每一节打满上限，最后一节是剩下的。剩下的短于 4 秒就并进上一节。
+    返回和 plan_segments 一样的 [(开始, 结束, 是否落在静音)]，这里不找静音。"""
+    cap = float(seg_max or SEG_MAX)
+    dur = _q(float(duration))
+    if dur <= cap + 1e-6:
+        return [(0.0, dur, False)] if dur > 0.05 else []
+    edges = [0.0]
+    t = 0.0
+    while dur - t > cap + 1e-6:
+        nxt = _q(t + cap)
+        if dur - nxt < SEG_MIN - 1e-6:
+            break
+        if nxt <= t + 1e-6:
+            break
+        edges.append(nxt)
+        t = nxt
+    if dur - t < SEG_MIN - 1e-6 and len(edges) > 1:
+        edges[-1] = _q(max(edges[-2] + SEG_MIN, dur - SEG_MIN))
+    edges.append(dur)
+    return [(edges[i], edges[i + 1], False) for i in range(len(edges) - 1)]
+
+
 def plan_segments(duration: float, silences=None, seg_max=None) -> list:
     """把 duration 秒分成 N=ceil(dur/SEG_MAX) 段（不够就加段）：[(开始, 结束, 是否落在静音里)]，切点在 1/24 秒格上。
     2026-12-08d: seg_max 不给 = SEG_MAX（277 帧）；tela 传 362 / 24。"""
@@ -219,18 +242,20 @@ def segment_prompt(prompt: str, k: int, m: int, start: float, end: float, keep_l
             note += ("; " + " and ".join(silent) + (" keeps" if len(silent) == 1 else " keep")
                      + " their lips closed the whole segment." if silent else ".")
     if k > 1:
-        note += (" Continues directly from the previous shot: same people, same place, same clothing, same light, "
-                 "same camera direction; Picture 1 is the last frame of the previous shot.")
+        note += (" Continues the same continuous take: same people, same place, same clothing, same light. "
+                 "The camera may turn inside this place. No cut and no new person or animal. "
+                 "Picture 1 is the last frame of that same take.")
     return text + "\n\n" + note
 
 
 def story_segment_note(k: int, m: int, start: float, end: float) -> str:
     """表演故事的一节：不说话，音效，接上一节的末帧。"""
-    note = (f"Segment {k} of {m}: this shot covers seconds {start:.1f}-{end:.1f} of one continuous performance. "
-            "Nobody speaks. Mouths stay closed. Sound is foley and the ambience of the place only, no music and no voice.")
+    note = (f"Segment {k} of {m}: this part covers seconds {start:.1f}-{end:.1f} of one continuous take, not a new shot. "
+            "Nobody speaks. Mouths stay closed. Sound is foley and the ambience of the place only, no music and no voice. "
+            "Do not cut, and do not add any person or animal that is not already in Picture 1.")
     if k > 1:
-        note += (" Continues directly from the previous shot: same people, same place, same clothing, same light. "
-                 "Picture 1 is the repaired last frame of the previous shot.")
+        note += (" Continues that same take: same people, same animals, same place, same clothing, same light. "
+                 "The camera may turn inside this place. Picture 1 is the last frame of the previous part. Nothing new walks in.")
     return note
 
 

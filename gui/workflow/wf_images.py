@@ -294,36 +294,39 @@ class ImagesMixin:
             return [tmp_png]
         return []
 
-    def _preview_track_title(self, image_type: str) -> str:
-        base = image_type[: -len("_last")] if str(image_type).endswith("_last") else image_type
-        return {"clip_image": "Clip", "narration_image": "Narration", "zero_image": "Zero"}.get(base, base)
+    def _preview_slot_name(self, image_type: str) -> str:
+        return {
+            "clip_image": "Clip",
+            "clip_image_last": "Clip Last",
+            "narration_image": "Frame 1",
+            "narration_image_last": "Frame 2",
+            "zero_image": "Frame 3",
+            "zero_image_last": "Repair",
+        }.get(str(image_type or ""), str(image_type or ""))
 
     def _ask_preview_image_action(self, image_type: str, has_clip: bool, has_video: bool) -> str | None:
         is_last = str(image_type).endswith("_last")
         index = self.current_scene_index
         total = len(self.workflow.scenes) if getattr(self, "workflow", None) else 0
         neighbor_ok = index < total - 1 if is_last else index > 0
-        title = self._preview_track_title(image_type)
-        slot = "结束图" if is_last else "起始图"
-        shift_label = "结束图挪到起始，新图放结束" if is_last else "起始图挪到结束，新图放起始"
+        name = self._preview_slot_name(image_type)
+        other_key = (str(image_type)[: -len("_last")] if is_last else str(image_type) + "_last")
+        other_name = self._preview_slot_name(other_key)
+        shift_label = f"这一场的 {name} 挪到 {other_name}，新图放 {name}"
         neighbor_label = (
-            f"用下一场的{title}起始图替换这里"
+            f"用下一场的 {other_name} 替换这一格"
             if is_last
-            else f"用上一场的{title}结束图替换这里"
+            else f"用上一场的 {other_name} 替换这一格"
         )
-        frame_label = (
-            f"用这条{title}视频的尾帧替换这里"
-            if is_last
-            else f"用这条{title}视频的首帧替换这里"
-        )
+        frame_label = "用这条轨道视频的尾帧替换这一场" if is_last else "用这条轨道视频的首帧替换这一场"
         dlg = tk.Toplevel(self.root)
-        dlg.title(slot)
+        dlg.title(name)
         dlg.transient(self.root)
         dlg.resizable(False, False)
         holder = {"choice": None}
         frame = ttk.Frame(dlg, padding=12)
         frame.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(frame, text=f"这张{title}{slot}怎么处理？").pack(anchor=tk.W, pady=(0, 8))
+        ttk.Label(frame, text=f"这一场的 {name} 怎么处理？只改这一场。").pack(anchor=tk.W, pady=(0, 8))
 
         def choose(action: str) -> None:
             holder["choice"] = action
@@ -344,6 +347,7 @@ class ImagesMixin:
 
     def on_image_canvas_paste_from_clipboard(self, event, image_type):
         """右键双击：替换、挪到另一端、拿相邻一场的图，或从这条视频抓首帧/尾帧。"""
+        self._preview_drag = None
         try:
             paths = self._image_paths_from_clipboard()
             scene = self.workflow.get_scene_by_index(self.current_scene_index)
@@ -371,7 +375,7 @@ class ImagesMixin:
         from utility.scene_image_slots import is_frozen_zero_last_write
 
         if is_frozen_zero_last_write(scene, image_type):
-            messagebox.showinfo("放入", "Zero 结束图是创建时的封面原图，不再从视频抽帧覆盖。", parent=self.root)
+            messagebox.showinfo("放入", "Repair 是创建时留下的封面原图，不再从视频抽帧覆盖。", parent=self.root)
             return
         is_last = str(image_type).endswith("_last")
         track = str(image_type).split("_")[0]
@@ -414,7 +418,7 @@ class ImagesMixin:
         from utility.scene_image_slots import is_frozen_zero_last_write
 
         if is_frozen_zero_last_write(scene, image_type):
-            messagebox.showinfo("放入", "Zero 结束图是创建时的封面原图，不能换成旁边那场的图。", parent=self.root)
+            messagebox.showinfo("放入", "Repair 是创建时留下的封面原图，不能换成旁边那场的图。", parent=self.root)
             return
         is_last = str(image_type).endswith("_last")
         base = image_type[: -len("_last")] if is_last else image_type
@@ -465,7 +469,7 @@ class ImagesMixin:
             start_key = image_type
             last_key = image_type + "_last"
         if is_frozen_zero_last_write(scene, last_key):
-            messagebox.showinfo("放入", "Zero 结束图是创建时的封面原图，不能挪走或覆盖。", parent=self.root)
+            messagebox.showinfo("放入", "Repair 是创建时留下的封面原图，不能挪走或覆盖。", parent=self.root)
             return
         file_path = self.workflow.ffmpeg_processor.resize_image_smart(img_paths[0])
         if not file_path or not os.path.isfile(file_path):
@@ -514,6 +518,7 @@ class ImagesMixin:
         image_path = current_scene.get(image_type)
         if image_path and os.path.exists(image_path):
             self.copy_image_to_clipboard(image_path, silent=True)
+            self._show_slot_image_large(image_path)
             show_auto_close_popup(
                 self.root,
                 "剪贴板",
@@ -526,44 +531,36 @@ class ImagesMixin:
                 "警告", f"场景中没有有效的 {image_type} 图像", parent=self.root
             )
 
-    def on_image_canvas_click(self, event, image_type):
-        """单击：把当前槽位的图拷到剪贴板。双击会先取消这次拷贝。"""
-        if getattr(event, "state", 0) & 0x4:
+    def _show_slot_image_large(self, image_path: str) -> None:
+        """双击预览图：下面的轨道视频预览暂时放大这张图。"""
+        canvas = getattr(self, "secondary_track_canvas", None)
+        if canvas is None or not image_path or not os.path.isfile(image_path):
             return
-        pending = getattr(self, "_image_click_after", None)
-        if pending is not None:
-            try:
-                self.root.after_cancel(pending)
-            except tk.TclError:
-                pass
-        self._image_click_after = self.root.after(
-            280, lambda t=image_type: self._run_preview_image_copy(t)
-        )
+        try:
+            from PIL import Image, ImageTk
 
-    def _run_preview_image_copy(self, image_type: str) -> None:
-        self._image_click_after = None
+            img = Image.open(image_path)
+            canvas.update_idletasks()
+            width = canvas.winfo_width()
+            height = canvas.winfo_height()
+            if width <= 1 or height <= 1:
+                width, height = 360, 180
+            img.thumbnail((max(1, width - 8), max(1, height - 8)), Image.Resampling.LANCZOS)
+            photo = ImageTk.PhotoImage(img)
+            canvas.delete("all")
+            canvas.create_image(width // 2, height // 2, image=photo, anchor=tk.CENTER)
+            self._preview_large_photo = photo
+        except Exception as exc:  # noqa: BLE001
+            print(f"放大预览失败：{exc}")
+
+    def on_image_canvas_double_click(self, event, image_type):
+        """双击：放大到轨道视频预览，并拷到剪贴板。双击 Clip 同时打开本集换图。"""
+        self._preview_drag = None
         try:
             self._copy_preview_slot_image(image_type)
         except Exception as e:
             messagebox.showerror("复制", str(e), parent=self.root)
-
-    def on_image_canvas_double_click(self, event, image_type):
-        """双击 Clip Image：只打开本集 PDF 页面预览，不拷贝。"""
-        pending = getattr(self, "_image_click_after", None)
-        if pending is not None:
-            try:
-                self.root.after_cancel(pending)
-            except tk.TclError:
-                pass
-            self._image_click_after = None
-        if str(image_type).endswith("_image_last"):
-            self._swap_first_last_preview_image(image_type)
-            return
         if image_type != "clip_image":
-            try:
-                self._copy_preview_slot_image(image_type)
-            except Exception as e:
-                messagebox.showerror("复制", str(e), parent=self.root)
             return
         try:
             current_scene = self.workflow.get_scene_by_index(self.current_scene_index)
@@ -573,29 +570,175 @@ class ImagesMixin:
         except Exception as e:
             messagebox.showerror("错误", f"打开页面预览失败: {e}", parent=self.root)
 
-    def _swap_first_last_preview_image(self, last_type: str) -> None:
-        """双击结束图：把这一场的起始图和结束图对调（clip / narration / zero），马上保存并刷新。"""
-        first_type = last_type[: -len("_last")]
-        name = self._preview_track_title(first_type)
-        scene = self.workflow.get_scene_by_index(self.current_scene_index)
-        if not isinstance(scene, dict):
-            return
-        from utility.scene_image_slots import is_frozen_zero_last_write
+    def _preview_slot_canvases(self):
+        return (
+            ("clip_image", self.clip_image_canvas, "blue"),
+            ("clip_image_last", self.clip_image_last_canvas, "blue"),
+            ("narration_image", self.narration_image_canvas, "green"),
+            ("narration_image_last", self.narration_image_last_canvas, "green"),
+            ("zero_image", self.zero_image_canvas, "orange"),
+            ("zero_image_last", self.zero_image_last_canvas, "orange"),
+        )
 
-        if is_frozen_zero_last_write(scene, last_type):
-            show_auto_close_popup(self.root, "对调", "Zero 结束图是创建时的封面原图，不能和对调起始图对换。", duration_ms=2200)
+    def _preview_slot_at(self, x_root: int, y_root: int) -> str:
+        for slot, canvas, _color in self._preview_slot_canvases():
+            try:
+                left = canvas.winfo_rootx()
+                top = canvas.winfo_rooty()
+                width = canvas.winfo_width()
+                height = canvas.winfo_height()
+            except tk.TclError:
+                continue
+            if left <= x_root < left + width and top <= y_root < top + height:
+                return slot
+        return ""
+
+    def _highlight_preview_drag(self, source: str, hover: str) -> None:
+        if getattr(self, "_preview_drag_highlight", None) == (source, hover):
             return
-        first = scene.get(first_type) or ""
-        last = scene.get(last_type) or ""
-        if not (first and os.path.isfile(first) and last and os.path.isfile(last)):
-            show_auto_close_popup(self.root, "对调", f"{name} 要有起始图和结束图两张才能对调。", duration_ms=1800)
+        self._clear_preview_drag_highlight()
+        self._preview_drag_highlight = (source, hover)
+        for slot, canvas, _color in self._preview_slot_canvases():
+            try:
+                if hover and slot == hover and hover != source:
+                    canvas.configure(highlightbackground="#ffd24a", highlightthickness=3)
+                elif slot == source:
+                    canvas.configure(highlightbackground="#7ec8ff", highlightthickness=3)
+            except tk.TclError:
+                pass
+
+    def _clear_preview_drag_highlight(self) -> None:
+        self._preview_drag_highlight = None
+        self._show_preview_selection()
+
+    def _preview_canvas(self, slot: str):
+        for name, canvas, _color in self._preview_slot_canvases():
+            if name == slot:
+                return canvas
+        return None
+
+    def _show_preview_selection(self) -> None:
+        selected = getattr(self, "_preview_selected_slot", "") or ""
+        for slot, canvas, color in self._preview_slot_canvases():
+            try:
+                if slot == selected:
+                    canvas.configure(highlightbackground="#8B1E1E", highlightcolor="#8B1E1E", highlightthickness=4)
+                else:
+                    canvas.configure(highlightbackground=color, highlightcolor=color, highlightthickness=2)
+            except tk.TclError:
+                pass
+
+    def _select_preview_slot(self, slot: str, focus=None) -> None:
+        self._preview_selected_slot = str(slot or "")
+        self._show_preview_selection()
+        target = focus if focus is not None else self._preview_canvas(self._preview_selected_slot)
+        if target is not None:
+            try:
+                target.focus_set()
+            except tk.TclError:
+                pass
+
+    def on_preview_image_drag_start(self, event, image_type: str) -> None:
+        """按下：只准备拖动对调。不拷贝。Ctrl 仍留给原来的选图。"""
+        if getattr(event, "state", 0) & 0x4:
             return
-        scene[first_type], scene[last_type] = last, first
+        self._preview_drag = {
+            "type": str(image_type or ""),
+            "x": int(event.x_root),
+            "y": int(event.y_root),
+            "moved": False,
+            "widget": event.widget,
+        }
+
+    def on_preview_image_drag_motion(self, event, image_type: str) -> None:
+        drag = getattr(self, "_preview_drag", None)
+        if not isinstance(drag, dict) or drag.get("type") != image_type:
+            return
+        if not drag.get("moved"):
+            if max(abs(int(event.x_root) - drag["x"]), abs(int(event.y_root) - drag["y"])) < 8:
+                return
+            drag["moved"] = True
+            try:
+                event.widget.grab_set()
+            except tk.TclError:
+                pass
+            try:
+                self.root.config(cursor="exchange")
+            except tk.TclError:
+                pass
+        self._highlight_preview_drag(drag["type"], self._preview_slot_at(int(event.x_root), int(event.y_root)))
+
+    def on_preview_image_drag_release(self, event, image_type: str) -> None:
+        drag = getattr(self, "_preview_drag", None)
+        self._preview_drag = None
+        widget = drag.get("widget") if isinstance(drag, dict) else None
+        if widget is not None:
+            try:
+                widget.grab_release()
+            except tk.TclError:
+                pass
+        self._clear_preview_drag_highlight()
+        try:
+            self.root.config(cursor="")
+        except tk.TclError:
+            pass
+        if not isinstance(drag, dict):
+            return
+        source = str(drag.get("type") or "")
+        if not drag.get("moved"):
+            if source:
+                self._select_preview_slot(source, focus=widget)
+            return
+        target = self._preview_slot_at(int(event.x_root), int(event.y_root))
+        if not target:
+            target = image_type
+        if source and target and source != target:
+            self._swap_preview_images(source, target)
+        if source:
+            self._select_preview_slot(source, focus=widget)
+
+    def on_preview_image_delete(self, event=None):
+        """选中 Clip Last 或 Frame 1/2/3 后按 Del：清除这一格。Clip Last 会用后面的图补上。"""
+        slot = getattr(self, "_preview_selected_slot", "") or ""
+        if not slot:
+            return "break"
+        scene = self.workflow.get_scene_by_index(self.current_scene_index)
+        from utility.scene_image_slots import clear_preview_image
+
+        reason = clear_preview_image(scene, slot)
+        if reason:
+            show_auto_close_popup(self.root, "清除", reason, duration_ms=1800)
+            return "break"
         self._set_scene_batch_mark(scene, True, save=False)
         self.workflow.save_scenes_to_json()
-        self.display_image_on_canvas_for_track(first_type)
-        self.display_image_on_canvas_for_track(last_type)
-        show_auto_close_popup(self.root, "对调", f"{name} 起始图和结束图已对调。", duration_ms=1500)
+        for name in ("clip_image_last", "narration_image", "narration_image_last", "zero_image"):
+            self.display_image_on_canvas_for_track(name)
+        self._show_preview_selection()
+        if slot == "clip_image_last":
+            done = "已用 Frame 里最后一张有图的补上 Clip Last，前面的图往后挪了一格。"
+        else:
+            done = f"已清除这一场的 {self._preview_slot_name(slot)}，后面的图已往前补。"
+        show_auto_close_popup(self.root, "清除", done, duration_ms=1600)
+        return "break"
+
+    def _swap_preview_images(self, slot_a: str, slot_b: str) -> None:
+        """拖到另一格：只对调这一场的两张图。"""
+        scene = self.workflow.get_scene_by_index(self.current_scene_index)
+        from utility.scene_image_slots import swap_preview_images
+
+        reason = swap_preview_images(scene, slot_a, slot_b)
+        if reason:
+            show_auto_close_popup(self.root, "对调", reason, duration_ms=1800)
+            return
+        if slot_a == slot_b:
+            return
+        self._set_scene_batch_mark(scene, True, save=False)
+        self.workflow.save_scenes_to_json()
+        self.display_image_on_canvas_for_track(slot_a)
+        self.display_image_on_canvas_for_track(slot_b)
+        name_a = self._preview_slot_name(slot_a)
+        name_b = self._preview_slot_name(slot_b)
+        show_auto_close_popup(self.root, "对调", f"这一场的 {name_a} 和 {name_b} 已对调。", duration_ms=1500)
 
     def _open_clip_image_pdf_review(self, scene: dict) -> None:
         """t410u: 双击 clip 图选图，不再要求本集有 PDF。
@@ -1043,17 +1186,11 @@ class ImagesMixin:
         from utility.scene_image_slots import is_frozen_zero_last_write
 
         selected_scens = [self.workflow.get_scene_by_index(self.current_scene_index)]
-        if not image_type.startswith('clip'):
-            dialog = messagebox.askyesno("确认替换", f"确定要替换所有当前故事的 {image_type} 吗？")
-            if dialog:
-                selected_scens = self.workflow.scenes_in_story(
-                    self.workflow.get_scene_by_index(self.current_scene_index)
-                )
 
         writable = [s for s in selected_scens if isinstance(s, dict) and not is_frozen_zero_last_write(s, image_type)]
         skipped = len(selected_scens) - len(writable)
         if not writable:
-            messagebox.showinfo("放入", "Zero 结束图是创建时的封面原图，不能拖放或粘贴覆盖。", parent=self.root)
+            messagebox.showinfo("放入", "Repair 是创建时留下的封面原图，不能拖放或粘贴覆盖。", parent=self.root)
             return
         if skipped:
             print(f"🧊 跳过 {skipped} 场已冻结的 zero_image_last")
@@ -1080,24 +1217,41 @@ class ImagesMixin:
             canvas_mapping = {
                 'clip_image': (self.clip_image_canvas, "Clip\nImage", '_clip_image_photo'),
                 'clip_image_last': (self.clip_image_last_canvas, "Clip\nLast", '_clip_image_last_photo'),
-                "narration_image": (self.narration_image_canvas, "Narration\nImage", '_narration_image_photo'),
-                "narration_image_last": (self.narration_image_last_canvas, "Narration\nLast", '_narration_image_last_photo'),
-                'zero_image': (self.zero_image_canvas, "Zero\nImage", '_zero_image_photo'),
-                'zero_image_last': (self.zero_image_last_canvas, "Zero\nLast", '_zero_image_last_photo'),
+                "narration_image": (self.narration_image_canvas, "Frame\n1", '_narration_image_photo'),
+                "narration_image_last": (self.narration_image_last_canvas, "Frame\n2", '_narration_image_last_photo'),
+                'zero_image': (self.zero_image_canvas, "Frame\n3", '_zero_image_photo'),
+                'zero_image_last': (self.zero_image_last_canvas, "Repair", '_zero_image_last_photo'),
             }
             
             if image_type not in canvas_mapping:
                 return
-            
+
+            canvas, label, photo_attr = canvas_mapping[image_type]
+
+            def show_empty():
+                # 这一场没有这张图时清掉上一场留在格子里的画面，避免看起来像被赋给了这一场。
+                canvas.delete("all")
+                try:
+                    canvas.update_idletasks()
+                    w, h = canvas.winfo_width(), canvas.winfo_height()
+                except Exception:
+                    w, h = 1, 1
+                if w <= 1 or h <= 1:
+                    w, h = 150, 75
+                canvas.create_text(w // 2, h // 2, text=label, fill="gray", font=("Arial", 8), justify=tk.CENTER, tags="hint")
+                setattr(self, photo_attr, None)
+
             image_path = current_scene.get(image_type)
             if not image_path or not os.path.exists(image_path):
                 from utility.scene_image_slots import is_frozen_zero_last_write
 
                 # Frozen original cover: never invent a replacement from the zero video.
                 if is_frozen_zero_last_write(current_scene, image_type):
+                    show_empty()
                     return
-                # t342u: 视频首帧不用：clip_image 只来自原图/图片修改，zero_image 只来自图片修改，不从视频补。
-                if image_type in ("clip_image", "zero_image"):
+                # 视频首帧不用。Frame 1/2/3 和 Repair 也不从旁白轨、Zero 轨取首尾帧。
+                if image_type != "clip_image_last":
+                    show_empty()
                     return
                 # take the first part string from image_type
                 video_type = image_type.split("_")[0]
@@ -1109,9 +1263,8 @@ class ImagesMixin:
                         image_path = self.workflow.ffmpeg_processor.extract_frame(video_path, True)
                     oldi, image_path = refresh_scene_media(current_scene, image_type, ".webp", image_path)
                 else:
+                    show_empty()
                     return
-            
-            canvas, label, photo_attr = canvas_mapping[image_type]
             canvas.delete("all")
             
             from PIL import Image, ImageTk
@@ -1208,13 +1361,91 @@ class ImagesMixin:
                     except OSError:
                         pass
 
-    def _replace_current_clip_image_from_pil(self, pil_img, scene=None, *, defer_video: bool = False,
-                                            exact_size=None) -> None:
-        """图片修改返回了一张图：独立写成这一场的 clip_image 和 zero_image。
-        t413u: 写之前原来的 clip_image 另存一份当 clip_image_last（结束图）做备份（双击结束图可以对调回来）；
-        原来没有起始图时结束图也写新图。新起始图照 t412u 存进 media/<集>/<场>_<序号>、放到 ref_images 最前面。
+    def _replace_scene_slot_from_pil(self, pil_img, scene=None, slot: str = "", *, defer_video: bool = False) -> None:
+        """图片修改返回了一张图：只写回选中的那一格，其它格子不动。"""
+        import tempfile
 
-        冻结的 zero_image_last（封面原图）不动。是当前场景时刷新预览。
+        from utility.scene_image_slots import (
+            PREVIEW_SLOT_LABELS, is_frozen_zero_last_write, write_independent_slots,
+        )
+
+        names = dict(PREVIEW_SLOT_LABELS)
+        slot = str(slot or "")
+        label = names.get(slot, slot)
+        if pil_img is None or not hasattr(pil_img, "save"):
+            return
+        if not self.workflow:
+            return
+        current = self.workflow.get_scene_by_index(self.current_scene_index)
+        if scene is None:
+            scene = current
+        if not isinstance(scene, dict) or slot not in names:
+            if scene is current:
+                messagebox.showwarning("图片修改", "没有选中的图，返回的图没有写入。", parent=self.root)
+            return
+        if is_frozen_zero_last_write(scene, slot):
+            if scene is current:
+                messagebox.showinfo("图片修改", "Repair 是创建时留下的封面原图，不能写回。", parent=self.root)
+            return
+        fd, tmp_path = tempfile.mkstemp(suffix=".png")
+        os.close(fd)
+        try:
+            pil_img.save(tmp_path)
+            file_path = self.workflow.ffmpeg_processor.resize_image_smart(tmp_path)
+        except Exception as exc:
+            if scene is not current:
+                raise
+            messagebox.showerror("图片修改", f"返回的图没有写入 {label}：{exc}", parent=self.root)
+            return
+        finally:
+            if os.path.isfile(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+        if not file_path or not os.path.isfile(file_path):
+            if scene is not current:
+                raise RuntimeError("返回的图没有写成文件")
+            messagebox.showerror("图片修改", "返回的图没有写成文件。", parent=self.root)
+            return
+        try:
+            written = write_independent_slots(scene, (slot,), file_path)
+        except Exception as exc:
+            if scene is not current:
+                raise
+            messagebox.showerror("图片修改", f"返回的图没有写入 {label}：{exc}", parent=self.root)
+            return
+        if not written.get(slot):
+            if scene is not current:
+                raise RuntimeError(f"返回的图没有写入 {label}")
+            messagebox.showerror("图片修改", f"返回的图没有写入 {label}。", parent=self.root)
+            return
+        from utility.image_hd import mark_image_hd
+
+        mark_image_hd(scene, slot, written[slot])
+        self._pool_clip_slot_image(scene, slot, written[slot])
+        self._set_scene_batch_mark(scene, False, save=False)
+        self.workflow.save_scenes_to_json()
+        if scene is current:
+            self.display_image_on_canvas_for_track(slot)
+            self._show_preview_selection()
+            self._show_slot_image_large(written[slot])
+        print(f"✅ 图片修改已放回 {label}: {os.path.basename(written[slot])}")
+        if scene is not current or defer_video:
+            return
+        if slot == "clip_image":
+            self._after_clip_image_changed(scene, f"图片修改返回的图已放回这一场的 {label}，并加进了本集图片库。")
+            return
+        show_auto_close_popup(self.root, "图片修改", f"已放回这一场的 {label}。")
+
+    def _replace_current_clip_image_from_pil(self, pil_img, scene=None, *, defer_video: bool = False,
+                                            exact_size=None, frame_point: bool = False) -> None:
+        """图片修改返回了一张图：只写成这一场的 clip_image。
+        t413u: 写之前原来的 clip_image 另存一份当 clip_image_last（结束图）做备份（双击结束图可以对调回来）。
+        不改 Zero。新起始图照 t412u 存进 media/<集>/<场>_<序号>、放到 ref_images 最前面。
+        frame_point：提高分辨率的结果只放进 Repair（zero_image_last），起始图不动。
+
+        是当前场景时刷新预览。
         t366u: ``exact_size=(w, h)``（提高分辨率）按这个尺寸写，不再缩 / 裁到项目尺寸（保持原图比例）。"""
         import tempfile
 
@@ -1252,6 +1483,28 @@ class ImagesMixin:
                 raise RuntimeError("返回的图没有写成文件")
             messagebox.showerror("图片修改", "返回的图没有写成文件。", parent=self.root)
             return
+        if frame_point:
+            from utility.scene_image_slots import write_independent_slots
+
+            try:
+                written = write_independent_slots(scene, ("zero_image_last",), file_path)
+            except Exception as exc:
+                if scene is not current:
+                    raise
+                messagebox.showerror("提高分辨率", f"结果没有放进 Repair：{exc}", parent=self.root)
+                return
+            if not written.get("zero_image_last"):
+                if scene is not current:
+                    raise RuntimeError("结果没有放进 Repair")
+                messagebox.showerror("提高分辨率", "结果没有放进 Repair。", parent=self.root)
+                return
+            self.workflow.save_scenes_to_json()
+            name = os.path.basename(written["zero_image_last"])
+            if scene is current:
+                self.display_image_on_canvas_for_track("zero_image_last")
+                self._show_slot_image_large(written["zero_image_last"])
+            print(f"✅ 提高分辨率已放到 Repair: {name}")
+            return
         from utility.image_hd import image_is_hd, mark_image_hd
         from utility.scene_image_slots import write_edited_scene_images_with_backup
 
@@ -1281,22 +1534,22 @@ class ImagesMixin:
             print(f"图片修改：原来的起始图已拷到结束图（Clip Last）做备份：{os.path.basename(written['clip_image_last'])}")
         self._set_scene_batch_mark(scene, False, save=False)
         self.workflow.save_scenes_to_json()
-        names = "、".join(os.path.basename(written[s]) for s in ("clip_image", "clip_image_last", "zero_image") if s in written)
+        names = "、".join(os.path.basename(written[s]) for s in ("clip_image", "clip_image_last") if s in written)
         if scene is not current:
-            print(f"✅ 图片修改已更新另一场 clip/zero 图: {names}")
+            print(f"✅ 图片修改已更新另一场 Clip: {names}")
             return
-        for slot in ("clip_image", "clip_image_last", "zero_image"):
+        for slot in ("clip_image", "clip_image_last"):
             if slot in written:
                 self.display_image_on_canvas_for_track(slot)
         if defer_video:
             # 批量：静态 clip 视频等整批做完再一起重做（_run_still_clip_videos 同时只能跑一个）。
-            print(f"✅ 图片修改已更新 clip_image / clip_image_last / zero_image: {names}")
+            print(f"✅ 图片修改已更新 Clip: {names}")
             return
-        print(f"✅ 图片修改已更新 clip_image / clip_image_last / zero_image: {names}")
+        print(f"✅ 图片修改已更新 Clip: {names}")
         self._after_clip_image_changed(
             scene,
-            ("图片修改返回的图已写成这一场的起始图和 Zero 起始图（原来的起始图拷到了结束图做备份），并加进了本集图片库。"
-             if backed_up else "图片修改返回的图已写成这一场的起始图、结束图和 Zero 起始图，并加进了本集图片库。"),
+            ("图片修改返回的图已写成这一场的起始图（原来的起始图拷到了结束图做备份），并加进了本集图片库。"
+             if backed_up else "图片修改返回的图已写成这一场的起始图，并加进了本集图片库。"),
         )
 
     def _frame_or_fallback(self, video_path: str, first: bool):

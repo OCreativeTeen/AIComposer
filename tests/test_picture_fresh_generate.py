@@ -54,10 +54,12 @@ class FreshPicturePromptTest(unittest.TestCase):
         self.assertEqual(rows[1]["image_no"], 0)
         self.assertEqual(rows[1]["image"], "")
 
-    def test_dialog_offers_none_only_for_modify(self):
+    def test_modify_uses_the_preview_selection_instead_of_the_picker(self):
         src = Path(ROOT, "gui", "picture_prompt_dialog.py").read_text(encoding="utf-8")
-        self.assertIn('allow_none=(mode == "modify")', src)
-        self.assertIn('chosen_image() == "none"', src)
+        self.assertIn('elif mode == "modify":', src)
+        self.assertIn("get_selected_slot", src)
+        self.assertIn('"target_slot": chosen_image() if mode == "modify" else ""', src)
+        self.assertNotIn('allow_none=(mode == "modify")', src)
         self.assertIn("number_portrait_only_rows", src)
-        choice = Path(ROOT, "gui", "clip_image_choice.py").read_text(encoding="utf-8")
-        self.assertIn('text="不选", value="none"', choice)
+        flows = Path(ROOT, "gui", "workflow", "wf_prompt_flows.py").read_text(encoding="utf-8")
+        self.assertIn("_replace_scene_slot_from_pil", flows)

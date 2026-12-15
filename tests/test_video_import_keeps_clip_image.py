@@ -162,7 +162,7 @@ class ImportSourceContractTest(unittest.TestCase):
             self.assertNotIn("extract_frame(video_path, True)", seg, name)
         seg = self._segment("utility/media_scanner.py", "last_image_replacement")
         self.assertNotIn("refresh_scene_media(next_scene", seg)
-        self.assertIn("write_chained_next_zero_image_last(next_scene, last_image)", seg)
+        self.assertNotIn("write_chained_next_zero_image_last", seg)
 
     def test_gui_import_paths_never_write_clip_or_zero_image(self):
         for rel, name in (

@@ -163,7 +163,7 @@ class PictureDialogTest(unittest.TestCase):
         src = _src("gui/picture_prompt_dialog.py")
         modes = next(ast.literal_eval(n.value) for n in ast.parse(src).body
                      if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "PICTURE_EDIT_MODES")
-        self.assertEqual([m[0] for m in modes], ["modify", "cover", "upscale"])
+        self.assertEqual([m[0] for m in modes], ["modify", "beats", "cover", "upscale"])
         self.assertNotIn("提取人物肖像", src.split("def open_picture_prompt_dialog", 1)[0].split("PICTURE_EDIT_MODES", 1)[1].split("def ", 1)[0])
         self.assertNotIn("review_portrait", src)
         self.assertNotIn('mode == "portrait":', src)

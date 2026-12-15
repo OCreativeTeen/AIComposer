@@ -84,7 +84,8 @@ def build_h3(ctx, en: dict | None = None) -> H3Build:
         summary += f" The setting is {ctx.place}."
 
     retention = (f"{PIC} is the first frame. <Subject 1> and <Subject 2> keep their look, identity, size and place from "
-                 "the first frame to the last; the art style, colours and light of the picture stay the same.")
+                 "the first frame to the last; the art style, colours and light of the picture stay the same. "
+                 "The camera may pan or turn inside this picture. No other place. Nothing enters that was not already drawn.")
 
     # detailed_description
     locked = [blocks.camera(ctx.camera), blocks.art_style_lock(ctx.style), blocks.one_base_shot(),
@@ -106,14 +107,18 @@ def build_h3(ctx, en: dict | None = None) -> H3Build:
         if ctx.use_actor:
             story = slot("story")
             if story:
-                lines.append(_sentence(f"Throughout the clip <Subject 1> acts out this moment through movement, "
-                                       f"gesture and expression only: {story}"))
+                lines.append("Stay inside this picture for the whole clip. The camera may pan or turn, and the picture does not become another scene.")
+                lines.append(_sentence(
+                    f"Throughout the clip <Subject 1> acts out this moment inside the same background as {PIC}; "
+                    f"the camera may move, but the place does not change, through movement, gesture and expression only: {story}"))
         else:  # t429u: 没勾人物：讲话当故事内容只译成气氛 / 事件；没译成英文就不放原文（原文里的妻子、弟弟会被画出来）
             story = (en.get("story") or "").strip()
             if story or ctx.story.strip():
                 lines.append(blocks.STORY_THROUGH_SCENE)
             if story:
-                lines.append(_sentence(f"Throughout the clip, {story}"))
+                lines.append("Stay inside this picture for the whole clip. The camera may pan or turn, and the picture does not become another scene.")
+                lines.append(_sentence(
+                    f"Throughout the clip the background stays exactly {PIC} and the camera only moves inside it: {story}"))
         if not vis and not story and ctx.use_actor:
             lines.append("Throughout the clip <Subject 1> moves calmly and naturally within <Subject 2>, with small "
                          "gestures and expressions.")

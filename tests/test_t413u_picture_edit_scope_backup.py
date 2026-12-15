@@ -86,25 +86,27 @@ class BackupWriterTest(unittest.TestCase):
                      "zero_image": "z.webp", "zero_image_last": self.cover_last, "cover_origin": "cover"}
             written, backed_up = write_edited_scene_images_with_backup(scene, self.edit)
         self.assertTrue(backed_up)
-        self.assertEqual(set(written), {"clip_image", "clip_image_last", "zero_image"})
+        self.assertEqual(set(written), {"clip_image", "clip_image_last"})
         self.assertEqual(Path(scene["clip_image"]).read_bytes(), b"EDITED")
-        self.assertEqual(Path(scene["zero_image"]).read_bytes(), b"EDITED")
+        self.assertEqual(scene["zero_image"], "z.webp")
         self.assertEqual(Path(scene["clip_image_last"]).read_bytes(), b"OLD-CLIP")
         # backup is an independent new file; old file untouched; frozen cover untouched
         self.assertNotEqual(os.path.abspath(scene["clip_image_last"]), os.path.abspath(self.old))
         self.assertTrue(os.path.isfile(self.old))
         self.assertEqual(scene["zero_image_last"], self.cover_last)
-        self.assertEqual(len({os.path.abspath(scene[k]) for k in ("clip_image", "clip_image_last", "zero_image")}), 3)
+        self.assertEqual(len({os.path.abspath(scene[k]) for k in ("clip_image", "clip_image_last")}), 2)
 
-    def test_no_old_clip_falls_back_to_three_edited_copies(self):
+    def test_no_old_clip_writes_only_the_new_clip(self):
         from utility.scene_image_slots import write_edited_scene_images_with_backup
 
         with _PM(self.media):
             scene = {"id": 8, "clip_image": os.path.join(self.tmp, "missing.webp")}
             written, backed_up = write_edited_scene_images_with_backup(scene, self.edit)
         self.assertFalse(backed_up)
-        for slot in ("clip_image", "clip_image_last", "zero_image"):
-            self.assertEqual(Path(scene[slot]).read_bytes(), b"EDITED")
+        self.assertEqual(set(written), {"clip_image"})
+        self.assertEqual(Path(scene["clip_image"]).read_bytes(), b"EDITED")
+        self.assertNotIn("zero_image", scene)
+        self.assertNotIn("clip_image_last", scene)
 
     def test_failure_restores_scene_and_removes_backup(self):
         import utility.scene_image_slots as slots

@@ -12,6 +12,74 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 
+class StoryFallbackTest(unittest.TestCase):
+    def test_fallback_splits_when_strata_returns_nothing(self):
+        import config_prompt as cp
+
+        text = "第一句。第二句。第三句。第四句。第五句。第六句。"
+        parts = cp.fallback_story_parts(text, 4)
+        self.assertEqual(len(parts), 4)
+        self.assertTrue(all(parts))
+        self.assertIn("第一句", parts[0])
+        self.assertIn("第六句", parts[-1])
+        self.assertEqual(cp.fallback_story_parts("", 3), ["Part 1 of 3.", "Part 2 of 3.", "Part 3 of 3."])
+
+    def test_import_dubs_story_and_keeps_speak_audio(self):
+        import os
+        import tempfile
+
+        import config_prompt as cp
+
+        with tempfile.TemporaryDirectory() as d:
+            wav = os.path.join(d, "scene.wav")
+            open(wav, "wb").close()
+            story = {"story_part": 2, "story_parts": 4, "clip_audio": wav}
+            self.assertTrue(cp.import_should_dub(story))
+            speak = {"video_speech_speed": {"video_kind": "speak", "no_speech": False}, "clip_audio": wav}
+            self.assertFalse(cp.import_should_dub(speak))
+            talk = {"video_speech_speed": {"video_kind": "talk"}, "clip_audio": wav}
+            self.assertTrue(cp.import_should_dub(talk))
+            self.assertFalse(cp.import_should_dub({"video_speech_speed": {"video_kind": "story_chain"}}))
+
+    def test_story_prompt_drops_visual_and_actor(self):
+        import config_prompt as cp
+
+        scene = {"visual": "办公室", "actor": "1 藍爸爸（老人）", "story": "水涨上来。", "speak_action": "<1> 原文"}
+        out = cp.story_prompt_scenes([scene])
+        self.assertEqual(out[0]["visual"], "")
+        self.assertEqual(out[0]["actor"], "")
+        self.assertEqual(out[0]["story"], "水涨上来。")
+        self.assertEqual(out[0]["speak_action"], "<1> 原文")
+        self.assertEqual(scene["visual"], "办公室")
+        self.assertEqual(scene["actor"], "1 藍爸爸（老人）")
+
+
+class StoryPackTest(unittest.TestCase):
+    def test_packed_segments_fill_the_cap_first(self):
+        from utility.minimax_segments import plan_packed_segments
+
+        cap = 362 / 24
+        plan = plan_packed_segments(51.4, seg_max=cap)
+        self.assertGreaterEqual(len(plan), 2)
+        for a, b, _sil in plan[:-1]:
+            self.assertAlmostEqual(b - a, cap, places=2)
+        self.assertLess(plan[-1][1] - plan[-1][0], cap)
+        self.assertAlmostEqual(plan[0][0], 0.0, places=2)
+        self.assertAlmostEqual(plan[-1][1], round(51.4 * 24) / 24, places=2)
+
+    def test_story_forward_starts_at_the_current_part(self):
+        from utility.video_segments import story_forward_of
+
+        first = {"id": 10000, "story_part": 1, "story_parts": 4}
+        second = {"id": 10200, "story_part": 2, "story_parts": 4, "story_of": 10000}
+        third = {"id": 10300, "story_part": 3, "story_parts": 4, "story_of": 10000}
+        fourth = {"id": 10400, "story_part": 4, "story_parts": 4, "story_of": 10000}
+        rows = [first, second, third, fourth]
+        self.assertEqual(story_forward_of(rows, first), rows)
+        self.assertEqual(story_forward_of(rows, second), [second, third, fourth])
+        self.assertEqual(story_forward_of(rows, fourth), [fourth])
+
+
 class SegmentParseTest(unittest.TestCase):
     def test_manual_s_before_n_splits(self):
         from utility.speaking_marks import speaking_segments

@@ -231,6 +231,44 @@ def story_group_of(scenes, scene) -> list:
     return group
 
 
+def story_forward_of(scenes, scene) -> list:
+    """从这一场起，把后面紧挨着的同一组分节收进来（含自己）。
+    点在第 1 节就整组；点在后面一节就从这一节做到最后，不回头重做前面。"""
+    if not isinstance(scenes, list) or not isinstance(scene, dict):
+        return []
+    try:
+        idx = next(i for i, s in enumerate(scenes) if s is scene)
+    except StopIteration:
+        return []
+    try:
+        total = int(scene.get("story_parts") or 0)
+        part = int(scene.get("story_part") or 0)
+    except (TypeError, ValueError):
+        return [scene]
+    if total < 2 or part < 1:
+        return [scene]
+    origin = str(scene.get("id") if part == 1 else (scene.get("story_of") or ""))
+    if not origin:
+        return [scene]
+    group = [scene]
+    expect = part
+    for nxt in scenes[idx + 1:]:
+        if not isinstance(nxt, dict):
+            break
+        try:
+            sp = int(nxt.get("story_part") or 0)
+            st = int(nxt.get("story_parts") or 0)
+        except (TypeError, ValueError):
+            break
+        if st != total or sp != expect + 1 or str(nxt.get("story_of") or "") != origin:
+            break
+        group.append(nxt)
+        expect = sp
+        if expect >= total:
+            break
+    return group
+
+
 _STORY_UNDO = {}
 _STORY_UNDO_KEYS = ("clip", "clip_audio", "video_speech_speed", "video_prompt_log",
                     "story", "story_part", "story_parts", "story_of", "extension")
@@ -300,13 +338,14 @@ def video_file_usable(path) -> str:
 
 
 def split_story_scenes(scenes: list, scene: dict, parts, *, bounds=None, cut_audio=None,
-                       audio_seconds=None, store_media=None, clone_images=None) -> list:
+                       cut_video=None, audio_seconds=None, store_media=None, clone_images=None) -> list:
     """表演故事 · 分节：按连续的 story 把一场拆成几场。
 
     每一场的 speak_action、visual 保持原样。``story`` 是这一段要演的内容：
     第一段起头，中间接着演，最后一段收束。只给一段时不插新场，只把 story 写在原场上。
-    ``bounds`` 是 [(开始秒, 结束秒), ...]，和 parts 一样长时按它切开场景音频。
-    拆成多场时，前面几场的延长改成 0（直接接上下一节），最后一场保持原来的延长
+    ``bounds`` 是 [(开始秒, 结束秒), ...]，和 parts 一样长时，按同样的起止把原来的
+    场景音频和场景视频切开，分别写进每一场，整段文件留在磁盘上（拆失败可以退回）。
+    然后再生成。拆成多场时，前面几场的延长改成 0（直接接上下一节），最后一场保持原来的延长
     （没写过就是 2w，用来接下一个原场）。
     返回按顺序的场景（含原场）。场景不在列表里、或没有内容时返回空。
     """
@@ -391,8 +430,57 @@ def split_story_scenes(scenes: list, scene: dict, parts, *, bounds=None, cut_aud
     else:
         for clone in clones:
             clone.pop("clip_audio", None)
-    for key in ("clip", "video_speech_speed", "video_prompt_log"):
+    video = scene.get("clip") or ""
+    has_video = bool(isinstance(video, str) and video and os.path.isfile(video))
+    video_pieces = [None] * n
+    if (has_video and isinstance(bounds, list) and len(bounds) == n
+            and callable(cut_video) and callable(store_media)):
+        for i, span in enumerate(bounds):
+            try:
+                start, end = float(span[0]), float(span[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            length = end - start
+            if length <= 0.05:
+                continue
+            try:
+                piece = cut_video(video, start, length)
+            except Exception as exc:  # noqa: BLE001
+                print(f"⚠️ 表演故事：第 {i + 1} 节的原视频没切开：{exc}")
+                piece = None
+            if piece and os.path.isfile(piece):
+                video_pieces[i] = piece
+            else:
+                print(f"⚠️ 表演故事：第 {i + 1} 节的原视频没切开")
+    targets = [scene, *clones]
+    stored_video = [False] * n
+    if any(video_pieces):
+        for i, (target, piece) in enumerate(zip(targets, video_pieces)):
+            if not piece:
+                continue
+            try:
+                store_media(target, "clip", ".mp4", piece)
+                stored_video[i] = True
+            except Exception as exc:  # noqa: BLE001
+                print(f"⚠️ 表演故事：第 {i + 1} 节的视频没写上：{exc}")
+                target.pop("clip", None)
+    if isinstance(bounds, list) and len(bounds) == n:
+        try:
+            origin = float(scene.get("start") or 0)
+        except (TypeError, ValueError):
+            origin = 0.0
+        for part, span in zip([scene, *clones], bounds):
+            try:
+                a, b = float(span[0]), float(span[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if b > a:
+                part["start"] = round(origin + a, 3)
+                part["end"] = round(origin + b, 3)
+    for key in ("video_speech_speed", "video_prompt_log"):
         scene.pop(key, None)
+    if not stored_video[0]:
+        scene.pop("clip", None)
     from utility.scene_join import extension_value
 
     kept_extension = extension_value(scene)
@@ -403,8 +491,12 @@ def split_story_scenes(scenes: list, scene: dict, parts, *, bounds=None, cut_aud
     for clone in clones:
         scenes.insert(at, clone)
         at += 1
+    video_n = sum(1 for ok in stored_video if ok)
+    audio_note = "原来的音频按同样的时间切开，写进每一场。" if cut_ok else "场景音频没有切开。"
+    video_note = (f"原来的视频也切成 {video_n} 段，写进对应的场。" if video_n
+                  else "这一场没有可切开的原视频。")
     print(f"表演故事分节：拆成 {n} 场。第 1 场起头，后面接着演，最后一场收束。"
-          f"讲话和画面不动，story 各写各的。")
+          f"{audio_note}{video_note}然后再生成。")
     _STORY_UNDO[id(scene)] = {
         "scene": scene, "id": scene.get("id"),
         "clone_ids": [c.get("id") for c in clones], "snapshot": _undo_snap,

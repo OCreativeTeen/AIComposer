@@ -214,16 +214,25 @@ def ask_llm_and_account(parent, pref_key: str = PICTURE_SUBMIT_PREF, title: str 
 PICTURE_EDIT_MODES = (
     ("modify", "修改图片",
      "套用项目画风，可保持原图内容，或按场景人物和肖像调整。"),
+    ("beats", "找帧",
+     "用起始图和讲话动作：先生成这一场的落脚点（Clip Last），再生成三个发展点（Frame 1、Frame 2、Frame 3）。"),
     ("cover", "从封面提取",
      "把现在的图当封面，从里面取出这一场的画面。不加字，不改画风。"),
     ("upscale", "提高分辨率",
      "按原图比例提高到 1920 级（长边 1920，16:9 = 1920x1080），只加清晰度和细节；构图、内容、文字、画风都不改。"),
 )
 
+BEAT_FRAME_BACKENDS = (
+    ("grok", "Grok"),
+    ("qn", "本机 ComfyUI（Qwen 改图）"),
+    ("gemini", "Gemini"),
+)
+BEAT_FRAMES_PREF = "beat_frames_backend"
+
 
 def ask_picture_edit_mode(parent, anchor=None, *, initial: str = "modify", step_no: int = 0):
-    """t216u / t315u / t366u: 图片修改第一步：选类型。返回 "modify" / "cover" / "upscale"，取消返回 None。
-    t461u: 「提取人物肖像」移到双击人物窗的「提取肖像」（只提取这一位）。"""
+    """图片修改第一步：选类型。返回 "modify" / "beats" / "cover" / "upscale"，取消返回 None。
+    「提取人物肖像」在双击人物窗的「提取肖像」（只提取这一位）。"""
     box = tk.Toplevel(parent)
     box.title("图片修改 · 选类型")
     box.transient(parent)
@@ -284,6 +293,8 @@ def open_picture_prompt_dialog(
     get_project_cover=None,
     get_project_covers=None,
     mode=None,
+    run_beats=None,
+    get_selected_slot=None,
 ) -> None:
     """选内容模式并套用项目画风。全集提交使用每场自己的图片和演员。"""
     step_no = 0
@@ -299,6 +310,12 @@ def open_picture_prompt_dialog(
             return
     if mode in ("cast", "portrait") or (mode == "cover" and step_no <= 0):  # t461u: 旧的 portrait 选择改回修改图片
         mode = "modify"
+    if mode == "beats":
+        open_beat_frames_dialog(
+            parent, anchor, get_scene=get_scene, batch_scenes=batch_scenes, run_beats=run_beats,
+            get_style=get_style, actor_avatar_dir=actor_avatar_dir,
+        )
+        return
     dlg = tk.Toplevel(parent)
     dlg.title("图片修改 · " + dict((k, t) for k, t, _d in PICTURE_EDIT_MODES).get(mode, ""))
     dlg.transient(parent)
@@ -417,6 +434,34 @@ def open_picture_prompt_dialog(
         if _cover_path and _cover_path not in _cover_paths:
             _cover_paths = [_cover_path] + list(_cover_paths)
         _cover_box = pack_project_cover_preview(bottom, _cover_path, paths=_cover_paths)
+    elif mode == "modify":
+        from utility.scene_image_slots import IMAGE_CHOICE_KEYS, PREVIEW_SLOT_LABELS
+
+        _modify_slot = ""
+        if callable(get_selected_slot):
+            try:
+                _modify_slot = str(get_selected_slot() or "").strip()
+            except Exception:
+                _modify_slot = ""
+        if _modify_slot not in dict(PREVIEW_SLOT_LABELS):
+            _modify_slot = ""
+        _modify_name = dict(PREVIEW_SLOT_LABELS).get(_modify_slot, "")
+        note = ttk.LabelFrame(bottom, text="要修改的图", padding=(8, 4))
+        note.pack(side=tk.LEFT, anchor=tk.S, padx=(8, 0))
+        if _modify_name:
+            ttk.Label(note, text=f"选中的 {_modify_name}。改完放回这一格。").pack(anchor=tk.W)
+        else:
+            ttk.Label(
+                note, text="还没有选中。先在左边预览里单击一张图。", foreground="#b00020",
+            ).pack(anchor=tk.W)
+
+        def chosen_image() -> str:
+            return _modify_slot
+
+        def image_to_save() -> str:
+            if _modify_slot in IMAGE_CHOICE_KEYS:
+                return _modify_slot
+            return last.get("image", "clip_image")
     else:
         from gui.clip_image_choice import pack_clip_image_choice
 
@@ -424,21 +469,22 @@ def open_picture_prompt_dialog(
             sc = get_scene() if get_scene is not None else None
             return (sc.get(key) or "") if isinstance(sc, dict) else ""
 
-        # Which image goes to the LLM; remembered with the other choices (key "image").
+        # 提高分辨率仍在这里选图。修改图片用左边预览里已经选中的那一格。
         _img_box, chosen_image, image_to_save = pack_clip_image_choice(
             bottom, _scene_image, initial=last.get("image", "clip_image"), fallback_to_start=False,
-            allow_none=(mode == "modify"),
         )
 
-    from utility.scene_image_slots import IMAGE_CHOICE_LABELS
+    from utility.scene_image_slots import IMAGE_CHOICE_LABELS, PREVIEW_SLOT_LABELS
 
     def selected_scene_image(scene) -> str:
         slot = chosen_image()
         if slot == "none":
             return ""
         path = scene.get(slot) if isinstance(scene, dict) else ""
+        names = dict(PREVIEW_SLOT_LABELS)
+        names.update(dict(IMAGE_CHOICE_LABELS))
         if not isinstance(path, str) or not os.path.isfile(path):
-            raise ValueError(f"没有可用的{dict(IMAGE_CHOICE_LABELS).get(slot, '所选场景图')}")
+            raise ValueError(f"没有可用的{names.get(slot, '所选场景图')}")
         return os.path.abspath(path)
 
     # FYI / 注意: text persisted in picture_prompt; checkbox always ON on open.
@@ -547,19 +593,29 @@ def open_picture_prompt_dialog(
             edits.append(dict(PICTURE_CAMERA_CHOICES).get(camera_var.get(), ""))
         edit_note = ("这次改：" + "、".join(e for e in edits if e) + "。其余保持原图。") if edits else ""
         fresh = chosen_image() == "none"
+        slot_note = ""
+        if mode == "modify":
+            slot_note = (
+                f"改选中的 {_modify_name}，改完放回这一格。"
+                if _modify_name else "先在左边预览里单击选中一张图。"
+            )
         if fresh:
             hint.config(text=edit_note + "不选场景图：不修改现有的图，按勾上的本场内容生成一张新图。"
                         "人物按人勾，有肖像的默认都勾上。灰掉的是没有肖像，不送。")
         elif not picked:
+            head = (slot_note + " ") if slot_note else ""
             if content_var.get() == "keep" and not edits:
-                hint.config(text="套用项目的画面风格和场景风格，保留原图内容。本场内容都没勾，不按 visual、讲话动作或人物改画面。")
+                hint.config(text=head + "套用项目的画面风格和场景风格，保留原图内容。本场内容都没勾，不按 visual、讲话动作或人物改画面。")
             else:
-                hint.config(text=edit_note + "本场内容都没勾，不按 visual、讲话动作或人物改画面。")
+                hint.config(text=head + edit_note + "本场内容都没勾，不按 visual、讲话动作或人物改画面。")
         else:
+            place = slot_note or (
+                "这张图是这一场的开始。场景里的镜头或换景用最开始的位置；"
+                "讲话动作里的发展用开始时的姿势和站位，不用结束时的样子。"
+            )
             hint.config(text=edit_note + "勾上的会写进提示词：" + "、".join(picked) + "。"
-                        "这张图是这一场的开始。场景里的镜头或换景用最开始的位置；"
-                        "讲话动作里的发展用开始时的姿势和站位，不用结束时的样子。"
-                        "勾上的人物按名单顺序对上原图里最主要的人，只改这个人的样子。"
+                        + place
+                        + "勾上的人物按名单顺序对上原图里最主要的人，只改这个人的样子。"
                         "原图里其他人留下，人数尽量不变。没勾的、没有肖像的不送。没勾的部分保持原图。")
 
     def close() -> None:
@@ -673,6 +729,9 @@ def open_picture_prompt_dialog(
             if callable(open_manual):
                 _call_open_manual(prompt, list(images), backend, account)
             return
+        if mode == "modify" and not chosen_image():
+            messagebox.showwarning("图片修改", "先在左边图片预览里单击选中要改的那一张。", parent=dlg)
+            return
         style = (get_style() or "").strip() or (project_manager.LAST_VISUAL_STYLE or "").strip()
         if not style:
             messagebox.showwarning("图片修改", "请先在全场内容里选定画面风格。", parent=dlg)
@@ -756,7 +815,7 @@ def open_picture_prompt_dialog(
             if aspect:
                 prompt += "\n\n" + aspect
             meta = {"aspect": aspect, "actors": rows, "base": base, "picture_content_edit": True,
-                    "fresh": fresh}
+                    "fresh": fresh, "target_slot": chosen_image() if mode == "modify" else ""}
             if comfy:
                 meta.update(comfy=True, negative=negative, size=comfy_size,
                             qn_quality_restyle=config_prompt.is_realistic_style(style))
@@ -797,10 +856,11 @@ def open_picture_prompt_dialog(
         remember()
         dlg.destroy()
         if callable(open_manual):
+            target_slot = req[2].get("target_slot") if isinstance(req[2], dict) else ""
             if comfy and isinstance(req[2], dict) and req[2].get("comfy"):
-                _call_open_manual(prompt, images, backend, account, comfy=req[2])
+                _call_open_manual(prompt, images, backend, account, comfy=req[2], target_slot=target_slot)
             else:
-                _call_open_manual(prompt, images, backend, account)
+                _call_open_manual(prompt, images, backend, account, target_slot=target_slot)
 
     def _go_upscale(backend: str, account: str, comfy: str) -> None:
         """t366u: 提高分辨率：每一场用自己选中的图，按原图比例出 1920 级（utility.image_upscale）；
@@ -869,7 +929,8 @@ def open_picture_prompt_dialog(
         if callable(open_manual):
             _call_open_manual(p_, i_, backend, account, comfy=m_ if comfy else None, upscale=m_["upscale_size"])
 
-    def _call_open_manual(prompt, images, backend, account, comfy=None, upscale=None) -> None:
+    def _call_open_manual(prompt, images, backend, account, comfy=None, upscale=None, target_slot=None) -> None:
+        slot = str(target_slot or "")
         if upscale:  # t366u: 带目标尺寸，结果回来对齐后再写回
             try:
                 if comfy:
@@ -881,17 +942,24 @@ def open_picture_prompt_dialog(
                 pass
         if comfy:  # t356u: ComfyUI 专用提示：带反向提示词 / 画布给手动窗口
             try:
-                open_manual(prompt, images, backend, account, comfy=comfy)
+                open_manual(prompt, images, backend, account, comfy=comfy, target_slot=slot)
                 return
             except TypeError:
-                pass
+                try:
+                    open_manual(prompt, images, backend, account, comfy=comfy)
+                    return
+                except TypeError:
+                    pass
         try:
-            open_manual(prompt, images, backend, account)
+            open_manual(prompt, images, backend, account, target_slot=slot)
         except TypeError:
             try:
-                open_manual(prompt, images, backend)
+                open_manual(prompt, images, backend, account)
             except TypeError:
-                open_manual(prompt, images)
+                try:
+                    open_manual(prompt, images, backend)
+                except TypeError:
+                    open_manual(prompt, images)
 
     _submit_scope = {"v": "scene"}  # t413u: 按的是「提交」(scene) 还是「全集提交」(episode)
 
@@ -979,3 +1047,165 @@ def open_picture_prompt_dialog(
     refresh()
     near = anchor if anchor is not None else parent
     _place_popup_near(dlg, near, below=True)
+
+
+def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run_beats=None,
+                            get_style=None, actor_avatar_dir: str = "") -> None:
+    """找帧：故事发展类型、运镜、生图后端、有肖像的人物。做当前场，或从当前场做到本集结束。"""
+    import config
+    import config_prompt
+
+    from utility.scene_beats import (
+        DEVELOP_PERFORM, DEVELOP_SPEAK, START_CHOICES, START_CLIP, episode_start, normalize_develop, normalize_start,
+    )
+
+    if not callable(run_beats):
+        messagebox.showwarning("找帧", "这里不能找帧。", parent=parent)
+        return
+    try:
+        saved = dict(config.load_yt_tools_prefs().get(BEAT_FRAMES_PREF) or {})
+    except Exception:  # noqa: BLE001
+        saved = {}
+    valid = {k for k, _t in BEAT_FRAME_BACKENDS}
+    dlg = tk.Toplevel(parent)
+    dlg.title("图片修改 · 找帧")
+    dlg.transient(parent)
+    dlg.resizable(False, False)
+    frm = ttk.Frame(dlg, padding=14)
+    frm.pack(fill=tk.BOTH, expand=True)
+    ttk.Label(
+        frm,
+        wraplength=640,
+        justify=tk.LEFT,
+        text="用这一场的起始图（Clip）和讲话动作。先找出整场要落到的那一点，生成 Clip Last。"
+             "再按时间从早到晚找出三个发展点：Frame 1、Frame 2、Frame 3。"
+             "说话动作：人留在这张图里讲述，不转场。"
+             "故事表演：人把讲话里的故事演出来，每一个点都可以转一次场。起始图本身不改。"
+             "勾上有肖像的人物后，这些肖像跟每一张帧一起送去：对得上就确认，对不上就把主角换回这张肖像。"
+             "主角不换成别人，形象和衣服都不换。",
+    ).pack(anchor=tk.W)
+
+    options = ttk.Frame(frm)
+    options.pack(fill=tk.X, pady=(10, 0))
+    develop_var = tk.StringVar(master=dlg, value=normalize_develop(saved.get("develop")))
+    kind_box = ttk.LabelFrame(options, text="故事发展类型", padding=(8, 4))
+    kind_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
+    for value, label in ((DEVELOP_SPEAK, "说话动作"), (DEVELOP_PERFORM, "故事表演")):
+        ttk.Radiobutton(kind_box, text=label, value=value, variable=develop_var).pack(anchor=tk.W)
+    camera_var = tk.StringVar(master=dlg, value=config_prompt.normalize_video_camera(saved.get("camera")))
+    camera_box = ttk.LabelFrame(options, text="运镜", padding=(8, 4))
+    camera_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
+    for value, label in config_prompt.VIDEO_FLOW_CAMERA_CHOICES:
+        ttk.Radiobutton(camera_box, text=label, value=value, variable=camera_var).pack(anchor=tk.W)
+    backend_var = tk.StringVar(master=dlg, value=saved.get("backend") if saved.get("backend") in valid else "grok")
+    box = ttk.LabelFrame(options, text="生图", padding=(8, 4))
+    box.pack(side=tk.LEFT, anchor=tk.N)
+    for value, label in BEAT_FRAME_BACKENDS:
+        ttk.Radiobutton(box, text=label, value=value, variable=backend_var).pack(anchor=tk.W)
+    from utility.actor_pick import actor_choice_rows, block_all_actors
+    from gui.actor_choice_box import pack_actor_checks
+
+    people_box = ttk.LabelFrame(options, text="人物", padding=(8, 4))
+    people_box.pack(side=tk.LEFT, anchor=tk.N, padx=(8, 0))
+    _scene0 = get_scene() if callable(get_scene) else None
+    try:
+        _style0 = (get_style() or "").strip() if callable(get_style) else ""
+    except Exception:  # noqa: BLE001
+        _style0 = ""
+    _actor_picks = actor_choice_rows(
+        _scene0 if isinstance(_scene0, dict) else {}, style=_style0, avatar_dir=actor_avatar_dir,
+    )
+    _actor_known, _actor_chosen = pack_actor_checks(people_box, _actor_picks)
+    start_var = tk.StringVar(master=dlg, value=START_CLIP)
+    start_box = ttk.LabelFrame(options, text="从哪里开始", padding=(8, 4))
+    start_box.pack(side=tk.LEFT, anchor=tk.N, padx=(8, 0))
+    for value, label in START_CHOICES:
+        ttk.Radiobutton(start_box, text=label, value=value, variable=start_var).pack(anchor=tk.W)
+
+    def remember() -> tuple:
+        backend = backend_var.get() if backend_var.get() in valid else "grok"
+        develop = normalize_develop(develop_var.get())
+        camera = config_prompt.normalize_video_camera(camera_var.get())
+        try:
+            config.save_yt_tools_prefs({BEAT_FRAMES_PREF: {
+                "backend": backend, "develop": develop, "camera": camera,
+            }})
+        except Exception as exc:  # noqa: BLE001
+            print(f"找帧：选择没有记下：{exc}")
+        return backend, develop, camera
+
+    def scenes_from_here():
+        if not callable(batch_scenes):
+            return None
+        got = batch_scenes()
+        if isinstance(got, tuple):
+            return list(got[0] or [])
+        return list(got or [])
+
+    def go(scope: str) -> None:
+        backend, develop, camera = remember()
+        account = ""
+        if backend in ("grok", "gemini"):
+            picked = ask_llm_and_account(
+                dlg, pref_key=PICTURE_SUBMIT_PREF, title=f"找帧（{dict(BEAT_FRAME_BACKENDS)[backend]}）",
+                fixed_backend=backend,
+            )
+            if not picked:
+                return
+            account = picked[1]
+        kind_name = "故事表演" if develop == DEVELOP_PERFORM else "说话动作"
+        start_at = normalize_start(start_var.get())
+        if scope == "episode":
+            rows = scenes_from_here()
+            if not rows:
+                messagebox.showinfo("找帧", "本集从当前场景起没有场景。", parent=dlg)
+                return
+            forced = episode_start(start_at)
+            jumped = forced != start_at
+            if jumped:
+                start_var.set(forced)
+                start_at = forced
+            if start_at == "last":
+                make = "保留已有的 Clip Last，生成 Frame 1、Frame 2、Frame 3。"
+                skip = "没有起始图、没有尾帧或没有讲话的场跳过。"
+            else:
+                make = "每一场生成 Clip Last、Frame 1、Frame 2、Frame 3。"
+                skip = "没有起始图或没有讲话的场跳过。"
+            head = "从 Frame 接着做不能用于整集，已改为从尾帧。\n" if jumped else ""
+            if not messagebox.askokcancel(
+                "找帧",
+                f"{head}从当前场景到本集结束，共 {len(rows)} 场（{kind_name}）。"
+                f"{make}{skip}起始图不改。",
+                parent=dlg,
+            ):
+                return
+            scenes = rows
+        else:
+            scene = get_scene() if callable(get_scene) else None
+            if not isinstance(scene, dict):
+                messagebox.showwarning("找帧", "没有当前场景。", parent=dlg)
+                return
+            scenes = [scene]
+        dlg.destroy()
+        chosen = list(_actor_chosen())
+        run_beats(scenes, backend, account, develop, camera, {
+            "known": list(_actor_known),
+            "chosen": chosen,
+            "dialog_rows": list(_actor_picks),
+            "avatar_dir": actor_avatar_dir or "",
+            "style": _style0,
+            "block_all": block_all_actors(_actor_picks, chosen),
+        }, start_at)
+
+    btns = ttk.Frame(frm)
+    btns.pack(fill=tk.X, pady=(12, 0))
+    ttk.Button(btns, text="本场", command=lambda: go("scene")).pack(side=tk.RIGHT)
+    if callable(batch_scenes):
+        ttk.Button(btns, text="从当前场到本集结束", command=lambda: go("episode")).pack(side=tk.RIGHT, padx=(0, 8))
+    ttk.Button(btns, text="取消", command=dlg.destroy).pack(side=tk.RIGHT, padx=(0, 8))
+    dlg.bind("<Escape>", lambda _e: dlg.destroy())
+    try:
+        _place_popup_near(dlg, anchor if anchor is not None else parent, below=True)
+    except Exception:  # noqa: BLE001
+        pass
+    dlg.grab_set()

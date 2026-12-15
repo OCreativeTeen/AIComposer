@@ -176,7 +176,7 @@ class SettingsTest(unittest.TestCase):
 class SourceContractTest(unittest.TestCase):
     def test_every_clip_import_writes_the_raw_tail(self):
         seg = _segment("utility/media_scanner.py", "last_image_replacement")
-        self.assertIn("raw_dest = write_chained_next_zero_image_last(next_scene, last_image)", seg)
+        self.assertNotIn("write_chained_next_zero_image_last", seg)
         self.assertNotIn("prepare_video_frame", seg)
         self.assertNotIn("_enhance_chained_last_frame", seg)
         # 所有导入入口都调 last_image_replacement

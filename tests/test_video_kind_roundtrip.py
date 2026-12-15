@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -162,6 +163,55 @@ class KindAndEvolveTest(unittest.TestCase):
         self.assertEqual(story_group_of(rows, nxt), [nxt])
         self.assertEqual(story_group_of(rows, second), [second])
 
+    def test_split_saves_sliced_video_and_audio_then_undo_restores_full(self):
+        from utility import video_segments as vs
+
+        with tempfile.TemporaryDirectory() as folder:
+            video = os.path.join(folder, "full.mp4")
+            audio = os.path.join(folder, "full.wav")
+            with open(video, "wb") as fh:
+                fh.write(b"video")
+            with open(audio, "wb") as fh:
+                fh.write(b"audio")
+            cuts = []
+
+            def cut_audio(path, start, length):
+                out = os.path.join(folder, f"a_{len(cuts)}.wav")
+                with open(out, "wb") as fh:
+                    fh.write(b"a")
+                cuts.append(("a", round(float(start), 3), round(float(length), 3)))
+                return out
+
+            def cut_video(path, start, length):
+                out = os.path.join(folder, f"v_{len(cuts)}.mp4")
+                with open(out, "wb") as fh:
+                    fh.write(b"v")
+                cuts.append(("v", round(float(start), 3), round(float(length), 3)))
+                return out
+
+            src = {"id": 10000, "speak_action": "<1> 洪水。", "visual": "客厅", "clip": video, "clip_audio": audio}
+            scenes = [src]
+            bounds = [(0, 15.083), (15.083, 30.166), (30.166, 40.0)]
+            made = vs.split_story_scenes(
+                scenes, src, ["Water rises.", "They climb.", "They finish."],
+                bounds=bounds, cut_audio=cut_audio, cut_video=cut_video,
+                store_media=lambda sc, key, ext, path: sc.__setitem__(key, path),
+                clone_images=lambda _a, _b: None,
+            )
+            self.assertEqual(len(made), 3)
+            self.assertEqual(cuts, [
+                ("a", 0.0, 15.083), ("a", 15.083, 15.083), ("a", 30.166, 9.834),
+                ("v", 0.0, 15.083), ("v", 15.083, 15.083), ("v", 30.166, 9.834),
+            ])
+            self.assertEqual(len({s["clip"] for s in made}), 3)
+            self.assertEqual(len({s["clip_audio"] for s in made}), 3)
+            self.assertNotEqual(src["clip"], video)
+            self.assertNotEqual(src["clip_audio"], audio)
+            token = vs.pop_story_undo(src)
+            self.assertTrue(vs.undo_story_split(scenes, token))
+            self.assertEqual(src["clip"], video)
+            self.assertEqual(src["clip_audio"], audio)
+
     def test_failed_split_restores_the_original_clip_and_audio(self):
         from utility import video_segments as vs
 
@@ -197,9 +247,13 @@ class KindAndEvolveTest(unittest.TestCase):
         self.assertFalse(cp.video_dub_scene_audio("speak", True))
         self.assertTrue(cp.video_dub_scene_audio("talk", True))
         self.assertTrue(cp.video_dub_scene_audio("sing", True))
+        self.assertTrue(cp.video_dub_scene_audio("story_link", True))
         self.assertTrue(cp.video_dub_scene_audio("story_chain", True))
         self.assertTrue(cp.video_dub_scene_audio("story_fit", True))
+        self.assertFalse(cp.video_dub_scene_audio("story_link", False))
         self.assertFalse(cp.video_dub_scene_audio("story_chain", False))
+        keys = [k for k, _lab in cp.VIDEO_KIND_CHOICES]
+        self.assertLess(keys.index("story_link"), keys.index("story_chain"))
 
 
 if __name__ == "__main__":

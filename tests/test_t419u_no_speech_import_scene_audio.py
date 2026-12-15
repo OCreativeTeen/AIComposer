@@ -93,7 +93,7 @@ class NoSpeechModeTest(unittest.TestCase):
 
 class SubmitRecordTest(unittest.TestCase):
     def test_on_go_records_flag(self):
-        i = DLG.index('scenes[0]["video_speech_speed"] = {')
+        i = DLG.index('"video_kind": _kind,')
         block = DLG[i:i + 500]
         self.assertIn("config_prompt.video_dub_scene_audio(_kind, _clip_audio_seconds > 0)", block)
         self.assertIn('False if _kind == "speak"', block)
@@ -114,6 +114,7 @@ class AutoImportTest(unittest.TestCase):
             recorded_speech_speed=lambda sc, p: (rec or {}).get("speed"),
             attach_video_prompt_file=lambda sc, p: None,
             recorded_stretch_target=lambda sc, p: 0.0,  # t493u: 这里的记录没有固定长度拉长
+            import_should_dub=lambda sc: bool((sc.get("video_speech_speed") or {}).get("no_speech")),
         )
         fake_dlg = types.ModuleType("gui.mp4_pick_preview_dialog")
         fake_dlg.default_video_range = lambda p: (0.0, 6.5)
@@ -194,6 +195,39 @@ class ReplaceSpeedKeepsSceneAudioTest(unittest.TestCase):
         self.assertEqual(calls, [("gen.mp4", "voice.wav", True, "speed")])
         self.assertEqual(refreshed, ["clip"])          # clip_audio 不换
         self.assertEqual(scene["clip_audio"], "voice.wav")
+
+    def test_replace_speed_without_existing_video_keeps_scene_audio(self):
+        """这一场还没有视频、但分段音频已经写好：配声要把这段音频接到新视频上，不能改掉 clip_audio。"""
+        calls = []
+        refreshed = []
+
+        def refresh(scene, key, ext, src):
+            refreshed.append(key)
+            scene[key] = "new_" + key + ext
+            return None, scene[key]
+
+        fp = types.SimpleNamespace(
+            height=720,
+            resize_video=lambda v, width=None, height=None: v,
+            get_video_fps=lambda v: 24,
+            add_audio_to_video=lambda v, a, m, mode: (calls.append((v, a, m, mode)), "fitted.mp4")[1],
+        )
+        ap = types.SimpleNamespace(extract_audio_from_video=lambda v: "gen.wav")
+        ns = {"os": os, "refresh_scene_media": refresh,
+              "get_file_path": lambda sc, k: sc.get(k)}
+        exec(_method(SCANNER, "video_simple_replacement"), ns)
+        this = types.SimpleNamespace(
+            workflow=types.SimpleNamespace(ffmpeg_processor=fp, ffmpeg_audio_processor=ap),
+            last_image_replacement=lambda *a: None,
+        )
+        with tempfile.TemporaryDirectory() as d:
+            wav = os.path.join(d, "slice.wav")
+            Path(wav).write_bytes(b"wav")
+            scene = {"clip_audio": wav}
+            ns["video_simple_replacement"](this, scene, "gen.mp4", "gen.wav", "replace_speed", "clip")
+        self.assertEqual(calls, [("gen.mp4", wav, True, "speed")])
+        self.assertEqual(refreshed, ["clip"])
+        self.assertEqual(scene["clip_audio"], wav)
 
 
 class ManualImportDefaultTest(unittest.TestCase):

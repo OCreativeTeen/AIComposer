@@ -312,8 +312,12 @@ class MediaScanner:
         scene_audio = get_file_path(current_scene, media_type + "_audio") or current_scene.get(
             media_type + "_audio", None
         )
-
-        if not scene_video or not scene_audio: # keep 
+        scene_audio_ok = bool(scene_audio and os.path.isfile(str(scene_audio)))
+        # 这一场还没有视频时，原来会直接留下新视频的声音，并把 clip_audio 换成它。
+        # 配声（replace_speed / replace_trim）和混音要接上原来的场景音频，不能在这里返回。
+        if audio_choice in ("replace_speed", "replace_trim", "overlay") and scene_audio_ok:
+            pass
+        elif not scene_video or not scene_audio:
             refresh_scene_media(current_scene, media_type+"_audio", ".wav", input_audio)
             oldv, scene_video = refresh_scene_media(current_scene, media_type, ".mp4", input_video)
             self.last_image_replacement(current_scene, scene_video, media_type)
@@ -399,13 +403,13 @@ class MediaScanner:
     def last_image_replacement(self, current_scene, video_path, media_type):
         # 视频生成/导入只更新 clip 图槽；zero 视频不得改写 zero 图片。
         # clip 场景视频另将末帧独立拷到下一场 zero_image_last（允许覆盖其冻结封面原图）。
-        from utility.scene_image_slots import (
-            video_import_updates_image_slots,
-            write_chained_next_zero_image_last,
-        )
+        from utility.scene_image_slots import video_import_updates_image_slots
 
         if not video_import_updates_image_slots(media_type):
             print("🧊 导入或生成 zero 视频时不改写 zero 图片（封面原图 zero_image_last 保持冻结）")
+            return
+        if str(media_type or "") != "clip":
+            print("旁白轨道的画面不写入 Frame 图")
             return
         frame = self.workflow.ffmpeg_processor.extract_frame(video_path, False)
 
@@ -417,23 +421,7 @@ class MediaScanner:
             print("⚠️ 末帧图像缩放失败，跳过末帧图像替换")
             return
 
-        # 尾帧先原样放进去，不增强。生成深视频、真正用到这张图时再看它有没有增强过。
+        # 尾帧只写回这一场的 Clip Last。Frame 1/2/3 和 Repair 不跟视频轨道绑在一起。
         oldi, last_image = refresh_scene_media(current_scene, media_type+"_image_last", ".webp", last_image)
-        next_scene = self.workflow.next_scene_of_story(current_scene)
-        # check if has next scene , if yes,   ask use if want to replace next scene['clip_image'] with last_image ? if yes, replace it.
-
-        if str(media_type or "") == "clip" and next_scene:
-            raw_dest = ""
-            try:
-                raw_dest = write_chained_next_zero_image_last(next_scene, last_image)
-            except Exception as exc:  # noqa: BLE001
-                print(f"⚠️ 下一场 zero_image_last 未写入 clip 末帧衔接：{exc}")
-            # 接到下一场的也是原尾帧，不在导入时增强。
-
-        # t342u: 导入/生成视频不再改写任何一场的 clip_image（原来 ENH2 会把末帧写成下一场的 clip_image）。
-        #elif next_scene:
-        #    dialog = messagebox.askyesno("替换下一场景图片", "是否要替换下一场景图片？")
-        #    if dialog:
-        #        refresh_scene_media(next_scene, media_type+"_image", ".webp", last_image)
 
 

@@ -11,6 +11,8 @@ def pack_actor_checks(parent, rows, *, on_change=None):
     chosen_keys 是当时勾上的 key。没有肖像的不在里面。
     """
     chosen_vars = {}
+    parent.actor_live_buttons = []
+    parent.actor_locked_buttons = []
     for row in rows or []:
         has = bool(row.get("has_portrait"))
         var = tk.BooleanVar(value=has)
@@ -18,6 +20,9 @@ def pack_actor_checks(parent, rows, *, on_change=None):
         if not has:
             btn.state(["disabled"])
             var.set(False)
+            parent.actor_locked_buttons.append(btn)
+        else:
+            parent.actor_live_buttons.append(btn)
         btn.pack(anchor=tk.W, padx=(12, 0))
         if has:
             chosen_vars[row["key"]] = var

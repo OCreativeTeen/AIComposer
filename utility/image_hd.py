@@ -61,6 +61,51 @@ def mark_slots_hd(scene, slots) -> None:
         mark_image_hd(scene, slot)
 
 
+def move_hd_marks_with_paths(scene, old_paths: dict, new_paths: dict) -> None:
+    """格子里的文件换了位置以后，修好的标记跟着文件走。被清掉的格子不再记。"""
+    if not isinstance(scene, dict):
+        return
+    book = scene.get(IMAGE_HD_KEY)
+    if not isinstance(book, dict):
+        return
+
+    def _key(path) -> str:
+        text = str(path or "").strip()
+        if not text:
+            return ""
+        try:
+            return os.path.normcase(os.path.abspath(text))
+        except (OSError, ValueError):
+            return os.path.normcase(text)
+
+    mark_for = {}
+    for slot, path in (old_paths or {}).items():
+        mark = book.get(slot)
+        if mark and path and _key(mark) == _key(path):
+            mark_for[_key(path)] = mark
+    for slot in list(old_paths or {}):
+        book.pop(slot, None)
+    for slot, path in (new_paths or {}).items():
+        mark = mark_for.get(_key(path))
+        if mark:
+            book[slot] = mark
+
+
+def swap_hd_marks(scene, slot_a: str, slot_b: str) -> None:
+    """两格对调之后，修好的标记跟着文件走。非记录格子先替它保管，换回来仍然算修好。"""
+    if not isinstance(scene, dict) or slot_a == slot_b:
+        return
+    book = scene.get(IMAGE_HD_KEY)
+    if not isinstance(book, dict):
+        return
+    a_mark = book.pop(slot_a, None)
+    b_mark = book.pop(slot_b, None)
+    if a_mark:
+        book[slot_b] = a_mark
+    if b_mark:
+        book[slot_a] = b_mark
+
+
 def carry_hd_copy(source, source_slot: str, dest, dest_slot: str) -> None:
     """源格子的图已经修好，而且已经拷进目标格子：目标格子也记成修好。"""
     if image_is_hd(source, source_slot):

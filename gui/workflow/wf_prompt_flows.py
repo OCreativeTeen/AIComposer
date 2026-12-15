@@ -90,14 +90,19 @@ class PromptFlowsMixin:
             save_project_config(parent=self.root)
 
         def open_manual(prompt: str, images: list[str], backend: str = "grok", account: str = "", comfy=None,
-                        upscale=None) -> None:
+                        upscale=None, target_slot: str = "") -> None:
             def _on_image_response(pil_img):
                 if upscale:  # t366u: 提高分辨率：先对齐到目标尺寸（Lanczos；比例变了居中裁），按这个尺寸写回
                     from utility.image_upscale import finish_upscale
 
                     if pil_img is not None and hasattr(pil_img, "size"):  # t377u: + 颜色统计对齐原图
                         pil_img = finish_upscale(pil_img, upscale, images[0] if images else None)
-                    self._replace_current_clip_image_from_pil(pil_img, exact_size=tuple(upscale))
+                    self._replace_current_clip_image_from_pil(
+                        pil_img, exact_size=tuple(upscale), frame_point=True,
+                    )
+                    return
+                if target_slot:
+                    self._replace_scene_slot_from_pil(pil_img, slot=target_slot)
                     return
                 self._replace_current_clip_image_from_pil(pil_img)
 
@@ -180,6 +185,7 @@ class PromptFlowsMixin:
             self._nb_picture_btn,
             batch_scenes=batch_scenes,
             run_batch=self._run_picture_batch,
+            run_beats=self._run_beat_frames,
             get_step_no=self._current_cover_step,
             get_project_cover=get_project_cover,
             get_project_covers=get_project_covers,
@@ -191,7 +197,295 @@ class PromptFlowsMixin:
             saved_choice=(project_manager.PROJECT_CONFIG or {}).get("picture_prompt"),
             save_choice=save_choice,
             actor_avatar_dir=config.get_project_avatar_path(self.get_pid()),
+            get_selected_slot=lambda: getattr(self, "_preview_selected_slot", "") or "",
         )
+
+    def _beat_portrait_rows(self, scene, start, cast):
+        """这一场勾上、而且真有肖像文件的主角。起始图本身不算肖像。"""
+        if not isinstance(cast, dict) or not isinstance(scene, dict):
+            return []
+        from utility.actor_pick import actor_choice_rows, keys_to_keep
+        from utility.content_pdf import scene_actor_reference_images
+
+        style = str(cast.get("style") or "")
+        avatar_dir = str(cast.get("avatar_dir") or "")
+        picks = actor_choice_rows(scene, style=style, avatar_dir=avatar_dir)
+        keep = set(keys_to_keep(
+            picks, cast.get("known"), cast.get("chosen"), block_all=bool(cast.get("block_all")),
+        ))
+        if not keep:
+            return []
+        keep_pos = {row.get("pos") for row in picks if row.get("key") in keep}
+        rows = scene_actor_reference_images(
+            scene, avatar_dir=avatar_dir, base_image=start or "", style=style,
+        )
+        start_abs = os.path.abspath(start) if start and os.path.isfile(start) else ""
+        out = []
+        seen = set()
+        for row in rows:
+            if row.get("pos") not in keep_pos:
+                continue
+            path = row.get("image") or ""
+            if not path or not os.path.isfile(path):
+                continue
+            path = os.path.abspath(path)
+            if start_abs and path == start_abs:
+                continue
+            if path in seen:
+                continue
+            seen.add(path)
+            out.append(dict(row, image=path))
+        return out
+
+    def _number_beat_portraits(self, people, scene_count, backend):
+        """肖像排在场景图后面。落脚点从 Image 2 起，三个发展点从 Image 3 起。放不下的不附。"""
+        from utility.portrait_refs import max_images, person_label
+
+        room = max(0, max_images(backend) - int(scene_count or 0))
+        paths = []
+        numbered = []
+        for row in people or []:
+            path = row.get("image") or ""
+            if not path:
+                continue
+            if path in paths:
+                number = int(scene_count) + paths.index(path) + 1
+            elif len(paths) >= room:
+                continue
+            else:
+                paths.append(path)
+                number = int(scene_count) + len(paths)
+            numbered.append({"label": person_label(row), "image_no": number})
+        return paths, numbered
+
+    def _run_beat_frames(self, scenes, backend: str, account: str = "", develop: str = "speak",
+                         camera: str = "none", cast=None, start_at: str = "clip") -> None:
+        """找帧。start_at 决定从哪一张已有的图接着做，前面的图保留。起始图不改。
+        cast 里勾上的肖像跟每一张新帧一起送去，用来确认或换回主角。"""
+        import threading
+        from tkinter import ttk
+
+        rows = [s for s in (scenes or []) if isinstance(s, dict)]
+        if not rows:
+            messagebox.showinfo("找帧", "没有要处理的场景。", parent=self.root)
+            return
+        b = str(backend or "grok").strip().lower()
+        if b not in ("grok", "gemini", "qn"):
+            b = "grok"
+        pc = project_manager.PROJECT_CONFIG or {}
+        try:
+            frame_w, frame_h = int(pc.get("video_width") or 0), int(pc.get("video_height") or 0)
+        except (TypeError, ValueError):
+            frame_w = frame_h = 0
+        aspect_line = config_prompt.output_aspect_line(width=frame_w, height=frame_h) if frame_w > 0 and frame_h > 0 else ""
+        aspect_ratio = ""
+        if frame_w > 0 and frame_h > 0:
+            from utility.grok_cdp import aspect_for_size
+
+            aspect_ratio = aspect_for_size(f"{frame_w}x{frame_h}")
+        who = {"grok": "Grok", "gemini": "Gemini", "qn": "本机 ComfyUI"}.get(b, b)
+        win = tk.Toplevel(self.root)
+        win.title(f"找帧 · {len(rows)} 场（{who}）")
+        win.transient(self.root)
+        var = tk.StringVar(value="准备 …")
+        ttk.Label(win, textvariable=var, wraplength=480, justify=tk.LEFT, padding=12).pack(fill=tk.BOTH)
+        stop = {"flag": False}
+        ttk.Button(win, text="停止（做完这一步后）", command=lambda: stop.update(flag=True)).pack(pady=(0, 10))
+        failed: list = []
+        done = [0]
+
+        def ui(fn):
+            try:
+                self.root.after(0, fn)
+            except Exception:
+                pass
+
+        def scene_status(head):
+            def status(msg, h=head):
+                ui(lambda: var.set(f"{h}\n{msg}"))
+            return status
+
+        def write_slot(scene, slot, img) -> str:
+            import tempfile
+
+            from project_manager import refresh_scene_media
+
+            fd, tmp = tempfile.mkstemp(suffix=".png")
+            os.close(fd)
+            made = []
+            try:
+                img.save(tmp)
+                out = tmp
+                fp = getattr(self.workflow, "ffmpeg_processor", None)
+                if fp is not None:
+                    try:
+                        resized = fp.resize_image_smart(tmp)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"找帧：缩放失败，用原图：{exc}")
+                        resized = None
+                    if resized and os.path.isfile(resized) and os.path.abspath(resized) != os.path.abspath(tmp):
+                        out = resized
+                        made.append(resized)
+                ext = os.path.splitext(out)[1] or ".png"
+                _old, new = refresh_scene_media(scene, slot, ext, out, True)
+            finally:
+                for path in (tmp, *made):
+                    if path and os.path.isfile(path):
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+            try:
+                self.workflow.save_scenes_to_json()
+            except Exception as exc:  # noqa: BLE001
+                print(f"找帧：保存失败 {exc}")
+            cur = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
+            if cur is scene:
+                self.display_image_on_canvas_for_track(slot)
+            return str(new or scene.get(slot) or "")
+
+        def make_image(prompt, images, status):
+            if b == "qn":
+                from utility.sd_image_processor import generate_image_comfy
+
+                return generate_image_comfy("qn", prompt, list(images), status=status)
+            if b == "gemini":
+                from utility import gemini_cdp as engine
+            else:
+                from utility import grok_cdp as engine
+            from utility import chrome_account
+
+            with chrome_account.use(account):
+                if b == "grok" and aspect_ratio:
+                    return engine.make_image(prompt, list(images), status=status, aspect=aspect_ratio)
+                return engine.make_image(prompt, list(images), status=status)
+
+        def one(scene, label) -> str:
+            from utility.portrait_refs import max_images
+            from utility.scene_beats import (
+                beat_image_prompt, beat_kept_slots, beat_ref_roles, beat_steps_from, beat_system,
+                beat_user, parse_scene_beats,
+            )
+            from utility.sfx_music import ask_strata
+
+            start = scene.get("clip_image") or ""
+            speech = " ".join(str(scene.get("speak_action") or "").split())
+            if not (isinstance(start, str) and start and os.path.isfile(start)):
+                return f"{label}：没有起始图"
+            if not speech:
+                return f"{label}：没有讲话动作"
+            ui(lambda: var.set(f"{label}：正在从讲话里找落脚点和三个发展点"))
+            try:
+                beats = parse_scene_beats(ask_strata(
+                    beat_system(develop), beat_user(speech), timeout_s=90, max_tokens=800))
+            except Exception as exc:  # noqa: BLE001
+                return f"{label}：没找出落脚点和三个发展点（{exc}）"
+            print(f"找帧 {label}：落脚点 {beats['landing']}")
+            print(f"找帧 {label}：发展1 {beats['turn1']}")
+            print(f"找帧 {label}：发展2 {beats['turn2']}")
+            print(f"找帧 {label}：发展3 {beats['turn3']}")
+            people = self._beat_portrait_rows(scene, start, cast if isinstance(cast, dict) else None)
+            if people:
+                names = "、".join(
+                    str(row.get("name") or row.get("label") or "").split("/")[-1] for row in people
+                )
+                print(f"找帧 {label}：主角肖像 {names}")
+            made = {"start": start}
+            for role, key, title in beat_kept_slots(start_at):
+                kept = scene.get(key) or ""
+                if not (isinstance(kept, str) and kept and os.path.isfile(kept)):
+                    return f"{label}：没有已有的 {title}，不能从这里接着做"
+                made[role] = kept
+            steps = beat_steps_from(start_at)
+            done_role = {"landing": "landing", "turn1": "frame1", "turn2": "frame2", "turn3": "frame3"}
+            for kind, slot, title in steps:
+                if stop["flag"]:
+                    return f"{label}：已停止"
+                if kind != "landing" and not (made.get("landing") and os.path.isfile(made["landing"])):
+                    return f"{label}：没有落脚点图，{title} 没有生成"
+                roles, images = [], []
+                for role in beat_ref_roles(kind):
+                    path = made.get(role) or ""
+                    if path and os.path.isfile(path):
+                        roles.append(role)
+                        images.append(path)
+                cap = max_images(b)
+                if len(images) > cap:
+                    print(f"找帧 {label}：{title} 一次最多 {cap} 张场景图，没有带上 {', '.join(roles[cap:])}")
+                    roles, images = roles[:cap], images[:cap]
+                portrait_paths, numbered = self._number_beat_portraits(people, len(images), b)
+                if people and len(numbered) < len(people):
+                    print(f"找帧 {label}：{title} 这一步只能带 {len(numbered)} 张主角肖像")
+                prompt = beat_image_prompt(
+                    kind, beats[kind], develop=develop, camera=camera,
+                    portraits=numbered, refs=roles, aspect=aspect_line,
+                )
+                images = images + portrait_paths
+                head = f"{label}：正在生成 {title}"
+                ui(lambda h=head: var.set(h))
+                try:
+                    img = make_image(prompt, images, scene_status(head))
+                except Exception as exc:  # noqa: BLE001
+                    return f"{label}：{title} 没有生成（{exc}）"
+                if img is None or not hasattr(img, "save"):
+                    return f"{label}：{title} 没有拿到图"
+                holder: dict = {}
+                evt = threading.Event()
+
+                def put(s=scene, sl=slot, im=img, box=holder, done_evt=evt):
+                    try:
+                        box["path"] = write_slot(s, sl, im)
+                    except Exception as exc:  # noqa: BLE001
+                        box["err"] = str(exc)
+                    finally:
+                        done_evt.set()
+
+                ui(put)
+                if not evt.wait(180):
+                    return f"{label}：{title} 写回超时"
+                if holder.get("err"):
+                    return f"{label}：{title} 写回失败（{holder['err']}）"
+                made[done_role[kind]] = holder.get("path") or ""
+            return ""
+
+        def worker():
+            try:
+                n = len(rows)
+                for k, scene in enumerate(rows, 1):
+                    if stop["flag"]:
+                        failed.append(f"其余 {n - k + 1} 场：已停止")
+                        break
+                    label = f"第{k}场"
+                    try:
+                        cap = str(scene.get("caption") or scene.get("id") or "")
+                        if cap:
+                            label = f"第{k}场 {cap[:18]}"
+                    except Exception:
+                        pass
+                    why = one(scene, label)
+                    if why:
+                        failed.append(why)
+                        print(f"找帧：{why}")
+                    elif not stop["flag"]:
+                        done[0] += 1
+            finally:
+                ui(finish)
+
+        def finish():
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+            note = f"找帧完成（{who}）：{done[0]}/{len(rows)} 场已写入 Clip Last、Frame 1、Frame 2、Frame 3。"
+            if failed:
+                note += "\n" + "\n".join(failed[:12])
+            print(note)
+            try:
+                messagebox.showinfo("找帧", note, parent=self.root)
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _auto_import_scene_video(self, scene: dict, path: str, on_done) -> None:
         """t173u / t179u: 全集提交：不开窗口，做和手动「导入视频 → 原声 → Clip → 替换」一模一样的事。
@@ -223,7 +517,7 @@ class PromptFlowsMixin:
             rec["file"] = os.path.basename(path)  # t151u: 这一场的语速档只给这个文件
         config_prompt.attach_video_prompt_file(scene, path)  # t156u
         spd = config_prompt.recorded_speech_speed(scene, path) or 1.0
-        no_speech = config_prompt.recorded_no_speech(scene, path)  # t419u
+        no_speech = config_prompt.import_should_dub(scene)  # 说话动作留原声；其余换上这一场原来的音频
         if no_speech:
             spd = 1.0
 
@@ -351,11 +645,18 @@ class PromptFlowsMixin:
         def cut_audio(path, start, length):
             return ap.audio_cut_fade(path, float(start), float(length), 0, 0)
 
+        fp = getattr(wf, "ffmpeg_processor", None)
+
+        def cut_video(path, start, length):
+            if fp is None:
+                return None
+            return fp.trim_video(path, start_time=float(start), end_time=float(start) + float(length))
+
         def store(sc, key, ext, path):
             refresh_scene_media(sc, key, ext, path)
 
         made = vs.split_story_scenes(
-            scenes, scene, parts, bounds=bounds, cut_audio=cut_audio,
+            scenes, scene, parts, bounds=bounds, cut_audio=cut_audio, cut_video=cut_video,
             audio_seconds=lambda p: ap.get_duration(p), store_media=store,
         )
         token = vs.pop_story_undo(scene)
@@ -419,6 +720,14 @@ class PromptFlowsMixin:
         wf = self.workflow
         scenes = getattr(wf, "scenes", None) if wf else None
         return story_group_of(scenes if isinstance(scenes, list) else [], scene)
+
+    def _story_forward(self, scene):
+        """从这一场做到同一组的最后一节。点在后面一节时不回头重做前面。"""
+        from utility.video_segments import story_forward_of
+
+        wf = self.workflow
+        scenes = getattr(wf, "scenes", None) if wf else None
+        return story_forward_of(scenes if isinstance(scenes, list) else [], scene)
 
     def _undo_video_segment(self, token) -> None:
         from utility import video_segments as vs
@@ -744,6 +1053,10 @@ class PromptFlowsMixin:
             id(j[0]): j[3].get("base") for j in jobs
             if len(j) > 3 and isinstance(j[3], dict) and j[3].get("upscale_size")
         }
+        edit_slot = {
+            id(j[0]): str(j[3].get("target_slot") or "") for j in jobs
+            if len(j) > 3 and isinstance(j[3], dict) and j[3].get("target_slot")
+        }
 
         def apply(scene, img, label):
             """UI 线程：写回这一场的图，有 clip 音频就马上排队重做这一场的静态 clip 视频。"""
@@ -753,10 +1066,18 @@ class PromptFlowsMixin:
                     from utility.image_upscale import finish_upscale
 
                     img = finish_upscale(img, up, upscale_base.get(id(scene)))
-                self._replace_current_clip_image_from_pil(
-                    img, scene=scene, defer_video=True,
-                    exact_size=up,
-                )
+                slot = edit_slot.get(id(scene)) or ""
+                if up:
+                    self._replace_current_clip_image_from_pil(
+                        img, scene=scene, defer_video=True,
+                        exact_size=up, frame_point=True,
+                    )
+                elif slot:
+                    self._replace_scene_slot_from_pil(img, scene=scene, slot=slot, defer_video=True)
+                else:
+                    self._replace_current_clip_image_from_pil(
+                        img, scene=scene, defer_video=True,
+                    )
                 done[0] += 1
                 updated.append(scene)
             except Exception as exc:  # noqa: BLE001
@@ -766,7 +1087,8 @@ class PromptFlowsMixin:
                 evt = written_events.pop(id(scene), None)
                 if evt is not None:
                     evt.set()  # t319u: 工人线程等这一场的 clip_image 写好再提取肖像
-            if self._stale_still_clip_scenes([scene]):
+            slot_now = edit_slot.get(id(scene)) or ""
+            if not up and (not slot_now or slot_now == "clip_image") and self._stale_still_clip_scenes([scene]):
                 clip_q.put((scene, label))
             if remix_visual:
                 queue_remix(scene, label)
@@ -1421,11 +1743,15 @@ class PromptFlowsMixin:
                     config_prompt.attach_video_prompt_file(_sc, path)  # t156u
             except Exception:  # noqa: BLE001
                 pass
-            show_auto_close_popup(self.root, "生场视频", f"视频已下载：\n{os.path.basename(path)}")
-            self.root.after(
-                200,
-                lambda: self.choose_import_video(initial_source="download", preselect_file=os.path.basename(path)),
-            )
+            show_auto_close_popup(self.root, "生场视频", f"视频已下载，正在导入：\n{os.path.basename(path)}")
+            _sc = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
+            if isinstance(_sc, dict):
+                self._auto_import_scene_video(_sc, path, lambda ok, why: None)
+            else:
+                self.root.after(
+                    200,
+                    lambda: self.choose_import_video(initial_source="download", preselect_file=os.path.basename(path)),
+                )
 
         def _episode_from_current() -> tuple:
             """t172u: 全集提交：从当前场到本集结束。返回 (场景, 当前是本集第 k 场, 本集共 m 场)。"""
@@ -1580,6 +1906,7 @@ class PromptFlowsMixin:
                 "split": self._split_video_segment,
                 "split_story": self._split_story_scenes,
                 "story_group": self._story_group,
+                "story_forward": self._story_forward,
                 "unsplit_story": self._undo_story_split,
                 "keep_story": self._forget_story_split,
                 "sync": lambda: self.update_current_scene(),

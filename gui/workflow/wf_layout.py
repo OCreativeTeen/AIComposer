@@ -114,7 +114,7 @@ class LayoutMixin:
         left_frame.pack_propagate(False)
         
         # 图片预览区域（原zero位置）
-        images_preview_frame = ttk.LabelFrame(left_frame, text="图片预览 (拖放 / 单击复制 / 右键双击放入)", padding=5)
+        images_preview_frame = ttk.LabelFrame(left_frame, text="图片预览 (单击选中，Del 清除 / 拖动对调 / 双击复制 / 双击 Clip 换图)", padding=5)
         images_preview_frame.pack(fill=tk.BOTH, expand=True, pady=5)
         
         # 创建3个图片预览canvas (clip_image, narration_image, zero_image)
@@ -144,20 +144,20 @@ class LayoutMixin:
         # Top: narration_image
         narration_img_frame = ttk.Frame(images_container)
         narration_img_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(2, 0))
-        ttk.Label(narration_img_frame, text="Narration", anchor=tk.CENTER).pack()
+        ttk.Label(narration_img_frame, text="Frame", anchor=tk.CENTER).pack()
         narration_canvas_container = ttk.Frame(narration_img_frame)
         narration_canvas_container.pack(fill=tk.BOTH, expand=True)
 
         self.narration_image_canvas = tk.Canvas(narration_canvas_container, bg='gray20', width=150, height=75, highlightthickness=2, highlightbackground='green')
         self.narration_image_canvas.pack(fill=tk.BOTH, expand=True, pady=(0, 1))
-        self.narration_image_canvas.create_text(75, 37, text="Narration\nImage", fill="gray", font=("Arial", 8), justify=tk.CENTER, tags="hint")
+        self.narration_image_canvas.create_text(75, 37, text="Frame\n1", fill="gray", font=("Arial", 8), justify=tk.CENTER, tags="hint")
         self.narration_image_canvas.drop_target_register(DND_FILES)
         self.narration_image_canvas.dnd_bind('<<Drop>>', lambda e: self.on_image_drop(e, "narration_image"))
         self.narration_image_canvas.bind('<Control-Button-1>', lambda e: self.choose_from_channel_media("narration_image", "image"))
 
         self.narration_image_last_canvas = tk.Canvas(narration_canvas_container, bg='gray20', width=150, height=75, highlightthickness=2, highlightbackground='green')
         self.narration_image_last_canvas.pack(fill=tk.BOTH, expand=True, pady=(1, 0))
-        self.narration_image_last_canvas.create_text(75, 37, text="Narration\nLast", fill="gray", font=("Arial", 8), justify=tk.CENTER, tags="hint")
+        self.narration_image_last_canvas.create_text(75, 37, text="Frame\n2", fill="gray", font=("Arial", 8), justify=tk.CENTER, tags="hint")
         self.narration_image_last_canvas.drop_target_register(DND_FILES)
         self.narration_image_last_canvas.dnd_bind('<<Drop>>', lambda e: self.on_image_drop(e, "narration_image_last"))
         
@@ -165,20 +165,20 @@ class LayoutMixin:
         # Top: zero_image
         zero_img_frame = ttk.Frame(images_container)
         zero_img_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=2)
-        ttk.Label(zero_img_frame, text="Zero", anchor=tk.CENTER).pack()
+        ttk.Label(zero_img_frame, text="Frame", anchor=tk.CENTER).pack()
         zero_canvas_container = ttk.Frame(zero_img_frame)
         zero_canvas_container.pack(fill=tk.BOTH, expand=True)
 
         self.zero_image_canvas = tk.Canvas(zero_canvas_container, bg='gray20', width=150, height=75, highlightthickness=2, highlightbackground='orange')
         self.zero_image_canvas.pack(fill=tk.BOTH, expand=True, pady=(0, 1))
-        self.zero_image_canvas.create_text(75, 37, text="Zero\nImage", fill="gray", font=("Arial", 8), justify=tk.CENTER, tags="hint")
+        self.zero_image_canvas.create_text(75, 37, text="Frame\n3", fill="gray", font=("Arial", 8), justify=tk.CENTER, tags="hint")
         self.zero_image_canvas.drop_target_register(DND_FILES)
         self.zero_image_canvas.dnd_bind('<<Drop>>', lambda e: self.on_image_drop(e, 'zero_image'))
         self.zero_image_canvas.bind('<Control-Button-1>', lambda e: self.choose_from_channel_media("zero_image", "image"))
 
         self.zero_image_last_canvas = tk.Canvas(zero_canvas_container, bg='gray20', width=150, height=75, highlightthickness=2, highlightbackground='orange')
         self.zero_image_last_canvas.pack(fill=tk.BOTH, expand=True, pady=(1, 0))
-        self.zero_image_last_canvas.create_text(75, 37, text="Zero\nLast", fill="gray", font=("Arial", 8), justify=tk.CENTER, tags="hint")
+        self.zero_image_last_canvas.create_text(75, 37, text="Repair", fill="gray", font=("Arial", 8), justify=tk.CENTER, tags="hint")
         self.zero_image_last_canvas.drop_target_register(DND_FILES)
         self.zero_image_last_canvas.dnd_bind('<<Drop>>', lambda e: self.on_image_drop(e, 'zero_image_last'))
 
@@ -192,16 +192,38 @@ class LayoutMixin:
         ):
             _img_canvas.bind(
                 "<Button-1>",
-                lambda e, t=_img_type: self.on_image_canvas_click(e, t),
+                lambda e, t=_img_type: self.on_preview_image_drag_start(e, t),
+            )
+            _img_canvas.bind(
+                "<B1-Motion>",
+                lambda e, t=_img_type: self.on_preview_image_drag_motion(e, t),
+            )
+            _img_canvas.bind(
+                "<ButtonRelease-1>",
+                lambda e, t=_img_type: self.on_preview_image_drag_release(e, t),
             )
             _img_canvas.bind(
                 "<Double-Button-1>",
                 lambda e, t=_img_type: self.on_image_canvas_double_click(e, t),
             )
             _img_canvas.bind(
+                "<Button-3>",
+                lambda e, t=_img_type: self.on_preview_image_drag_start(e, t),
+            )
+            _img_canvas.bind(
+                "<B3-Motion>",
+                lambda e, t=_img_type: self.on_preview_image_drag_motion(e, t),
+            )
+            _img_canvas.bind(
+                "<ButtonRelease-3>",
+                lambda e, t=_img_type: self.on_preview_image_drag_release(e, t),
+            )
+            _img_canvas.bind(
                 "<Double-Button-3>",
                 lambda e, t=_img_type: self.on_image_canvas_paste_from_clipboard(e, t),
             )
+            _img_canvas.configure(takefocus=True)
+            _img_canvas.bind("<Delete>", self.on_preview_image_delete)
 
         # 视频轨道预览区域 - 使用Tab控件（包含narration和zero）
         track_video_frame = ttk.LabelFrame(left_frame, text="轨道视频预览", padding=5)

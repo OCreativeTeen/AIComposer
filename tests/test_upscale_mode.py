@@ -189,7 +189,7 @@ class DialogWiringTest(unittest.TestCase):
         modes = next(ast.literal_eval(n.value) for n in tree.body
                      if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "PICTURE_EDIT_MODES")
         keys = [m[0] for m in modes]
-        self.assertEqual(keys, ["modify", "cover", "upscale"])  # t461u: 提取人物肖像移到人物窗
+        self.assertEqual(keys, ["modify", "beats", "cover", "upscale"])
         title, desc = modes[-1][1], modes[-1][2]
         self.assertEqual(title, "提高分辨率")
         self.assertIn("1920", desc)

@@ -955,20 +955,34 @@ def _imagine_result_ready(st: dict, old_srcs: set, min_thumbs: int = 0) -> bool:
 
 
 def _imagine_wait_done(page, old_srcs: set, status: Status, timeout_s: float = IMAGINE_DONE_TIMEOUT_S, *, min_thumbs: int = 0) -> dict:
-    """Wait until :func:`_imagine_result_ready` stays true for two polls.
+    """等到新图不再转圈，而且地址和像素尺寸连续稳住，才算生成完。
 
-    The input image is excluded via ``old_srcs``.
+    第一眼能看见的往往是没画完的预览。尺寸还在变、地址还在换，就继续等。
+    输入图通过 ``old_srcs`` 排除。
     """
     _say(status, "等待生成图片 …")
     started = time.monotonic()
+    deadline = started + timeout_s
     stable = 0
+    last_key = None
     last = {}
-    while time.monotonic() - started < timeout_s:
+    while time.monotonic() < deadline or (stable > 0 and time.monotonic() < deadline + 10):
         st = _imagine_state(page)
         last = st
         ready = _imagine_result_ready(st, old_srcs, min_thumbs)
-        stable = stable + 1 if ready else 0
-        if stable >= 2:
+        key = (st.get("src") or "", int(st.get("nw") or 0), int(st.get("nh") or 0))
+        if ready and key[1] > 0 and key[2] > 0 and key == last_key:
+            stable += 1
+        elif ready and key[1] > 0 and key[2] > 0:
+            if last_key and last_key != key:
+                _say(status, f"图片还在变（{last_key[1]}×{last_key[2]} → {key[1]}×{key[2]}），继续等它生成完 …")
+            stable = 1
+            last_key = key
+        else:
+            stable = 0
+            last_key = None
+        if stable >= 4:
+            _say(status, f"图片已生成完 {key[1]}×{key[2]}，开始取图")
             return st
         time.sleep(1.5)
     raise RuntimeError(
@@ -1056,8 +1070,8 @@ def _grab_focused_image(page, st: dict, status: Status = None):
                 except Exception as exc:
                     print(f"[grok_cdp] clipboard read failed: {exc}")
                     clip = None
-                if isinstance(clip, Image.Image) and (not want[0] or clip.size == want or "/generated/" in (st.get("src") or "")):
-                    _say(status, "已从「复制图像」拿到结果")
+                if isinstance(clip, Image.Image) and want[0] > 0 and want[1] > 0 and clip.size == want:
+                    _say(status, f"已从「复制图像」拿到 {want[0]}×{want[1]}")
                     clip.load()
                     return clip
                 if clip is not None:
@@ -1082,10 +1096,12 @@ def extract_imagine_result(page, st: dict, status: Status = None, *, reject_imag
     """
     reject_fp = _img_fingerprint(reject_image) if reject_image is not None else None
     st = _focus_newest_thumbnail(page, status, reject_fp=reject_fp)
+    st = _imagine_wait_done(page, set(), status, timeout_s=20)
     img = _grab_focused_image(page, st, status)
     if reject_fp is not None and _img_fingerprint(img) == reject_fp:
         _say(status, "拿到的是输入图，再切到最新缩略图重试 …")
         st = _focus_newest_thumbnail(page, status, reject_fp=reject_fp)
+        st = _imagine_wait_done(page, set(), status, timeout_s=20)
         img = _grab_focused_image(page, st, status)
         if _img_fingerprint(img) == reject_fp:
             raise RuntimeError("复制/下载到的仍是输入图，不是新生成的结果")
@@ -1111,8 +1127,10 @@ def fetch_current_imagine_result(status: Status = None):
         return extract_imagine_result(page, st, status)
 
 
-def run_imagine(prompt: str, status: Status = None):
-    """Use the already-prepared Imagine tab: add prompt, submit, wait, return the new image (PIL)."""
+def run_imagine(prompt: str, status: Status = None, *, aspect: str = ""):
+    """Use the already-prepared Imagine tab: add prompt, submit, wait, return the new image (PIL).
+
+    aspect 如 ``16:9`` / ``9:16``：提交前在输入框的比例菜单里选上。空字符串不改页面上的。"""
     prompt = _to_simplified(prompt)  # t210u: 送出前转简体
     from PIL import Image
 
@@ -1134,6 +1152,8 @@ def run_imagine(prompt: str, status: Status = None):
         bt._grok_paste_prompt_cdp(page, prompt, append=True)
         # t115u: 必须确认是「图片」模式才提交;确认不了就抛错(调用方转手动),绝不生成视频
         _ensure_image_mode(page, status)
+        if aspect:
+            _set_aspect(page, aspect, status)
         # Everything visible now (the input image, older results) is "old".
         before_st = _imagine_state(page)
         old = set(page.evaluate(IMAGINE_OUTPUT_IMAGES_JS) or [])
@@ -1686,7 +1706,7 @@ def _set_aspect(page, aspect: str, status: Status = None) -> bool:
         return False
     btn = _aspect_button(page)
     if btn is None:
-        _say(status, f"⚠ 没找到 Grok 视频的宽高比按钮，比例按页面当前的继续（想要 {aspect}）")
+        _say(status, f"⚠ 没找到 Grok 的宽高比按钮，比例按页面当前的继续（想要 {aspect}）")
         return False
     cur = _aspect_of_button(btn)
     if cur == _ratio_text(_ratio_of(aspect)):
@@ -1922,12 +1942,12 @@ def make_video(prompt: str, image_path: str, dest_dir: str, status: Status = Non
     return run_imagine_video(prompt, dest_dir, status, resolution=resolution, duration=duration, aspect=aspect)
 
 
-def make_image(prompt: str, image_path, status: Status = None):
+def make_image(prompt: str, image_path, status: Status = None, *, aspect: str = ""):
     """Grok Imagine: attach ``image_path`` (one path, or a list: base picture + reference portraits, in order)
-    + ``prompt``, generate, return a PIL Image."""
+    + ``prompt``, generate, return a PIL Image. aspect 如 ``16:9`` 时先选输入框里的比例。"""
     prompt = _to_simplified(prompt)  # t210u: 送出前转简体
     prepare_imagine(image_path, status)
-    return run_imagine(prompt, status)
+    return run_imagine(prompt, status, aspect=aspect)
 
 
 def make_image_from_text(prompt: str, status: Status = None):

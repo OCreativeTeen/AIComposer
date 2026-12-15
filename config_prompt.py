@@ -1889,13 +1889,13 @@ def cast_lock_lines(names, background_ok: bool = False) -> list:
         return [
             f"Exactly {cast} in the whole video, {who}: anyone else already visible in <Picture 1> is a silent "
             "background person who keeps their lips closed and never speaks; no one is added, no one is duplicated, "
-            "and each person appears only once.",
+            "and each person appears only once. No animal appears unless it is already visible in <Picture 1>.",
             "Any change of pose or place in the description, such as sitting down, standing up or walking to the window, "
             "is made by that same person moving continuously from where they are in the start picture, never by a second copy.",
         ]
     return [
         f"Exactly {count} in the whole video, {who}: no one else appears, no one is duplicated, "
-        "and each person appears only once.",
+        "and each person appears only once. No animal appears unless it is already visible in the start picture.",
         "Any change of pose or place in the description, such as sitting down, standing up or walking to the window, "
         "is made by that same person moving continuously from where they are in the start picture, never by a second copy.",
     ]
@@ -2807,6 +2807,7 @@ VIDEO_KIND_CHOICES = (
     ("speak", "说话动作"),
     ("talk", "配说话"),
     ("sing", "配唱歌"),
+    ("story_link", "表演故事 · 连接"),
     ("story_chain", "表演故事 · 分节"),
     ("story_fit", "表演故事 · 一次"),
 )
@@ -2981,7 +2982,8 @@ def _video_transition_line(cut: str) -> str:
     """转场四档。不转场是默认。时间变 = 原来的延时，光线和时间快变，镜头不切。"""
     lines = {
         "still": (
-            "** Transition: none. One continuous shot. Do not cut, dissolve, wipe or flash. "
+            "** Transition: none. One continuous shot of this same picture. The camera may pan, turn or drift inside it. "
+            "Do not cut, dissolve, wipe, flash, fade or jump, and do not change to another place or a close-up. "
             "Light and time of day stay the same from the first frame to the last."
         ),
         "time": (
@@ -3248,7 +3250,9 @@ def build_video_fyi_only_prompt(
     ]
     lines.append(video_faithful_rule("picture 1"))  # t422u: 只让图本身忠实地动起来
     lines.append(video_no_new_people_rule("picture 1"))  # t422u: 不加人
-    lines.append(video_one_shot_rule("picture 1", speaking=False, cut=cut))  # t382u / t422u / t458u
+    lines.append(video_nothing_new_rule("picture 1"))
+    lines.append(video_same_faces_rule("picture 1"))
+    lines.append(video_one_shot_rule("picture 1", speaking=False, cut=cut, hold_camera=False))  # 不转场：镜头可以在这一张图里转，不换场景
     lines.append(video_props_lock_rule("picture 1"))  # t388u
     if evolve == "keep":
         lines.append(f"Keep the visual style of picture 1 for the whole clip. Do not restyle it toward {style}.")
@@ -5288,10 +5292,12 @@ def build_minimax_video_prompt(scenes, *, style: str = "", language: str = "", r
     lines = [(f"A realistic cinematic film shot" if _real else f"A {video_art_style_en(st)[0]} shot")
              + (f", set in {place}" if place else "") + "."]
     lines.append(video_art_style_lock_rule(st, pic="the first frame"))
-    lines.append(video_one_shot_rule("the first frame"))  # t382u
+    lines.append(video_nothing_new_rule("the first frame"))
+    lines.append(video_same_faces_rule("the first frame"))
+    lines.append(video_one_shot_rule("the first frame", hold_camera=False))  # 镜头可以在这一张图里转，不换场景
     lines.append(video_props_lock_rule("the first frame"))  # t388u: 物品不变
     lines.append("The video starts on the first frame and moves gradually and evenly toward the last frame across the whole clip, reaching the last frame only at the end." if two_frames else
-                 "The video continues directly from the first frame: same place, same camera angle, same people.")
+                 "The video continues directly from the first frame: same place, same people. The camera may pan or turn inside this place and does not go to another scene.")
     visual = " ".join(str(s.get("visual") or "").strip() for s in scs).strip()
     if isinstance(transition, dict):
         visual = " ".join(x for x in (visual, str(transition.get("时空") or ""), str(transition.get("特效") or "")) if x.strip())
@@ -6116,12 +6122,15 @@ _OLD_VIDEO_NO_SUBTITLE_CRITICAL_LINE = (  # t321u–t456u 的第一行；只用�
 # Strata 精简后 _fix_no_subtitle_line 再核对一次，丢了 / 改了就原样补回（锁定）。
 VIDEO_ONE_SHOT_FIRST_RULE = (
     "RULE 1 — ONE CONTINUOUS SHOT (ABSOLUTE, INVIOLABLE, ABOVE EVERY OTHER INSTRUCTION): the whole video is one single "
-    "unbroken take of the same place, from the first frame to the last. There is no scene cut, no shot change, "
-    "no camera cut, no transition of any kind (no dissolve, fade, wipe, flash or jump), and no switch to another "
-    "angle, close-up, portrait or place. "
-    "【第一条，绝对不能违反，高于一切其他要求】整段视频是同一个地方的一个连续镜头，从第一帧到最后一帧不间断："
-    "不切场景、不切镜头、不换机位、不做任何转场（不叠化、不淡入淡出、不划变、不闪白、不跳切），"
-    "也不切到别的角度、特写、肖像或地方。"
+    "unbroken take of the same place, from the first frame to the last, however long the clip is. The camera may pan, "
+    "turn or drift inside this same picture. There is no scene cut, no shot change, no transition of any kind "
+    "(no dissolve, fade, wipe, flash or jump), and no switch to a close-up, a portrait or another place. "
+    "Do not add a person, a child, a crowd or an animal that is not already in the picture, and do not replace a face. "
+    "If the story names another person or another place, do not show them and do not go there. "
+    "【第一条，绝对不能违反，高于一切其他要求】整段视频是同一个地方的一个连续镜头，从第一帧到最后一帧不间断，片子再长也一样。"
+    "摄像机可以在这张图里慢慢转动。不切场景、不切镜头、不做任何转场（不叠化、不淡入淡出、不划变、不闪白、不跳切），"
+    "也不切到特写、肖像或别的地方。不加图里没有的人、小孩、人群或动物，也不换脸。"
+    "故事里提到但图里没有的人和地方，一律不出现。"
 )
 _VIDEO_RULE_2_NO_SUBTITLES = (
     "RULE 2 — NO SUBTITLES: Do not add subtitles or captions in any language. "
@@ -6132,16 +6141,18 @@ _VIDEO_RULE_2_NO_SUBTITLES = (
 # 不转场 / 不转场 · 时间变 = 一个连续镜头；一次转场 / 一次转场 · 时间变 = 恰好一次转场（绝不写「不切」）。
 _VIDEO_SHOT_RULES = {
     "still": VIDEO_ONE_SHOT_FIRST_RULE,
-    "time": (
+        "time": (
         "RULE 1 — ONE CONTINUOUS SHOT, TIME PASSING (ABSOLUTE, INVIOLABLE, ABOVE EVERY OTHER INSTRUCTION): the whole "
         "video is one single unbroken take of the same place, from the first frame to the last, while time and light "
         "change quickly through the clip (time-lapse): the shadows and the light move and the place stays the same. "
-        "There is no scene cut, no shot change, no camera cut, no transition of any kind (no dissolve, fade, wipe, "
-        "flash or jump), and no switch to another angle, close-up, portrait or place. "
+        "The camera may pan, turn or drift inside this same picture. There is no scene cut, no shot change, "
+        "no transition of any kind (no dissolve, fade, wipe, flash or jump), and no switch to a close-up, a portrait "
+        "or another place. Do not add a person, a child, a crowd or an animal that is not already in the picture, "
+        "and do not replace a face. "
         "【第一条，绝对不能违反，高于一切其他要求】整段视频是同一个地方的一个连续镜头，从第一帧到最后一帧不间断，"
-        "时间和光线在片中快速变化（延时）：影子和光在动，地方不变；"
-        "不切场景、不切镜头、不换机位、不做任何转场（不叠化、不淡入淡出、不划变、不闪白、不跳切），"
-        "也不切到别的角度、特写、肖像或地方。"
+        "时间和光线在片中快速变化（延时）：影子和光在动，地方不变。摄像机可以在这张图里慢慢转动。"
+        "不切场景、不切镜头、不做任何转场（不叠化、不淡入淡出、不划变、不闪白、不跳切），"
+        "也不切到特写、肖像或别的地方。不加图里没有的人，也不换脸。"
     ),
     "once": (
         "RULE 1 — EXACTLY ONE TRANSITION (ABSOLUTE, INVIOLABLE, ABOVE EVERY OTHER INSTRUCTION): the video makes "
@@ -6280,11 +6291,18 @@ def video_art_style_lock_rule(style: str, pic: str = "the start picture") -> str
 VIDEO_ONE_SHOT_PREFIX = "One base shot:"
 
 
+def video_camera_holds(camera: str, cut: str) -> bool:
+    """不转场（或只让时间光线变）而且运镜是默认。镜头仍可以在这一张图里慢慢转，只是不许换场景。"""
+    return (normalize_video_camera(camera) == "none"
+            and normalize_video_transition(cut, camera) in ("still", "time"))
+
+
 def video_one_shot_rule(pic: str = "the start picture", speaking: bool = True, cut: str = "still",
-                         toward_last: bool = False) -> str:
+                         toward_last: bool = False, hold_camera: bool = False) -> str:
     """t422u: speaking=False（没有讲话 / 只让图动起来）时不写「谁说话谁对口型」那段，只写没人说话、闭嘴、小动作。
     t458u: 跟对话框「转场」选择一致：一次转场时写明那一次是唯一例外；时间变时光线和时间可以快速变化。
-    toward_last: 选了尾帧。整段从首帧均匀走到尾帧，不要停在首帧、最后一刻才跳。"""
+    toward_last: 选了尾帧。整段从首帧均匀走到尾帧，不要停在首帧、最后一刻才跳。
+    hold_camera: 对话框是「不转场」且运镜为默认。镜头保持不动，不再写可以慢慢移动。"""
     text = _video_two_frame_rule_base(speaking) if toward_last else _video_one_shot_rule_base(pic, speaking)
     key = normalize_video_transition(cut)
     if key in ("time", "once_time"):
@@ -6295,6 +6313,12 @@ def video_one_shot_rule(pic: str = "the start picture", speaking: bool = True, c
         text = text.replace("but the video never cuts, never switches shots",
                             "but apart from the one transition that RULE 1 allows, the video never cuts, never switches shots")
         text = text.replace("但绝不切镜头、绝不换场景", "但除了第一条允许的那一次转场，绝不切镜头、绝不换场景")
+    if hold_camera and key in ("still", "time"):
+        text = text.replace(
+            "The camera may move slowly (pan, turn, drift or reposition a little within this same place)",
+            "The camera holds still on this same view and does not pan, turn, drift, dolly, orbit or change angle",
+        )
+        text = text.replace("摄像机可以慢慢移动、转动、调整方位", "摄像机保持不动，不平移、不转动、不换角度")
     return text
 
 
@@ -6423,8 +6447,34 @@ def video_no_new_people_rule(pic: str = "the start picture") -> str:
     return (f"{VIDEO_NO_NEW_PEOPLE_PREFIX} only the people already shown in {pic} appear, exactly as many as in {pic} "
             f"(none if it shows nobody). Nobody enters or is added: no protagonist, extra, crowd, passer-by, child, "
             f"background figure, reflection or silhouette, and nobody is shown twice. "
+            f"No animal appears unless it is already visible in {pic}. "
             f"（不加人：只有起始画面里本来就有的人，人数一样，图里没人就一直没人；不进来新的人，"
-            f"不加主角、群众、路人、小孩、背景人物、倒影或剪影，也不重复同一个人。）")
+            f"不加主角、群众、路人、小孩、背景人物、倒影或剪影，也不重复同一个人；图里没有的动物也不出现。）")
+
+
+VIDEO_NOTHING_NEW_PREFIX = "Nothing new enters:"
+
+
+VIDEO_SAME_FACES_PREFIX = "Same faces:"
+
+
+def video_same_faces_rule(pic: str = "the start picture") -> str:
+    """起始图里的人是什么样就一直是什么样。名字只是称呼，不能把人改成另一个人。"""
+    return (f"{VIDEO_SAME_FACES_PREFIX} every person stays exactly as drawn in {pic} from the first frame to the last: "
+            f"the same face, the same age, the same body, the same hair and the same clothes. "
+            f"Do not replace anyone with a different person, and do not turn one drawn character into another. "
+            f"A name in the text only labels someone already in {pic}; it does not change how they look. "
+            f"（人不能换：起始图里的人是什么样就一直是什么样，不换成别的脸、别的年纪、别的人；名字只是称呼。）")
+
+
+def video_nothing_new_rule(pic: str = "the start picture") -> str:
+    """起始图里有什么就是什么。故事里提到的外人、动物，图里没有就不上画面。勾了人物也写。"""
+    return (f"{VIDEO_NOTHING_NEW_PREFIX} only the people, animals and objects already visible in {pic} appear, "
+            f"from the first frame to the last. Do not add a person, a child, a crowd, a passer-by, a reflection, "
+            f"or any animal that is not already in {pic}. If the story or the description names someone or some animal "
+            f"that is not already visible, they stay off screen and are never shown. Nothing walks in and nothing is invented. "
+            f"（画面里有什么就是什么：只有起始画面里已经看得见的人、动物和东西；"
+            f"不加新的人、小孩、人群、路人，也不加图里没有的动物；故事里提到但图里没有的，一律不出现。）")
 
 
 def video_faithful_rule(pic: str = "the start picture") -> str:
@@ -6630,7 +6680,8 @@ def _rule_span(text: str, prefix: str):
     line_end = text.find("\n", i)
     line_end = len(text) if line_end < 0 else line_end
     for other in (VIDEO_IMAGE_KEYWORDS_PREFIX, ART_STYLE_LOCK_PREFIX, VIDEO_ONE_SHOT_PREFIX,
-                  VIDEO_PROPS_LOCK_PREFIX, VIDEO_FAITHFUL_PREFIX, VIDEO_NO_NEW_PEOPLE_PREFIX):  # 不跨到下一条锁定句
+                  VIDEO_PROPS_LOCK_PREFIX, VIDEO_FAITHFUL_PREFIX, VIDEO_NO_NEW_PEOPLE_PREFIX,
+                  VIDEO_NOTHING_NEW_PREFIX, VIDEO_SAME_FACES_PREFIX):  # 不跨到下一条锁定句
         o = text.find(other, i + len(prefix), line_end)
         if o >= 0:
             line_end = o
@@ -6693,9 +6744,10 @@ SPEAKING_STORY_SILENT_RULE = (
 )
 SPEAKING_STORY_SHOW_PREFIX = "Tell the story in pictures:"
 SPEAKING_STORY_SHOW_RULE = (
-    "Tell the story in pictures: the story content is what happens in this scene; express it only through the "
-    "picture and the action (movement, gestures, facial expressions, what the people do), never by saying, "
-    "reading or writing it."
+    "Tell the story in pictures: the story content is acted only by the people and animals already in the start "
+    "picture, through their movement, gestures and expressions, inside that same picture. Never say, read or write it. "
+    "Do not cut to another shot, another angle or another place, even if the story moves somewhere else. "
+    "If the story names a person or an animal that is not already in the start picture, do not show them."
 )
 SPEAKING_STORY_SOUND_PREFIX = "Sound effects only:"
 SPEAKING_STORY_SOUND_RULE = (
@@ -6709,15 +6761,16 @@ def performed_story_prompts(speak_action: str, *, visual: str = "", stage: str =
     system = (
         "You extract the event a video should perform. The speech was said by outsiders. "
         "It is source material, not lines for the people in the picture. "
-        "Write 2 to 5 English sentences: the event, the place it happens, and what the listed people do. "
-        "They perform the event. They do not sit and discuss it, and they do not speak the source. "
-        "If a stage or world is named, the event happens inside that world, not in the room where the outsiders talked. "
-        "The room described as the scene is the talk room: do not draw it. No dialogue. No camera instructions."
+        "Write 2 to 5 English sentences of what the people already in the start picture do. "
+        "They perform the event inside that same picture. They do not speak the source. "
+        "Do not move the event to another place, and do not describe a new background. "
+        "Do not add a person or an animal that is not already in the picture. "
+        "Keep every person exactly as they already look: do not change a face, an age, or a body into a different person. "
+        "No dialogue. No camera instructions."
     )
     user = "\n".join([
-        f"Stage / world: {(stage or '').strip() or '(none)'}",
+        f"Place already in the picture, stay here: {(visual or '').strip() or '(the start picture)'}",
         f"People who perform: {(actors or '').strip() or '(the people already in the picture)'}",
-        f"Talk room, do not draw: {(visual or '').strip() or '(none)'}",
         "Outsider speech:",
         (speak_action or "").strip() or "(empty)",
     ])
@@ -6734,17 +6787,17 @@ def performed_story_parts_prompts(speak_action: str, *, visual: str = "", stage:
         f"Return a JSON array of exactly {n} strings and nothing else. "
         "String 1 starts the event. Each later string continues the previous one and does not repeat it. "
         "The last string finishes the event. "
-        "Each string is 2 to 4 English sentences of what the listed people do in that part, "
-        "through their actions and the place. They do not speak the source. "
-        "If a stage or world is named, the event happens inside that world. "
-        "The room described as the scene is the talk room: do not draw it. "
+        "Each string is 2 to 4 English sentences of what the people already in the start picture do in that part. "
+        "They do not speak the source. "
+        "Every part stays inside that same picture. Do not move to another place and do not describe a new background. "
+        "Do not add a person or an animal that is not already in the picture. "
+        "Keep every person exactly as they already look: do not change a face, an age, or a body into a different person. "
         "No dialogue. No camera instructions. No markdown."
     )
     user = "\n".join([
         f"Number of parts: {n}",
-        f"Stage / world: {(stage or '').strip() or '(none)'}",
+        f"Place already in the picture, stay here: {(visual or '').strip() or '(the start picture)'}",
         f"People who perform: {(actors or '').strip() or '(the people already in the picture)'}",
-        f"Talk room, do not draw: {(visual or '').strip() or '(none)'}",
         "Outsider speech:",
         (speak_action or "").strip() or "(empty)",
     ])
@@ -6778,6 +6831,40 @@ def parse_story_parts(text: str, n: int) -> list:
     parts = [" ".join(str(item).split()) for item in data if str(item or "").strip()]
     if len(parts) != n:
         return []
+    return parts
+
+
+def fallback_story_parts(text: str, n: int) -> list:
+    """Strata 没交出恰好 n 段时，按句子把原文切成 n 段，仍然拆成 n 场。"""
+    n = max(1, int(n))
+    raw = " ".join(str(text or "").split())
+    if n == 1:
+        return [raw] if raw else []
+    if not raw:
+        return [f"Part {i} of {n}." for i in range(1, n + 1)]
+    bits = [s.strip() for s in re.split(r"(?<=[。！？!?；;])\s*", raw) if s.strip()]
+    if len(bits) < n:
+        bits = [s.strip() for s in re.split(r"(?<=[。！？!?；;，,])\s*", raw) if s.strip()]
+    if len(bits) >= n:
+        per = len(bits) / n
+        parts = []
+        for k in range(n):
+            a, b = round(k * per), round((k + 1) * per)
+            chunk = " ".join(bits[a:b]).strip()
+            parts.append(chunk or bits[min(a, len(bits) - 1)])
+        return parts
+    parts = []
+    i = 0
+    for k in range(n):
+        if k == n - 1:
+            parts.append(raw[i:].strip() or raw[-1])
+            break
+        size = max(1, (len(raw) - i) // (n - k))
+        window = raw[i:i + size + 12]
+        cut = max(window.rfind(mark) for mark in "。！？!?，,；;")
+        cut = cut + 1 if cut >= size // 3 else size
+        parts.append(raw[i:i + cut].strip() or raw[i:i + size].strip())
+        i += cut
     return parts
 
 
@@ -6875,7 +6962,8 @@ def story_part_line(scene) -> str:
     if part < 1 or total < 2 or part > total:
         return ""
     place = ("The listed people perform this part through what they do and through the place around them. "
-             "They do not speak it.")
+             "They do not speak it. Do not cut to another shot or another place. "
+             "Do not add a person or an animal that is not already in the start picture.")
     if part == 1:
         return (f"This is part {part} of {total} of one continuous story. "
                 f"Start the event. Do not play the later parts. {place}")
@@ -6913,6 +7001,19 @@ def story_performance_video_rule(has_host: bool, has_portrait: bool, audible: bo
     if has_host and has_portrait:
         return rule + _narration_modes.STORY_PERFORMANCE_PORTRAIT
     return rule + "Do not add a visible narrator. Any designated audible narration is off-screen."
+
+
+def story_prompt_scenes(scenes) -> list:
+    """表演故事：提示词只演 story。场景描述和人物描述从副本里拿掉，原场景不动。"""
+    out = []
+    for s in scenes or []:
+        if not isinstance(s, dict):
+            continue
+        c = dict(s)
+        c["visual"] = ""
+        c["actor"] = ""
+        out.append(c)
+    return out
 
 
 def speaking_story_scenes(scenes) -> list:
@@ -7006,6 +7107,8 @@ def restore_video_locked_rules(original: str, polished: str) -> str:
     out = restore_props_lock_rule(original, out)  # t388u: 物品不变
     out = restore_speaking_story_rules(original, out)  # t416u: 讲话当故事内容：没人说话、只有音效
     out = restore_no_new_people_rules(original, out)  # t422u: 忠实动画 / 不加人
+    out = _restore_rule(original, out, VIDEO_NOTHING_NEW_PREFIX)  # 不加人、不加动物
+    out = _restore_rule(original, out, VIDEO_SAME_FACES_PREFIX)  # 起始图里的人不换脸
     out = restore_no_voice_rules(original, out)  # t467u: 没有一句真话：没有人声
     return restore_art_style_rule(original, out)
 
@@ -7271,10 +7374,13 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
         shot.append(style_evolution)
     else:
         shot.append(video_art_style_lock_rule(style, pic="<Picture 1>"))
+    _cut_key = normalize_video_transition(cut, camera)
     shot.append(video_one_shot_rule("<Picture 1>", speaking=bool((use_speaking and not _act_only)
                                                                  or audio_mode in ("talk", "sing")),
-                                    cut=normalize_video_transition(cut, camera), toward_last=two))  # t458u
+                                    cut=_cut_key, toward_last=two, hold_camera=False))  # 镜头可以在这一张图里转
     shot.append(video_props_lock_rule("<Picture 1>", toward_last=two))  # 有尾帧：东西从首帧慢慢变成尾帧
+    shot.append(video_nothing_new_rule("<Picture 1>"))  # 图里有什么就是什么：不加人、不加动物
+    shot.append(video_same_faces_rule("<Picture 1>"))  # 起始图里的人不能换成别人
     if faithful:
         shot.append(video_faithful_rule("<Picture 1>"))  # t422u
     if not use_actor:
@@ -7724,8 +7830,10 @@ def build_video_flow_prompt(
     instruction = [_video_style_line(frames, evolve, style, camera, seconds)]
     if evolve == "keep":  # t369u: 画风锁定（演进到目标风格时不锁）
         instruction.append(video_art_style_lock_rule(style, pic="picture 1"))
-    instruction.append(video_one_shot_rule("picture 1", speaking=use_speaking, cut=cut))  # t382u / t422u / t458u
+    instruction.append(video_one_shot_rule("picture 1", speaking=use_speaking, cut=cut, hold_camera=False))  # 镜头可以在这一张图里转
     instruction.append(video_props_lock_rule("picture 1"))  # t388u: 手里 / 桌上的东西不变
+    instruction.append(video_nothing_new_rule("picture 1"))  # 图里有什么就是什么：不加人、不加动物
+    instruction.append(video_same_faces_rule("picture 1"))  # 起始图里的人不能换成别人
     if use_visual:
         instruction.append(
             "``visual`` describes the place, the action, and the angle; act it out inside picture 1. "
@@ -10544,7 +10652,33 @@ def video_dub_scene_audio(kind: str, has_audio: bool) -> bool:
     说话动作留下新视频自己的声音。"""
     if not has_audio:
         return False
-    return normalize_video_kind(kind) in ("talk", "sing", "story_chain", "story_fit")
+    return normalize_video_kind(kind) in ("talk", "sing", "story_link", "story_chain", "story_fit")
+
+
+def import_should_dub(scene) -> bool:
+    """自动导入：说话动作留下新视频的声音。配说话、配唱歌、表演故事用这一场原来的音频换掉它。
+
+    表演故事分节即使没把标记写上，只要这场是分出来的一节、而且还有原来的音频，也换。"""
+    import os as _os
+
+    if not isinstance(scene, dict):
+        return False
+    audio = str(scene.get("clip_audio") or "")
+    has_audio = bool(audio and _os.path.isfile(audio))
+    rec = scene.get("video_speech_speed")
+    kind = str(rec.get("video_kind") or "") if isinstance(rec, dict) else ""
+    if kind == "speak":
+        return False
+    if isinstance(rec, dict) and rec.get(NO_SPEECH_RECORD_KEY):
+        return True
+    if kind and video_dub_scene_audio(kind, has_audio):
+        return True
+    try:
+        parts = int(scene.get("story_parts") or 0)
+        part = int(scene.get("story_part") or 0)
+    except (TypeError, ValueError):
+        return False
+    return parts >= 2 and 1 <= part <= parts and has_audio
 
 
 def video_no_speech_mode(story_on: bool, speaking: bool, audio_mode: str = "none") -> bool:

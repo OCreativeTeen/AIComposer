@@ -214,6 +214,8 @@ def pack_scene_field_choices(
 
     actor_var.trace_add("write", _sync_override)
     _sync_override()
+    options.content_buttons = buttons
+    options.override_combo = combo
     return options, buttons
 
 

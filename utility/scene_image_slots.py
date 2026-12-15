@@ -8,9 +8,10 @@ Lifecycle (scenes created WITH a project cover):
      drag/drop, swap, track-frame grabs, template reapply, and shared-zero
      must not replace it. Old scenes without the marker keep legacy behavior;
      we never invent an original cover for them.
-  3. Manual image editing and cover-scene extraction write THREE new distinct
-     files: clip_image, clip_image_last, and zero_image. Cover extraction
-     reads the frozen zero_image_last (not the already-changed clip).
+  3. Manual image editing writes a new clip_image. The previous clip_image is
+     copied to clip_image_last as a backup. zero_image is left as it is.
+     Cover-scene extraction still writes clip_image, clip_image_last, and
+     zero_image, and reads the frozen zero_image_last (not the already-changed clip).
   4. Video generation/import updates only clip image fields (typically
      clip_image_last from the last frame). It must not rewrite zero images,
      except the sanctioned clip-tail chain: after a clip scene video is saved,
@@ -41,6 +42,22 @@ ZERO_LAST_CHAIN_KEY = "zero_image_last_chain"
 ZERO_LAST_CHAIN_CLIP = "clip"
 
 # Shared picker / persisted "image" preference (图片修改 + 生场视频).
+PREVIEW_SWAP_SLOTS = (
+    "clip_image",
+    "clip_image_last",
+    "narration_image",
+    "narration_image_last",
+    "zero_image",
+    "zero_image_last",
+)
+PREVIEW_SLOT_LABELS = (
+    ("clip_image", "Clip"),
+    ("clip_image_last", "Clip Last"),
+    ("narration_image", "Frame 1"),
+    ("narration_image_last", "Frame 2"),
+    ("zero_image", "Frame 3"),
+    ("zero_image_last", "Repair"),
+)
 IMAGE_CHOICE_KEYS = ("clip_image", "clip_image_last", "zero_image", "zero_image_last")
 IMAGE_CHOICE_LABELS = (
     ("clip_image", "起始图"),
@@ -410,9 +427,9 @@ def write_edited_scene_images(scene: dict, source: str) -> dict:
 
 def write_edited_scene_images_with_backup(scene: dict, source: str) -> tuple:
     """t413u: 图片修改写回，先留备份：原来的 clip_image 另存一份当 clip_image_last（结束图），
-    改好的图写成 clip_image 和 zero_image（各自独立的新文件；冻结的 zero_image_last 不动）。
+    改好的图只写成 clip_image（新文件）。不改 zero_image，也不改 zero_image_last。
 
-    原来没有 clip_image 文件时同 ``write_edited_scene_images``（三格都写新图）。
+    原来没有 clip_image 文件时，也只写 clip_image。
     返回 (written: {slot: path}, backed_up: bool)。任何一步失败：场景字段退回原样，新文件删掉。
     """
     if not isinstance(scene, dict):
@@ -420,14 +437,14 @@ def write_edited_scene_images_with_backup(scene: dict, source: str) -> tuple:
     old = scene.get("clip_image")
     old = old if isinstance(old, str) and old and os.path.isfile(old) else ""
     if not old:
-        return write_edited_scene_images(scene, source), False
+        return write_independent_slots(scene, ("clip_image",), source), False
     if not source or not os.path.isfile(source):
         raise FileNotFoundError(f"没有可写入的源图：{source}")
     prev_last = scene.get("clip_image_last")
     had_last = "clip_image_last" in scene
     backup = write_independent_slots(scene, ("clip_image_last",), old)
     try:
-        written = write_independent_slots(scene, ("clip_image", "zero_image"), source)
+        written = write_independent_slots(scene, ("clip_image",), source)
     except Exception:
         for p in backup.values():
             safe_remove(p)
@@ -534,3 +551,88 @@ def clone_image_slots(source: dict, dest: dict) -> dict:
         else:
             dest[COVER_ORIGIN_KEY] = old_marker
         raise
+
+
+PREVIEW_FRAME_SLOTS = ("narration_image", "narration_image_last", "zero_image")
+
+
+def _preview_file(scene, slot: str) -> str:
+    path = scene.get(slot) or ""
+    if isinstance(path, str) and path and os.path.isfile(path):
+        return path
+    return ""
+
+
+def _assign_preview_paths(scene, new_paths: dict) -> None:
+    old_paths = {slot: _preview_file(scene, slot) for slot in new_paths}
+    from utility.image_hd import move_hd_marks_with_paths
+
+    move_hd_marks_with_paths(scene, old_paths, new_paths)
+    for slot, path in new_paths.items():
+        scene[slot] = path or ""
+
+
+def clear_preview_image(scene, slot: str) -> str:
+    """清除选中的 Clip Last 或 Frame 1/2/3。
+
+    Frame 清掉以后，后面的图往前补。
+    Clip Last 清掉以后，从 Frame 3、Frame 2、Frame 1 里取最后一张有图的补上，
+    它前面的图各往后挪一格。三张都空时 Clip Last 留着。
+    成功返回空字符串，否则返回中文原因。不写盘，也不删文件。
+    """
+    slot = str(slot or "")
+    if not isinstance(scene, dict):
+        return "没有当前场景。"
+    if slot in ("clip_image", "zero_image_last") or slot not in ("clip_image_last",) + PREVIEW_FRAME_SLOTS:
+        return "这一格不能清除。"
+    frames = [_preview_file(scene, name) for name in PREVIEW_FRAME_SLOTS]
+    if slot == "clip_image_last":
+        index = next((i for i in range(len(frames) - 1, -1, -1) if frames[i]), None)
+        if index is None:
+            return "Frame 1、Frame 2、Frame 3 都是空的，Clip Last 要留着。"
+        taken = frames[index]
+        shifted = [""] * len(frames)
+        for i in range(index):
+            shifted[i + 1] = frames[i]
+        new_paths = {"clip_image_last": taken}
+        new_paths.update(zip(PREVIEW_FRAME_SLOTS, shifted))
+        _assign_preview_paths(scene, new_paths)
+        return ""
+    index = PREVIEW_FRAME_SLOTS.index(slot)
+    if not frames[index]:
+        return "这一格没有图。"
+    packed = frames[:index] + frames[index + 1 :]
+    packed.append("")
+    _assign_preview_paths(scene, dict(zip(PREVIEW_FRAME_SLOTS, packed)))
+    return ""
+
+
+def swap_preview_images(scene, slot_a: str, slot_b: str) -> str:
+    """对调这一场两个预览格里的图。成功返回空字符串，否则返回中文原因。不写盘。"""
+    slot_a = str(slot_a or "")
+    slot_b = str(slot_b or "")
+    if not isinstance(scene, dict):
+        return "没有当前场景。"
+    if slot_a == slot_b:
+        return ""
+    if slot_a not in PREVIEW_SWAP_SLOTS or slot_b not in PREVIEW_SWAP_SLOTS:
+        return "这两格不能对调。"
+    if is_frozen_zero_last_write(scene, slot_a) or is_frozen_zero_last_write(scene, slot_b):
+        return "Repair 是创建时留下的封面原图，不能和别的格对调。"
+
+    def _ready(slot: str) -> str:
+        path = scene.get(slot) or ""
+        if isinstance(path, str) and path and os.path.isfile(path):
+            return path
+        return ""
+
+    path_a = _ready(slot_a)
+    path_b = _ready(slot_b)
+    if not path_a and not path_b:
+        return "这两格都没有图。"
+    scene[slot_a] = path_b
+    scene[slot_b] = path_a
+    from utility.image_hd import swap_hd_marks
+
+    swap_hd_marks(scene, slot_a, slot_b)
+    return ""

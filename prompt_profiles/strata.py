@@ -17,7 +17,8 @@ Rules:
 - English only. No Chinese characters, no quotation marks, no names in brackets.
 - Describe only visible things. Never mention words, voices, sound, music, text, letters, subtitles or captions.
 - If a note is a line someone would say, describe instead the visible feeling behind it.
-- Keep everything inside the place shown in the start picture.
+- Keep everything inside the place shown in the start picture. The background stays that picture for the whole clip.
+- The camera may move inside that same place. Do not describe a cut, a new place, a new background, or a scene change.
 - Do not start with "Throughout the clip"; that is added for you."""
 
 _SYS_M0 = _SYS_BASE + """
