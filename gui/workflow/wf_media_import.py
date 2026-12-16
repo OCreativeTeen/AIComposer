@@ -367,6 +367,17 @@ class MediaImportMixin:
             later.append(item)
         return later
 
+    def _current_scene_audio_seconds(self) -> float:
+        """这一场原来的音频有多长。没有音频就返回 0。"""
+        try:
+            scene = self.workflow.get_scene_by_index(self.current_scene_index)
+            path = get_file_path(scene, "clip_audio") if scene else ""
+            if not path or not os.path.isfile(path):
+                return 0.0
+            return float(self.workflow.ffmpeg_processor.get_duration(path) or 0.0)
+        except Exception:
+            return 0.0
+
     def _current_clip_length(self) -> float:
         """这一场现有 clip 的时长（主窗口“共 …”），没有视频就返回 0。"""
         try:
@@ -596,6 +607,14 @@ class MediaImportMixin:
                 self._apply_download_video_result(res, track, share_episode=share_episode, on_done=on_done)
             elif on_done:
                 on_done(False, "移进项目失败")
+            return
+        if (pick.get("radio") or "").strip() == "replace_speed" and not audio:
+            self._video_simple_replacement_async(
+                scene, mp4, wav, "replace_speed", track,
+                track_status="ORIG",
+                share_episode=share_episode,
+                on_done=on_done,
+            )
             return
         refresh_scene_media(scene, track, ".mp4", mp4)
         if wav and os.path.isfile(wav):
@@ -862,6 +881,7 @@ class MediaImportMixin:
             show_fades=False,
             volume_range=(0.1, 2.0, 0.1),
             on_file_deleted=self._forget_deleted_media,
+            scene_audio_seconds=self._current_scene_audio_seconds,
         )
         if not pick:
             return
@@ -991,6 +1011,7 @@ class MediaImportMixin:
             audio_sources=self._audio_source_specs(),
             audio_edit=True,
             later_scene_lengths=self._later_scene_lengths(),
+            scene_audio_seconds=self._current_scene_audio_seconds,
             on_file_deleted=self._forget_deleted_media,
         )
         if not isinstance(pick, dict):

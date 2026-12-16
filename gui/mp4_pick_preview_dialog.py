@@ -451,6 +451,7 @@ def ask_mp4_pick_with_trim_preview(
     show_fades: bool = True,
     volume_range: Optional[Tuple[float, float, float]] = None,
     on_file_deleted: Optional[Callable[[str], None]] = None,
+    scene_audio_seconds: Optional[Callable[[], float]] = None,
 ) -> Union[dict, Tuple[str, str, str], Tuple[str, str, str, str], None]:
     """
   左侧文件列表 + 右侧裁剪/变速预览。
@@ -1746,7 +1747,35 @@ def ask_mp4_pick_with_trim_preview(
         dlg.wait_window(top)
         return choice["value"]
 
-    def _on_confirm(action: str | None = None) -> None:
+    def _stretch_scene_audio() -> None:
+        """留下选中的这段画面，把这一场原来的音频整段配上去，画面撑到和音频一样长。"""
+        c = clip[0]
+        if c is None:
+            messagebox.showwarning("撑长配原声", "先选一段视频。", parent=dlg)
+            return
+        secs = 0.0
+        if callable(scene_audio_seconds):
+            try:
+                secs = float(scene_audio_seconds() or 0.0)
+            except Exception:  # noqa: BLE001
+                secs = 0.0
+        if secs <= 0.05:
+            messagebox.showwarning(
+                "撑长配原声", "这一场还没有原来的音频，没法把画面撑到它上面。", parent=dlg,
+            )
+            return
+        c.speed = 1.0
+        if radio_holder[0]:
+            radio_var.set("replace_speed")
+        _apply_ui()
+        action = None
+        for value, _label in (confirm_holder[0] or []):
+            if value == "replace":
+                action = "replace"
+                break
+        _on_confirm(action, stretch_scene_audio=True)
+
+    def _on_confirm(action: str | None = None, stretch_scene_audio: bool = False) -> None:
         _save_trim()
         vol = snap_volume(volume_var.get())
         c = clip[0]
@@ -1760,6 +1789,15 @@ def ask_mp4_pick_with_trim_preview(
         if c is not None and (ac is None or audio_edit) and c.end <= c.start + (1.0 / c.fps):
             messagebox.showerror("区间无效", "结束时间必须大于开始时间。", parent=dlg)
             return
+        audio_secs = 0.0
+        if stretch_scene_audio and c is not None:
+            ac = None
+            c.speed = 1.0
+            if callable(scene_audio_seconds):
+                try:
+                    audio_secs = float(scene_audio_seconds() or 0.0)
+                except Exception:  # noqa: BLE001
+                    audio_secs = 0.0
         vol_line = "音量是 1 倍，不改大小。" if abs(vol - 1.0) < 0.001 else f"音量调到 {vol:.1f} 倍。"
         dest_name = {
             "clip": "Clip",
@@ -1863,8 +1901,14 @@ def ask_mp4_pick_with_trim_preview(
                     f"做法：只把这段音频原样拷进项目，文件名是原来的名字加上 -1、-2。不裁剪，不改音量，不替换画面。"
                 )
         else:
-            sound_mode = radio_var.get() if radio_holder[0] else ""
-            if sound_mode == "overlay":
+            sound_mode = "replace_speed" if stretch_scene_audio else (radio_var.get() if radio_holder[0] else "")
+            if stretch_scene_audio:
+                heard = f"（大约 {_fmt_time(audio_secs)}）" if audio_secs > 0.05 else ""
+                how = (
+                    f"做法：留下你选的这段画面，把这一场原来的音频整段配上去{heard}。"
+                    "画面按这段音频撑长或缩短，声音用原来的，不留视频里的声音。"
+                )
+            elif sound_mode == "overlay":
                 how = (
                     f"做法：把这段视频的声音按 {int(mix_level_var.get())}% 混进 {dest_name} 现有的声音（现有的保持 100%）。"
                     f"画面换成这段视频，从头按原速播放；比现有的长就裁掉多出来的，"
@@ -1986,7 +2030,7 @@ def ask_mp4_pick_with_trim_preview(
                 "mp4": picked[1],
                 "wav": picked[2],
                 "action": action,
-                "radio": radio_var.get() if radio_holder[0] else "",
+                "radio": "replace_speed" if stretch_scene_audio else (radio_var.get() if radio_holder[0] else ""),
                 "mix_volume": max(10, min(100, int(mix_level_var.get()))) / 100.0,
                 "source": source_var.get() if sources else "",
                 "dest": dest_var.get() if dest_options else "",
@@ -2302,6 +2346,10 @@ def ask_mp4_pick_with_trim_preview(
             btn = ttk.Button(btn_host, text="确定", command=lambda: _on_confirm())
             btn.pack(side=tk.RIGHT)
             confirm_anchor[0] = btn
+        if scene_audio_seconds is not None:
+            ttk.Button(btn_host, text="撑长配原声", command=_stretch_scene_audio).pack(
+                side=tk.RIGHT, padx=(0, 6)
+            )
 
     def _list_index(names, spec, preselect=None) -> int:
         if preselect:

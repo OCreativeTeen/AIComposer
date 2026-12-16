@@ -512,7 +512,9 @@ def open_video_prompt_dialog(
             base = (
                 "表演故事 · 连接：用这一场已有的首帧、Frame、尾帧。"
                 "有几张图就分成少一张的段，这一场的音频等分。"
-                "相邻两张图各交给 MiniMax 生成一段（带人物肖像）。"
+                "相邻两张图各交给 MiniMax 生成一段（带人物肖像）。一台机器一次只提交一段。"
+                "两台都已经在做的时候不再提交下一段，等有一台做完再交。"
+                "先做完的先记在表上。"
                 "Strata 先从讲话里提炼故事，再按段数切成连续的小段，每一段只演自己那一小段。"
                 "小段连起来是这一场完整的故事。场景不拆开。拼成一条。"
                 "拼的时候丢掉生成的声音。导入时画面伸缩到和这一场音频一样长，再灌回原来的声音。"
@@ -608,7 +610,7 @@ def open_video_prompt_dialog(
             fn()
 
     def _start_link_one(prompt, images, extra, scene) -> None:
-        """单场提交：不关窗口，按图一段一段生成，拼好后自动导入。"""
+        """单场提交：按图一段一段生成，拼好后自动导入。导入成功就关掉这个窗口。"""
         import threading
 
         hint.config(text="表演故事 · 连接：按图一段一段生成…", foreground="#1f5fbf")
@@ -630,19 +632,47 @@ def open_video_prompt_dialog(
                 _post_link(ui)
 
             try:
-                # t500u: 单场也要先挑好一台（tela 双机只在两台 tela 里挑、ComfyUI 双机只在两台 ComfyUI 里挑），
-                #   这一场所有段都留在这台。以前这里传空 key，生成时按「ComfyUI 双机」挑，选 tela 时会报两台 ComfyUI 都连不上。
+                # 单场的每一段进一张表。连得上的机器一起领，谁先做完谁领下一段。
+                # 段都齐了才按表的顺序拼，再导入。tela 只查 tela，不再误查 ComfyUI。
+                from utility import minimax_dual as _mmd_link
+                from utility.story_link import LinkTable, link_parts, start_link_workers
+
                 _bk = str(extra.get("video_backend") or "")
-                _key = str(extra.get("minimax_server") or "")
-                import config as _cfg_link
+                _keys = _mmd_link.dual_servers(_bk)
+                _loads = _mmd_link.probe_servers(_keys)
+                _up = [k for k in _keys if _loads.get(k) is not None]
+                if not _up:
+                    _kind = "tela" if __import__("config").is_tela(_bk) else "ComfyUI"
+                    raise RuntimeError(f"表演故事 · 连接：两台 {_kind} 都连不上")
+                st("表演故事 · 连接：用 " + "、".join(_mmd_link.server_label(k) for k in _up))
+                _table = LinkTable()
+                _box = {}
+                _ev = __import__("threading").Event()
 
-                if not _key and _cfg_link.is_minimax(_bk):
-                    from utility import minimax_dual as _mmd_link
+                def _on_scene(_scene, path, error) -> None:
+                    _box["path"] = path
+                    _box["error"] = error
+                    _ev.set()
 
-                    _key = _mmd_link.pick_single_server(_bk, st)
-                path = _story_link_video(prompt, images, extra, _key, st)
+                def _gen(p, imgs, ex, server, status) -> str:
+                    return episode["generate"](p, imgs, ex, server, status)
+
+                _crew = start_link_workers(_table, _up, _gen, _on_scene, st)
+                _table.add_scene(0, "这一场", scene, link_parts(prompt, images, extra))
+                st(_table.text())
+                _table.close()
+                _crew.join()
+                if not _ev.wait(5):
+                    raise RuntimeError("这一场没有交回结果")
+                if _box.get("error") or not _box.get("path"):
+                    raise RuntimeError(_box.get("error") or "没有拼上")
+                path = _box["path"]
             except Exception as exc:  # noqa: BLE001
                 def _err(exc=exc) -> None:
+                    try:
+                        go.state(["!disabled"])
+                    except tk.TclError:
+                        pass
                     messagebox.showerror("表演故事 · 连接", str(exc), parent=dlg if _dlg_ok() else parent)
                 _post_link(_err)
                 return
@@ -660,13 +690,23 @@ def open_video_prompt_dialog(
                 def done(ok, why="") -> None:
                     if ok:
                         print("🎬 表演故事 · 连接已导入")
+                        messagebox.showinfo(
+                            "表演故事 · 连接",
+                            "这一场已导入。画面已对齐原来的音频，声音是原来的。",
+                            parent=parent,
+                        )
                         try:
-                            hint.config(text="已导入。画面已对齐这一场的音频，声音是原来的。")
+                            dlg.destroy()
                         except tk.TclError:
                             pass
-                    else:
-                        messagebox.showerror(
-                            "表演故事 · 连接", f"视频生成了，导入失败：{why}\n{path}", parent=parent)
+                        return
+                    try:
+                        go.state(["!disabled"])
+                    except tk.TclError:
+                        pass
+                    messagebox.showerror(
+                        "表演故事 · 连接", f"视频生成了，导入失败：{why}\n{path}",
+                        parent=dlg if _dlg_ok() else parent)
 
                 try:
                     importer(scene, path, lambda ok, why="": _post_link(lambda: done(ok, why)))
@@ -2157,8 +2197,12 @@ def open_video_prompt_dialog(
                 f"将用以上选项生成勾选了批处理的原场，共 {_do_n} 场"
                 + (f"（{skipped_mark} 场没勾选，跳过）。" if skipped_mark else "。")
                 + (f" 已拆开的 {_folded} 节跟在原来那一场后面，不单独排队。" if _folded else "")
-                + ((" MiniMax 双机（" + ("tela" if _cfg_prefs.is_tela(backend) else "ComfyUI")
-                      + "，I12700 + asus-ai）：按原场轮流，一台做这一场，另一台同时做下一场。") if _dual
+                + ((" 表演故事 · 连接：一段提交给一台机器。两台都启动了就停，等有一台做完再提交下一段，"
+                     "也不提前去准备后面的场。先做完的段先记在表上。"
+                     "这一场的段都齐了才按表的顺序接上并导入，不等别的场。"
+                     "没做完的场不导入，已经导入的留着。") if _kind_note == "story_link" and _dual
+                   else (" MiniMax 双机（" + ("tela" if _cfg_prefs.is_tela(backend) else "ComfyUI")
+                         + "，I12700 + asus-ai）：按原场轮流，一台做这一场，另一台同时做下一场。") if _dual
                    else " 一场做完、下载好再提交下一场。")
                 + ((" 表演故事分节：这一原场拆出的几节占住同一台，一节做完，末帧增强后当下一节的首帧，"
                     "再做下一节。这台做完才去记录表里的下一场原场。") if _kind_note == "story_chain" and _dual else "")
@@ -2952,6 +2996,241 @@ def open_video_prompt_dialog(
             _th.Thread(target=lambda: post(lambda l=_mmd.probe_servers(_servers): start(l)), daemon=True).start()
             pump()
 
+        def _run_story_link_episode() -> None:
+            """全集的连接：一张表。一台机器一次只领一段。两台都在做就停，等有一台做完再提交下一段。
+
+            后面的场也不提前做提示词。一场的段都齐了就导入这一场，不等其余场。
+            """
+            import threading
+            import time as _time_wait
+
+            from utility import minimax_dual as _mmd_link
+            from utility.story_link import LinkTable, link_parts, start_link_workers
+
+            def st(msg) -> None:
+                print("🎬 " + str(msg))
+
+                def ui() -> None:
+                    try:
+                        pvar.set(str(msg)[:800])
+                    except tk.TclError:
+                        pass
+
+                try:
+                    dlg.after(0, ui)
+                except tk.TclError:
+                    pass
+
+            def prep() -> None:
+                try:
+                    keys = _mmd_link.dual_servers(backend)
+                    loads = _mmd_link.probe_servers(keys)
+                except Exception as exc:  # noqa: BLE001
+                    dlg.after(0, lambda: finish(f"表演故事 · 连接：{exc}", False))
+                    return
+                up = [k for k in keys if loads.get(k) is not None]
+                if not up:
+                    kind = "tela" if _cfg_prefs.is_tela(backend) else "ComfyUI"
+                    dlg.after(0, lambda: finish(f"表演故事 · 连接：{kind} 的机器都连不上，没有提交。", False))
+                    return
+                st("表演故事 · 连接：用 " + "、".join(_mmd_link.server_label(k) for k in up))
+                table = LinkTable()
+                labels = {}
+                gate = {"n": 0, "closed": False}
+                lock = threading.Lock()
+                imp_q = []
+                imp_busy = {"v": False}
+                notes = []
+
+                def maybe_finish() -> None:
+                    with lock:
+                        if gate["n"] or not gate["closed"]:
+                            return
+                    ok_n = state["ok"]
+                    body = "\n".join(notes)
+                    finish(
+                        f"表演故事 · 连接：{ok_n} 场已导入。"
+                        + ("没做完的场没有导入，已经导入的留着。" if ok_n != len(notes) or not notes else "")
+                        + (("\n" + body) if body else ""),
+                        bool(notes) and ok_n == len(notes),
+                    )
+
+                def pump() -> None:
+                    if imp_busy["v"] or not imp_q:
+                        return
+                    imp_busy["v"] = True
+                    scene, path, label = imp_q.pop(0)
+                    try:
+                        pvar.set(f"{label}：段都齐了，正在导入并配上原来的音频…")
+                    except tk.TclError:
+                        pass
+
+                    def imported(ok, why="") -> None:
+                        if ok:
+                            state["ok"] += 1
+                            state["files"].append(path)
+                            notes.append(f"{label}：已导入")
+                            done = episode.get("mark_done") if isinstance(episode, dict) else None
+                            if callable(done):
+                                try:
+                                    done(scene)
+                                except Exception as exc:  # noqa: BLE001
+                                    print(f"⚠️ 批处理勾选没有取消：{exc}")
+                        else:
+                            notes.append(f"{label}：导入失败（{why}）")
+                            print(f"⚠️ {label}：视频拼好了，导入失败：{why}")
+                        imp_busy["v"] = False
+                        with lock:
+                            gate["n"] -= 1
+                        pump()
+                        maybe_finish()
+
+                    try:
+                        episode["import"](scene, path, lambda ok, why="": dlg.after(0, lambda: imported(ok, why)))
+                    except Exception as exc:  # noqa: BLE001
+                        imported(False, str(exc))
+
+                def on_scene(scene, path, error) -> None:
+                    with lock:
+                        gate["n"] += 1
+
+                    def ui() -> None:
+                        label = labels.get(id(scene), "这一场")
+                        if error or not path:
+                            notes.append(f"{label}：没有导入（{error or '没有拼上'}）")
+                            st(f"{label}：没有导入。{error or '没有拼上'}")
+                            with lock:
+                                gate["n"] -= 1
+                            maybe_finish()
+                            return
+                        imp_q.append((scene, path, label))
+                        pump()
+
+                    try:
+                        dlg.after(0, ui)
+                    except tk.TclError:
+                        with lock:
+                            gate["n"] -= 1
+
+                def generate(p, imgs, ex, server, status):
+                    return episode["generate"](p, imgs, ex, server, status)
+
+                crew = start_link_workers(table, up, generate, on_scene, st)
+                pending = []
+                owner = None
+                cursor = 0
+                machine_n = len(up)
+
+                def _stop() -> bool:
+                    return bool(state["stop"])
+
+                def _hold(msg: str) -> bool:
+                    if table.inflight() >= machine_n:
+                        st(msg)
+                    return table.wait_free(machine_n, _stop)
+
+                while True:
+                    if _stop():
+                        st("已停止：还没提交的段不再交。已经在做的段会做完。")
+                        break
+                    if owner is not None and owner.get("failed"):
+                        pending.clear()
+                        owner = None
+                        continue
+                    if not pending:
+                        if owner is not None:
+                            table.seal_scene(owner)
+                            owner = None
+                        while cursor < len(todo) and not is_marked(todo[cursor]):
+                            st(f"第{k_no + cursor}场：没有勾选，跳过")
+                            cursor += 1
+                        if cursor >= len(todo):
+                            break
+                        if not _hold("两台都在生成，等一台做完再准备下一场、提交下一段。"):
+                            st("已停止：还没提交的段不再交。已经在做的段会做完。")
+                            break
+                        i = cursor
+                        sc = todo[i]
+                        cursor += 1
+                        label = f"第{k_no + i}场"
+                        try:
+                            episode["select"](sc)
+                        except Exception as exc:  # noqa: BLE001
+                            st(f"{label}：切换场景失败（{exc}），这一场跳过")
+                            continue
+                        # Strata 精简是后台做的，on_go 先返回。必须等这一场的 deliver 写进自己的盒子。
+                        # 盒子要绑在参数上：迟到的结果如果去写循环里的同一个名字，会写进下一场，隔一场就丢一场。
+                        caught = {}
+
+                        def deliver(final_prompt, images, extra, _box=caught, _sc=sc, _label=label, _i=i) -> None:
+                            try:
+                                _box["parts"] = link_parts(final_prompt, images, extra)
+                            except Exception as exc:  # noqa: BLE001
+                                _box["err"] = str(exc)
+                                return
+                            labels[id(_sc)] = _label
+                            _box["label"] = _label
+                            _box["scene"] = _sc
+                            _box["i"] = _i
+                            _box["ok"] = True
+
+                        _episode_state["started"] = False
+                        try:
+                            on_go(backend, "", deliver=deliver, quiet=True)
+                        except Exception as exc:  # noqa: BLE001
+                            st(f"{label}：提示词出错（{exc}），这一场跳过")
+                            continue
+                        if _episode_state.get("started") and not caught.get("ok") and not caught.get("err"):
+                            st(f"{label}：等 Strata 把这一场的提示词做完，再提交。")
+                            _deadline = _time_wait.time() + 300
+                            while not caught.get("ok") and not caught.get("err"):
+                                if _stop() or _time_wait.time() > _deadline:
+                                    break
+                                _time_wait.sleep(0.05)
+                        parts = caught.get("parts") or []
+                        if not caught.get("ok") or not parts:
+                            st(f"{label}：{caught.get('err') or '提示词没有做出来'}，这一场跳过")
+                            continue
+                        owner = table.open_scene(caught["i"], caught["label"], caught["scene"])
+                        pending = list(parts)
+                        st(f"{caught['label']}：共 {len(pending)} 段。一次只交给空着的机器，两台都在做就等。")
+                    if owner is not None and owner.get("failed"):
+                        pending.clear()
+                        owner = None
+                        continue
+                    if not _hold("两台都在生成，等一台做完再提交下一段。"):
+                        st("已停止：还没提交的段不再交。已经在做的段会做完。")
+                        break
+                    if owner is None or owner.get("failed"):
+                        pending.clear()
+                        owner = None
+                        continue
+                    part = pending.pop(0)
+                    if table.push_hop(owner, part):
+                        st(f"{owner['label']} 第{part['index']}段已提交。两台都占着时不再交下一段。")
+                        st(table.text())
+                if owner is not None and not pending and not owner.get("failed"):
+                    table.seal_scene(owner)
+                table.close()
+                crew.join()
+
+                def closed() -> None:
+                    with lock:
+                        gate["closed"] = True
+                    maybe_finish()
+
+                try:
+                    dlg.after(0, closed)
+                except tk.TclError:
+                    closed()
+
+            threading.Thread(target=prep, daemon=True).start()
+
+        _link_episode = _dual and config_prompt.normalize_video_kind(
+            selected(video_kind_var), selected(audio_mode_var)) == "story_link"
+        if _link_episode:
+            _run_story_link_episode()
+            return
         if _dual:
             run_dual()
             return

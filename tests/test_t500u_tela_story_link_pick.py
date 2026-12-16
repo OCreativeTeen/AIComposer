@@ -91,14 +91,15 @@ class PickDualServerTest(unittest.TestCase):
 
 
 class StoryLinkSourceTest(unittest.TestCase):
-    def test_start_link_one_pins_a_server(self):
+    def test_start_link_one_uses_the_table_and_closes(self):
         src = (ROOT / "gui" / "video_prompt_dialog.py").read_text(encoding="utf-8")
         a = src.index("def _start_link_one")
         b = src.index("def _dlg_ok", a)
         body = src[a:b]
-        self.assertIn("pick_single_server(_bk, st)", body)
-        self.assertNotIn('_story_link_video(prompt, images, extra, "", st)', body)
-        self.assertIn("_story_link_video(prompt, images, extra, _key, st)", body)
+        self.assertIn("start_link_workers", body)
+        self.assertIn("LinkTable", body)
+        self.assertNotIn("pick_single_server", body)
+        self.assertIn("dlg.destroy()", body)
 
 
 if __name__ == "__main__":
