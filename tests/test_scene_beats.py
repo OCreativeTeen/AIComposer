@@ -1,4 +1,4 @@
-"""找帧：讲话 → 落脚点和三个发展点，再写成四张图的提示词。"""
+"""找帧：讲话收成三节故事，再画尾帧、Frame 1、Frame 2。"""
 from __future__ import annotations
 
 import os
@@ -11,46 +11,62 @@ if ROOT not in sys.path:
 
 from utility.scene_beats import (  # noqa: E402
     DEVELOP_PERFORM,
+    START_CLIP,
     START_FRAME1,
-    START_FRAME2,
     START_LAST,
     beat_image_prompt,
     beat_kept_slots,
     beat_ref_roles,
+    beat_steps_for,
+    best_start,
     beat_steps_from,
-    beat_system,
-    beat_user,
     episode_start,
-    parse_scene_beats,
+    format_marked_story,
+    frame_moments,
+    frame_story_prompts,
+    frame_story_three_prompts,
+    sections_from_speech,
+    split_speech_into_three,
+    parse_marked_story,
 )
 
 
 class SceneBeatsTest(unittest.TestCase):
-    def test_parse_four_beats(self):
-        raw = (
-            '{"landing": "The two stay seated as the room goes quiet.", '
-            '"turn1": "He leans in.", "turn2": "She looks away.", "turn3": "They both look out."}'
-        )
-        beats = parse_scene_beats(raw)
-        self.assertEqual(list(beats), ["landing", "turn1", "turn2", "turn3"])
-        self.assertIn("quiet", beats["landing"])
-
-    def test_parse_rejects_a_missing_turn(self):
-        with self.assertRaises(ValueError):
-            parse_scene_beats('{"landing": "End.", "turn1": "Mid.", "turn2": "Later."}')
+    def test_story_is_marked_into_three_sections(self):
+        system, user = frame_story_prompts("<1> 洪水来了。 <2> 我们得走。", "speak")
+        self.assertIn("洪水来了", user)
+        self.assertIn("one, two, or three", system)
+        self.assertIn("only when the speech cannot be split", system)
+        self.assertIn("Do not mention a speaker", system)
+        self.assertIn("说话者指出", system)
+        self.assertIn("Do not invent a story", system)
+        self.assertIn("<1>", system)
+        perform, _user = frame_story_prompts("洪水来了", DEVELOP_PERFORM)
+        self.assertIn("Do not mention a speaker", perform)
+        self.assertNotIn("its own picture", perform)
+        two = format_marked_story(["体力劳动被认为最容易被替代。", "办公室里的人被认为绝对安全。"])
+        self.assertEqual(parse_marked_story(two), [
+            "体力劳动被认为最容易被替代。",
+            "办公室里的人被认为绝对安全。",
+        ])
+        self.assertNotIn("turn2", frame_moments(parse_marked_story(two)))
+        marked = format_marked_story(["The water rises.", "They climb.", "They reach the roof."])
+        self.assertTrue(marked.startswith("1. The water rises."))
+        self.assertIn("\n2. They climb.", marked)
+        self.assertIn("\n3. They reach the roof.", marked)
+        self.assertEqual(parse_marked_story(marked)[0], "The water rises.")
+        self.assertEqual(parse_marked_story(marked)[2], "They reach the roof.")
+        self.assertEqual(parse_marked_story("The water rises."), [])
+        grouped = "【第一节】 <1> 原话一 <2> 原话二\n【第二节】 <1> 原话三\n【第三节】 <1> 原话四"
+        self.assertEqual(parse_marked_story(grouped), [])
+        moments = frame_moments(parse_marked_story(marked))
+        self.assertIn("They reach the roof.", moments["landing"])
+        self.assertIn("The water rises.", moments["turn1"])
+        self.assertNotIn("They climb.", moments["turn1"])
+        self.assertIn("They climb.", moments["turn2"])
+        self.assertIn("The water rises.", moments["turn2"])
 
     def test_speak_stays_and_perform_may_cut(self):
-        user = beat_user("<1> 洪水来了。 <2> 我们得走。")
-        self.assertIn("洪水来了", user)
-        speak = beat_system("speak")
-        self.assertIn("No scene change", speak)
-        self.assertIn("interview", speak)
-        perform = beat_system(DEVELOP_PERFORM)
-        self.assertIn("actors", perform)
-        self.assertIn("scene change", perform)
-        self.assertIn("cross into the story", perform)
-        self.assertIn("outdoors stays outdoors", perform)
-        self.assertIn("Do not write them sitting in a room", perform)
         last = beat_image_prompt("landing", "The water is at the window.", two_frames=False, develop="speak")
         self.assertIn("same place", last)
         self.assertIn("talking", last)
@@ -65,12 +81,12 @@ class SceneBeatsTest(unittest.TestCase):
         self.assertIn("Do not copy Image 1's room", acted)
         self.assertIn("crossed into the story", acted)
         self.assertIn("not in the room of Image 1", acted)
-        zero = beat_image_prompt("turn3", "The tower leans.", two_frames=True, develop="speak", camera="wide")
-        self.assertIn("latest", zero)
-        self.assertIn("wide view", zero)
-        self.assertIn("Do not cut", zero)
-        self.assertIn("Do not replace a protagonist", zero)
-        self.assertNotIn("portrait of", zero)
+        wide = beat_image_prompt("turn2", "The tower leans.", two_frames=True, develop="speak", camera="wide")
+        self.assertIn("middle", wide)
+        self.assertIn("wide view", wide)
+        self.assertIn("Do not cut", wide)
+        self.assertIn("Do not replace a protagonist", wide)
+        self.assertNotIn("portrait of", wide)
 
     def test_portraits_confirm_or_replace_and_keep_clothes(self):
         landing = beat_image_prompt(
@@ -96,7 +112,6 @@ class SceneBeatsTest(unittest.TestCase):
         self.assertEqual(beat_ref_roles("landing"), ["start"])
         self.assertEqual(beat_ref_roles("turn1"), ["start", "landing"])
         self.assertEqual(beat_ref_roles("turn2"), ["start", "frame1", "landing"])
-        self.assertEqual(beat_ref_roles("turn3"), ["start", "frame1", "frame2", "landing"])
         first = beat_image_prompt(
             "turn1", "He leans in.", develop="speak", refs=beat_ref_roles("turn1"),
         )
@@ -110,13 +125,12 @@ class SceneBeatsTest(unittest.TestCase):
         self.assertIn("Image 3 is where this scene lands", middle)
         self.assertIn("middle step", middle)
         last = beat_image_prompt(
-            "turn3", "The tower leans.", develop="speak", refs=beat_ref_roles("turn3"),
-            portraits=[{"label": "林芳", "image_no": 5}],
+            "turn2", "The tower leans.", develop="speak", refs=beat_ref_roles("turn2"),
+            portraits=[{"label": "林芳", "image_no": 4}],
         )
-        self.assertIn("Image 3 is the middle step", last)
-        self.assertIn("Image 4 is where this scene lands", last)
-        self.assertIn("closest to the landing", last)
-        self.assertIn("Image 5 is the portrait of 林芳", last)
+        self.assertIn("Image 2 is the first step", last)
+        self.assertIn("Image 3 is where this scene lands", last)
+        self.assertIn("Image 4 is the portrait of 林芳", last)
         wide = beat_image_prompt(
             "landing", "They stay.", develop="speak",
             aspect="OUTPUT FORMAT: 16:9 landscape (1920x1080). The output image MUST be 16:9 landscape (wider than tall).",
@@ -125,18 +139,70 @@ class SceneBeatsTest(unittest.TestCase):
         self.assertIn("MUST be 16:9", wide)
 
     def test_start_keeps_earlier_frames_and_episode_stops_at_the_landing(self):
-        self.assertEqual([step[0] for step in beat_steps_from("clip")], ["landing", "turn1", "turn2", "turn3"])
-        self.assertEqual([step[0] for step in beat_steps_from(START_LAST)], ["turn1", "turn2", "turn3"])
-        self.assertEqual([step[0] for step in beat_steps_from(START_FRAME1)], ["turn2", "turn3"])
-        self.assertEqual([step[2] for step in beat_steps_from(START_FRAME2)], ["Frame 3"])
+        self.assertEqual([step[0] for step in beat_steps_from("clip")], ["landing", "turn1", "turn2"])
+        self.assertEqual([step[0] for step in beat_steps_from(START_LAST)], ["turn1", "turn2"])
+        self.assertEqual([step[2] for step in beat_steps_from(START_FRAME1)], ["Frame 2"])
         self.assertEqual(beat_kept_slots("clip"), ())
         self.assertEqual(beat_kept_slots(START_LAST)[0][1], "clip_image_last")
-        kept = [item[1] for item in beat_kept_slots(START_FRAME2)]
-        self.assertEqual(kept, ["clip_image_last", "narration_image", "narration_image_last"])
-        self.assertEqual(episode_start(START_FRAME1), START_LAST)
-        self.assertEqual(episode_start(START_FRAME2), START_LAST)
+        kept = [item[1] for item in beat_kept_slots(START_FRAME1)]
+        self.assertEqual(kept, ["clip_image_last", "narration_image"])
+        self.assertEqual(episode_start(START_FRAME1), START_FRAME1)
+        self.assertEqual(episode_start("frame2"), "clip")
         self.assertEqual(episode_start("clip"), "clip")
         self.assertEqual(episode_start(START_LAST), START_LAST)
+        self.assertEqual(best_start(START_CLIP, 1), START_CLIP)
+        self.assertEqual(best_start(START_LAST, 1), START_CLIP)
+        self.assertEqual(best_start(START_LAST, 2), START_LAST)
+        self.assertEqual(best_start(START_FRAME1, 3), START_FRAME1)
+        self.assertEqual(best_start(START_FRAME1, 2), START_LAST)
+        self.assertEqual(best_start(START_FRAME1, 1), START_CLIP)
+        self.assertEqual([step[2] for step in beat_steps_for(best_start(START_LAST, 1), 1)], ["Clip Last"])
+        self.assertEqual([step[2] for step in beat_steps_for(best_start(START_FRAME1, 2), 2)], ["Frame 1"])
+        self.assertEqual([step[2] for step in beat_steps_for(best_start(START_FRAME1, 3), 3)], ["Frame 2"])
+        from utility.scene_beats import start_choices
+        self.assertEqual([key for key, _label in start_choices(1)], ["clip"])
+        self.assertIn("尾帧", start_choices(1)[0][1])
+        self.assertEqual([key for key, _label in start_choices(2)], ["clip", "last"])
+        self.assertEqual([key for key, _label in start_choices(3)], ["clip", "last", "frame1"])
+        self.assertEqual([step[2] for step in beat_steps_for("clip", 1)], ["Clip Last"])
+        self.assertEqual([step[2] for step in beat_steps_for("clip", 2)], ["Clip Last", "Frame 1"])
+        self.assertEqual([step[2] for step in beat_steps_for("clip", 3)], ["Clip Last", "Frame 1", "Frame 2"])
+        self.assertEqual(beat_steps_for(START_FRAME1, 2), ())
+        one = format_marked_story(["这几年对 AI 的预测错了。"])
+        self.assertEqual(parse_marked_story(one), ["这几年对 AI 的预测错了。"])
+
+    def test_a_speech_that_will_not_split_becomes_three_sections(self):
+        system, _user = frame_story_three_prompts("<1> 甲。 <2> 乙。", DEVELOP_PERFORM)
+        self.assertIn("exactly three", system)
+        self.assertIn("one complete meaning", system)
+        speech = "<1> 越盘算越无力。 <2> 加勒没有低头去量自己的存量。 <1> 他仰望更高的源头，走进泥泞。 <2> 踏进泥泞的人反而越走越有力量。"
+        calls = []
+
+        def ask(system, user):
+            calls.append(system[:24])
+            return "没有编号"
+
+        parts = sections_from_speech(speech, DEVELOP_PERFORM, ask)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(parts), 3)
+        self.assertNotIn("<", " ".join(parts))
+        cut = split_speech_into_three(speech)
+        self.assertEqual(len(cut), 3)
+        self.assertNotIn("<1>", " ".join(cut))
+
+        def once(system, user):
+            return "1. 只有这一句说得清。"
+
+        self.assertEqual(sections_from_speech(speech, DEVELOP_PERFORM, once), ["只有这一句说得清。"])
+
+        def second_is_one(system, user):
+            if "one complete meaning" in system:
+                return "1. 整段是一个意思。"
+            return "没有编号"
+
+        self.assertEqual(sections_from_speech(speech, DEVELOP_PERFORM, second_is_one), ["整段是一个意思。"])
+        whole = sections_from_speech("越盘算越无力。", DEVELOP_PERFORM, ask)
+        self.assertEqual(whole, ["越盘算越无力。"])
 
     def test_portrait_images_follow_the_scene_stills(self):
         from gui.workflow.wf_prompt_flows import PromptFlowsMixin

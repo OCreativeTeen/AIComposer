@@ -121,7 +121,8 @@ def validate_h3(prompt: str, ctx, *, allow_raw=(), fyi_text: str = "", visual_te
 
         content = body.replace(visual_text, " ") if visual_text else body
         for fixed in (_b.no_new_people(), _b.one_base_shot(), _b.art_style_lock(ctx.style), _b.objects_lock(),
-                      _b.faithful(), _b.STORY_THROUGH_SCENE):
+                      _b.faithful(), _b.STORY_THROUGH_SCENE, _b.no_new_characters(),
+                       _b.camera(ctx.camera)):  # t283: 新加的锁定句也不算内容
             content = content.replace(fixed, " ")
         w = being_word(content, " ".join(allow_raw))
         if w:

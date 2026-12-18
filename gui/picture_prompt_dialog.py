@@ -215,7 +215,7 @@ PICTURE_EDIT_MODES = (
     ("modify", "修改图片",
      "套用项目画风，可保持原图内容，或按场景人物和肖像调整。"),
     ("beats", "找帧",
-     "用起始图和讲话动作：先生成这一场的落脚点（Clip Last），再生成三个发展点（Frame 1、Frame 2、Frame 3）。"),
+     "先把讲话收成三节故事，写进故事栏。再生成落脚点（Clip Last）、Frame 1、Frame 2。"),
     ("cover", "从封面提取",
      "把现在的图当封面，从里面取出这一场的画面。不加字，不改画风。"),
     ("upscale", "提高分辨率",
@@ -249,6 +249,14 @@ def ask_picture_edit_mode(parent, anchor=None, *, initial: str = "modify", step_
         rb = ttk.Radiobutton(frm, text=title, value=key, variable=var)
         rb.pack(anchor=tk.W, pady=(6, 0))
         note = desc if not (key == "cover" and step_no <= 0) else "这一场没有步骤号（第 N 步），用不了。"
+        if key == "upscale":
+            from utility.comfy_image_health import seedvr2_ready
+
+            if not seedvr2_ready():
+                note = "启动自检时 SeedVR2 不可用，提高分辨率先不做。"
+                rb.state(["disabled"])
+                if var.get() == "upscale":
+                    var.set("modify")
         ttk.Label(frm, text=note, foreground="#666", wraplength=520, justify=tk.LEFT).pack(anchor=tk.W, padx=(22, 0))
         if key == "cover" and step_no <= 0:
             rb.state(["disabled"])
@@ -295,6 +303,7 @@ def open_picture_prompt_dialog(
     mode=None,
     run_beats=None,
     get_selected_slot=None,
+    save_story=None,
 ) -> None:
     """选内容模式并套用项目画风。全集提交使用每场自己的图片和演员。"""
     step_no = 0
@@ -313,7 +322,7 @@ def open_picture_prompt_dialog(
     if mode == "beats":
         open_beat_frames_dialog(
             parent, anchor, get_scene=get_scene, batch_scenes=batch_scenes, run_beats=run_beats,
-            get_style=get_style, actor_avatar_dir=actor_avatar_dir,
+            get_style=get_style, actor_avatar_dir=actor_avatar_dir, save_story=save_story,
         )
         return
     dlg = tk.Toplevel(parent)
@@ -997,6 +1006,9 @@ def open_picture_prompt_dialog(
         _submit_scope["v"] = "episode" if scope == "episode" else "scene"
         # t415u: 后端在窗口里已经选好（默认 QN）。Qwen / SeedVR2 / Qwen + SeedVR2 = ComfyUI，直接发；Grok / Gemini 只再问 Chrome 账户。
         backend = picture_edit_backend(backend_var.get())
+        if backend in COMFY_PICTURE_BACKENDS and not backend_available(backend):
+            messagebox.showwarning("图片修改", "启动自检时这台 ComfyUI 不可用，这个后端已经灰掉。", parent=dlg)
+            return
         if backend in COMFY_PICTURE_BACKENDS:
             print(f"图片修改：生图后端 {backend.upper()}（ComfyUI）")
             on_go(backend, "")
@@ -1015,8 +1027,15 @@ def open_picture_prompt_dialog(
     # t415u: 生图后端（t461u: 提取人物肖像已移到人物窗）
     backend_box = ttk.LabelFrame(bottom, text="生图后端", padding=(6, 2))
     backend_box.pack(side=tk.LEFT, anchor=tk.N, padx=(12, 0))
+    from utility.comfy_image_health import backend_available
+
+    if not backend_available(backend_var.get()):
+        backend_var.set("grok")
     for _v, _t in PICTURE_EDIT_BACKENDS:
-        ttk.Radiobutton(backend_box, text=_t, value=_v, variable=backend_var).pack(anchor=tk.W)
+        _rb = ttk.Radiobutton(backend_box, text=_t, value=_v, variable=backend_var)
+        _rb.pack(anchor=tk.W)
+        if _v in COMFY_PICTURE_BACKENDS and not backend_available(_v):
+            _rb.state(["disabled"])
 
     submit_btn = big_submit_button(dlg, bottom, lambda: on_submit("scene"), text="提交")
     submit_btn.pack(side=tk.LEFT, anchor=tk.S, padx=(12, 0))
@@ -1050,13 +1069,14 @@ def open_picture_prompt_dialog(
 
 
 def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run_beats=None,
-                            get_style=None, actor_avatar_dir: str = "") -> None:
+                            get_style=None, actor_avatar_dir: str = "", save_story=None) -> None:
     """找帧：故事发展类型、运镜、生图后端、有肖像的人物。做当前场，或从当前场做到本集结束。"""
     import config
     import config_prompt
 
     from utility.scene_beats import (
-        DEVELOP_PERFORM, DEVELOP_SPEAK, START_CHOICES, START_CLIP, episode_start, normalize_develop, normalize_start,
+        DEVELOP_PERFORM, DEVELOP_SPEAK, START_CLIP, START_FRAME1, START_LAST,
+        normalize_develop, normalize_start, parse_marked_story, parse_scene_story, start_choices,
     )
 
     if not callable(run_beats):
@@ -1077,10 +1097,12 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
         frm,
         wraplength=640,
         justify=tk.LEFT,
-        text="用这一场的起始图（Clip）和讲话动作。先找出整场要落到的那一点，生成 Clip Last。"
-             "再按时间从早到晚找出三个发展点：Frame 1、Frame 2、Frame 3。"
+        text="用这一场的起始图（Clip）和讲话动作。先把讲话直接重述。能分开就分成两节；两节说不清才分成三节；实在分不开才是一节。写成 1. 2. 3. 放进故事栏。不写「说话者指出」，不编新故事，不另加画面，也不留说话标记。"
+             "然后按最后一节生成 Clip Last。"
+             "有两节或三节，才按第一节生成 Frame 1。只有一节就不找 Frame，只用首帧和尾帧。"
+             "有三节，才再生成 Frame 2。没有 Frame 3。"
              "说话动作：人留在这张图里讲述，不转场。"
-             "故事表演：人把讲话里的故事演出来，每一个点都可以转一次场。起始图本身不改。"
+             "故事表演：人把故事演出来，画面可以进到故事自己的地方。起始图本身不改。"
              "勾上有肖像的人物后，这些肖像跟每一张帧一起送去：对得上就确认，对不上就把主角换回这张肖像。"
              "主角不换成别人，形象和衣服都不换。",
     ).pack(anchor=tk.W)
@@ -1100,8 +1122,15 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
     backend_var = tk.StringVar(master=dlg, value=saved.get("backend") if saved.get("backend") in valid else "grok")
     box = ttk.LabelFrame(options, text="生图", padding=(8, 4))
     box.pack(side=tk.LEFT, anchor=tk.N)
+    from utility.comfy_image_health import backend_available as _beat_backend_ok
+
+    if not _beat_backend_ok(backend_var.get()):
+        backend_var.set("grok")
     for value, label in BEAT_FRAME_BACKENDS:
-        ttk.Radiobutton(box, text=label, value=value, variable=backend_var).pack(anchor=tk.W)
+        _rb = ttk.Radiobutton(box, text=label, value=value, variable=backend_var)
+        _rb.pack(anchor=tk.W)
+        if value == "qn" and not _beat_backend_ok("qn"):
+            _rb.state(["disabled"])
     from utility.actor_pick import actor_choice_rows, block_all_actors
     from gui.actor_choice_box import pack_actor_checks
 
@@ -1119,8 +1148,31 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
     start_var = tk.StringVar(master=dlg, value=START_CLIP)
     start_box = ttk.LabelFrame(options, text="从哪里开始", padding=(8, 4))
     start_box.pack(side=tk.LEFT, anchor=tk.N, padx=(8, 0))
-    for value, label in START_CHOICES:
-        ttk.Radiobutton(start_box, text=label, value=value, variable=start_var).pack(anchor=tk.W)
+    start_status = tk.StringVar(master=dlg, value="先把这一场的故事分好，再选从哪里开始。")
+    ttk.Label(start_box, textvariable=start_status, wraplength=220, justify=tk.LEFT).pack(anchor=tk.W)
+    start_radios = []
+    sections_ready = {"n": 0}
+
+    def show_starts(n: int) -> None:
+        for rb in start_radios:
+            rb.destroy()
+        start_radios.clear()
+        choices = start_choices(n)
+        if start_var.get() not in {key for key, _label in choices}:
+            start_var.set(choices[0][0])
+        if n <= 1:
+            start_status.set("这一场只有一节。首帧不用找，只找尾帧。")
+        elif n == 2:
+            start_status.set("这一场有两节。可以找尾帧和 Frame 1。")
+        else:
+            start_status.set("这一场有三节。可以找尾帧、Frame 1，也可以只从 Frame 1 找 Frame 2。")
+        for value, label in choices:
+            rb = ttk.Radiobutton(start_box, text=label, value=value, variable=start_var)
+            rb.pack(anchor=tk.W)
+            start_radios.append(rb)
+        sections_ready["n"] = n
+        for btn in go_buttons:
+            btn.state(["!disabled"])
 
     def remember() -> tuple:
         backend = backend_var.get() if backend_var.get() in valid else "grok"
@@ -1160,22 +1212,16 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
             if not rows:
                 messagebox.showinfo("找帧", "本集从当前场景起没有场景。", parent=dlg)
                 return
-            forced = episode_start(start_at)
-            jumped = forced != start_at
-            if jumped:
-                start_var.set(forced)
-                start_at = forced
-            if start_at == "last":
-                make = "保留已有的 Clip Last，生成 Frame 1、Frame 2、Frame 3。"
-                skip = "没有起始图、没有尾帧或没有讲话的场跳过。"
+            if start_at == START_LAST:
+                make = "尽量从尾帧接着做。两节只找 Frame 1，三节找 Frame 1 和 Frame 2。只有一节的场退回从首帧，只找尾帧。"
+            elif start_at == START_FRAME1:
+                make = "尽量从 Frame 1 接着做，三节只找 Frame 2。只有两节的场退回从尾帧，只找 Frame 1。只有一节的场再退回从首帧，只找尾帧。"
             else:
-                make = "每一场生成 Clip Last、Frame 1、Frame 2、Frame 3。"
-                skip = "没有起始图或没有讲话的场跳过。"
-            head = "从 Frame 接着做不能用于整集，已改为从尾帧。\n" if jumped else ""
+                make = "每一场按自己的节数找图。一节只找尾帧，两节再找 Frame 1，三节再找 Frame 2。"
             if not messagebox.askokcancel(
                 "找帧",
-                f"{head}从当前场景到本集结束，共 {len(rows)} 场（{kind_name}）。"
-                f"{make}{skip}起始图不改。",
+                f"从当前场景到本集结束，共 {len(rows)} 场（{kind_name}）。后面不再弹窗。"
+                f"{make}没有起始图或没有讲话的场跳过。接着做时，前面那张图必须已经有。起始图不改。",
                 parent=dlg,
             ):
                 return
@@ -1184,6 +1230,9 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
             scene = get_scene() if callable(get_scene) else None
             if not isinstance(scene, dict):
                 messagebox.showwarning("找帧", "没有当前场景。", parent=dlg)
+                return
+            if sections_ready["n"] not in (1, 2, 3):
+                messagebox.showinfo("找帧", "先把这一场的故事分好。", parent=dlg)
                 return
             scenes = [scene]
         dlg.destroy()
@@ -1199,10 +1248,75 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
 
     btns = ttk.Frame(frm)
     btns.pack(fill=tk.X, pady=(12, 0))
-    ttk.Button(btns, text="本场", command=lambda: go("scene")).pack(side=tk.RIGHT)
+    go_buttons = []
+    scene_btn = ttk.Button(btns, text="本场", command=lambda: go("scene"))
+    scene_btn.pack(side=tk.RIGHT)
+    scene_btn.state(["disabled"])
+    go_buttons.append(scene_btn)
     if callable(batch_scenes):
-        ttk.Button(btns, text="从当前场到本集结束", command=lambda: go("episode")).pack(side=tk.RIGHT, padx=(0, 8))
+        ep_btn = ttk.Button(btns, text="从当前场到本集结束", command=lambda: go("episode"))
+        ep_btn.pack(side=tk.RIGHT, padx=(0, 8))
+        ep_btn.state(["disabled"])
+        go_buttons.append(ep_btn)
     ttk.Button(btns, text="取消", command=dlg.destroy).pack(side=tk.RIGHT, padx=(0, 8))
+
+    def split_current() -> None:
+        scene = get_scene() if callable(get_scene) else None
+        if not isinstance(scene, dict):
+            start_status.set("没有当前场景。")
+            return
+        speech = " ".join(str(scene.get("speak_action") or "").split())
+        if not speech:
+            start_status.set("这一场没有讲话，没法分节。")
+            return
+        develop = normalize_develop(develop_var.get())
+        start_status.set("正在把讲话分成节…")
+        for btn in go_buttons:
+            btn.state(["disabled"])
+
+        def work(text=speech, kind=develop, target=scene):
+            from utility.scene_beats import sections_from_speech
+            from utility.sfx_music import ask_strata
+
+            def ask(system, user):
+                return ask_strata(system, user, timeout_s=90, max_tokens=1200)
+
+            parts = sections_from_speech(text, kind, ask)
+            err = "" if len(parts) in (1, 2, 3) else "没有分成一到三节"
+
+            def apply(got=parts, why=err):
+                if not dlg.winfo_exists():
+                    return
+                if why or len(got) not in (1, 2, 3):
+                    start_status.set(why or "没有分成一到三节")
+                    return
+                from utility.scene_beats import format_marked_story
+
+                marked = format_marked_story(got)
+                if callable(save_story):
+                    try:
+                        save_story(marked)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"找帧：故事没有写进故事栏：{exc}")
+                target["story"] = marked
+                target["story_part"] = 1
+                target["story_parts"] = 1
+                for i, bit in enumerate(got, 1):
+                    print(f"找帧：第{i}节 {bit}")
+                show_starts(len(got))
+
+            dlg.after(0, apply)
+
+        import threading
+        threading.Thread(target=work, daemon=True).start()
+
+    ttk.Button(start_box, text="重新分节", command=split_current).pack(anchor=tk.W, pady=(6, 0))
+    _opened = get_scene() if callable(get_scene) else None
+    _opened_n = len(parse_marked_story(str((_opened or {}).get("story") or ""))) if isinstance(_opened, dict) else 0
+    if _opened_n in (1, 2, 3):
+        show_starts(_opened_n)
+    else:
+        dlg.after(200, split_current)
     dlg.bind("<Escape>", lambda _e: dlg.destroy())
     try:
         _place_popup_near(dlg, anchor if anchor is not None else parent, below=True)

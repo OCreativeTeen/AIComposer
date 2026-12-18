@@ -5,7 +5,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-from utility.story_link import existing_link_images, plan_link, run_story_link, segment_prompt
+import config_prompt
+from utility.story_link import (
+    existing_link_images, hop_stories, plan_link, run_story_link, segment_prompt, story_frames_error,
+)
 
 
 class PlanLinkTest(unittest.TestCase):
@@ -17,10 +20,10 @@ class PlanLinkTest(unittest.TestCase):
         self.assertAlmostEqual(plan["gen_seconds"], 10)
         self.assertFalse(plan["capped"])
 
-    def test_three_middle_frames_make_four_parts(self):
+    def test_more_than_four_pictures_still_stops_at_three_parts(self):
         plan = plan_link(40, 5, 15.08)
-        self.assertEqual(plan["hops"], 4)
-        self.assertAlmostEqual(plan["gen_seconds"], 10)
+        self.assertEqual(plan["hops"], 3)
+        self.assertAlmostEqual(plan["share_seconds"], 40 / 3)
 
     def test_equal_share_over_the_cap_generates_at_the_cap(self):
         plan = plan_link(60, 4, 15.08)
@@ -63,8 +66,76 @@ class ExistingImagesTest(unittest.TestCase):
                 "clip_image_last": touch("d.png"),
             }
             got = existing_link_images(scene)
-            self.assertEqual([item["label"] for item in got], ["首帧", "Frame 2", "Frame 3", "尾帧"])
-            self.assertEqual(plan_link(20, len(got), 15.08)["hops"], 3)
+            self.assertEqual([item["label"] for item in got], ["首帧", "Frame 2", "尾帧"])
+            self.assertEqual(plan_link(20, len(got), 15.08)["hops"], 2)
+            parts = ["The water rises.", "They climb.", "They reach the roof."]
+            full = "1. The water rises. 2. They climb. 3. They reach the roof."
+            got_stories = hop_stories(parts, got)
+            self.assertEqual(got_stories[0], "The water rises.")
+            self.assertEqual(got_stories[1], full)
+            four = [
+                {"slot": "clip_image"},
+                {"slot": "narration_image"},
+                {"slot": "narration_image_last"},
+                {"slot": "clip_image_last"},
+            ]
+            self.assertEqual(hop_stories(parts, four), parts)
+            ends = [{"slot": "clip_image"}, {"slot": "clip_image_last"}]
+            self.assertEqual(hop_stories(parts, ends), [full])
+            mid = [
+                {"slot": "clip_image"},
+                {"slot": "narration_image"},
+                {"slot": "clip_image_last"},
+            ]
+            self.assertEqual(hop_stories(parts, mid), ["The water rises.", full])
+            two = ["The water rises.", "They climb."]
+            self.assertEqual(hop_stories(two, mid), two)
+
+    def test_story_sections_must_match_the_frames(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def touch(name):
+                path = os.path.join(folder, name)
+                with open(path, "wb") as fh:
+                    fh.write(b"x")
+                return path
+
+            start = touch("a.png")
+            frame1 = touch("b.png")
+            frame2 = touch("c.png")
+            end = touch("d.png")
+            frame3 = touch("e.png")
+            two = {"story": "1. 第一点。\n2. 第二点。", "clip_image": start, "clip_image_last": end}
+            self.assertIn("缺了Frame1", story_frames_error(two).replace(" ", ""))
+            matched = dict(two, narration_image=frame1)
+            self.assertEqual(story_frames_error(matched), "")
+            self.assertEqual(
+                [item["label"] for item in existing_link_images(matched)],
+                ["首帧", "Frame 1", "尾帧"],
+            )
+            extra = dict(matched, narration_image_last=frame2)
+            self.assertIn("多了Frame2", story_frames_error(extra).replace(" ", ""))
+            one = {"story": "1. 只有一节。", "clip_image": start, "clip_image_last": end}
+            self.assertEqual(story_frames_error(one), "")
+            self.assertIn("多了Frame1", story_frames_error(dict(one, narration_image=frame1)).replace(" ", ""))
+            three = {
+                "story": "1. 甲。\n2. 乙。\n3. 丙。",
+                "clip_image": start,
+                "narration_image": frame1,
+                "narration_image_last": frame2,
+                "clip_image_last": end,
+                "zero_image": frame3,
+            }
+            self.assertEqual(story_frames_error(three), "")
+            self.assertEqual(
+                [item["label"] for item in existing_link_images(three)],
+                ["首帧", "Frame 1", "Frame 2", "尾帧"],
+            )
+
+    def test_only_talk_and_sing_follow_the_audio_length(self):
+        self.assertTrue(config_prompt.duration_follows_audio("talk"))
+        self.assertTrue(config_prompt.duration_follows_audio("sing"))
+        for kind in ("speak", "story_link", "story_chain", "story_fit"):
+            self.assertFalse(config_prompt.duration_follows_audio(kind))
 
 
 class RunLinkTest(unittest.TestCase):
@@ -117,6 +188,9 @@ class RunLinkTest(unittest.TestCase):
         self.assertIn("Frame 1", text)
         self.assertIn("Frame 2", text)
         self.assertIn("7.50", text)
+        self.assertIn("Land on Picture 2 as the shot ends", text)
+        self.assertIn("Do not hold Picture 1 and jump", text)
+        self.assertIn("Do not cut to another shot", text)
         self.assertTrue(text.endswith("story"))
 
     def test_each_section_keeps_only_its_own_story(self):
@@ -283,6 +357,103 @@ class ParallelLinkTest(unittest.TestCase):
             self.assertEqual(done, [("JOIN:场1-1>场1-2", "")])
             table.close()
             crew.join(2)
+
+
+class ParallelChainTest(unittest.TestCase):
+    def test_a_finished_scene_is_reported_without_waiting_for_the_others(self):
+        import threading
+        import time
+
+        from utility.story_link import ChainTable, start_chain_workers
+
+        done = []
+        gates = [threading.Event(), threading.Event()]
+
+        def generate(prompt, images, extra, server, status):
+            n = int(prompt)
+            gates[n].wait(1)
+            return f"video-{n}"
+
+        table = ChainTable()
+        with mock.patch("utility.video_segments.video_file_usable", return_value=""):
+            crew = start_chain_workers(
+                table, ["machine-a", "machine-b"], generate,
+                lambda row, path, error: done.append((row["label"], path, error)))
+            table.push({"label": "第1节", "scene": {"id": 1}, "prompt": "0", "images": [], "extra": {}})
+            table.push({"label": "第2节", "scene": {"id": 2}, "prompt": "1", "images": [], "extra": {}})
+            time.sleep(0.05)
+            gates[1].set()
+            deadline = time.time() + 1
+            while not any(item[0] == "第2节" for item in done) and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertEqual([item[0] for item in done], ["第2节"])
+            self.assertEqual(done[0][1], "video-1")
+            gates[0].set()
+            table.close()
+            crew.join(2)
+        self.assertEqual(sorted(item[0] for item in done), ["第1节", "第2节"])
+
+    def test_third_scene_waits_until_a_machine_is_free(self):
+        import threading
+        import time
+
+        from utility.story_link import ChainTable, start_chain_workers
+
+        started = []
+        gates = [threading.Event(), threading.Event(), threading.Event()]
+
+        def generate(prompt, images, extra, server, status):
+            n = int(prompt)
+            started.append(n)
+            gates[n].wait(2)
+            return f"video-{n}"
+
+        table = ChainTable()
+        with mock.patch("utility.video_segments.video_file_usable", return_value=""):
+            crew = start_chain_workers(table, ["machine-a", "machine-b"], generate, lambda *args: None)
+            table.push({"label": "第1节", "scene": {"id": 1}, "prompt": "0", "images": [], "extra": {}})
+            table.push({"label": "第2节", "scene": {"id": 2}, "prompt": "1", "images": [], "extra": {}})
+            deadline = time.time() + 1
+            while len(started) < 2 and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(len(started), 2)
+            self.assertFalse(table.wait_free(2, timeout=0.15))
+            gates[0].set()
+            self.assertTrue(table.wait_free(2, timeout=1))
+            table.push({"label": "第3节", "scene": {"id": 3}, "prompt": "2", "images": [], "extra": {}})
+            deadline = time.time() + 1
+            while len(started) < 3 and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(len(started), 3)
+            for gate in gates:
+                gate.set()
+            table.close()
+            crew.join(2)
+        self.assertIn("分节表", table.text())
+
+    def test_one_failed_scene_does_not_stop_the_next(self):
+        from utility.story_link import ChainTable, start_chain_workers
+
+        done = []
+
+        def generate(prompt, images, extra, server, status):
+            if prompt == "bad":
+                raise RuntimeError("这一场失败")
+            return "video-good"
+
+        table = ChainTable()
+        with mock.patch("utility.video_segments.video_file_usable", return_value=""):
+            crew = start_chain_workers(
+                table, ["machine-a"], generate,
+                lambda row, path, error: done.append((row["label"], path, error)))
+            table.push({"label": "坏场", "scene": {"id": 1}, "prompt": "bad", "images": [], "extra": {}})
+            table.push({"label": "好场", "scene": {"id": 2}, "prompt": "good", "images": [], "extra": {}})
+            table.close()
+            crew.join(2)
+        self.assertEqual([item[0] for item in done], ["坏场", "好场"])
+        self.assertIn("这一场失败", done[0][2])
+        self.assertEqual(done[1][1], "video-good")
+        self.assertEqual(done[1][2], "")
 
 
 if __name__ == "__main__":

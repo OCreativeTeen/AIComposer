@@ -271,7 +271,9 @@ def story_forward_of(scenes, scene) -> list:
 
 _STORY_UNDO = {}
 _STORY_UNDO_KEYS = ("clip", "clip_audio", "video_speech_speed", "video_prompt_log",
-                    "story", "story_part", "story_parts", "story_of", "extension")
+                    "story", "story_part", "story_parts", "story_of", "extension",
+                    "clip_image", "clip_image_last", "narration_image", "narration_image_last",
+                    "zero_image", "zero_image_last", "story_frames")
 
 
 def _story_snapshot(scene: dict) -> dict:
@@ -337,8 +339,23 @@ def video_file_usable(path) -> str:
     return ""
 
 
+def _apply_hop_frames(targets, hop_images) -> None:
+    """每一场只留这一段的两张：起始图是这一段的首帧，结束图是这一段的尾帧。中间的 Frame 清掉。"""
+    paths = [str(p) for p in (hop_images or []) if str(p or "") and os.path.isfile(str(p))]
+    if len(paths) != len(targets) + 1:
+        print(f"⚠️ 表演故事分节：图有 {len(paths)} 张，场有 {len(targets)} 场，对不上，画面不改")
+        return
+    for i, sc in enumerate(targets):
+        sc["clip_image"] = paths[i]
+        sc["clip_image_last"] = paths[i + 1]
+        sc["story_frames"] = True
+        for slot in ("narration_image", "narration_image_last", "zero_image", "zero_image_last"):
+            sc.pop(slot, None)
+
+
 def split_story_scenes(scenes: list, scene: dict, parts, *, bounds=None, cut_audio=None,
-                       cut_video=None, audio_seconds=None, store_media=None, clone_images=None) -> list:
+                       cut_video=None, audio_seconds=None, store_media=None, clone_images=None,
+                       hop_images=None) -> list:
     """表演故事 · 分节：按连续的 story 把一场拆成几场。
 
     每一场的 speak_action、visual 保持原样。``story`` 是这一段要演的内容：
@@ -363,7 +380,10 @@ def split_story_scenes(scenes: list, scene: dict, parts, *, bounds=None, cut_aud
     scene["story_parts"] = n
     if n == 1:
         return [scene]
-    if clone_images is None:
+    if hop_images and clone_images is None:
+        # 每一场的两张图下面按段再指定。这里不另拷一整套。
+        clone_images = lambda _src, _dst: {}
+    elif clone_images is None:
         from utility.scene_image_slots import clone_image_slots as clone_images
 
     base = new_scene_id(scenes)
@@ -487,6 +507,9 @@ def split_story_scenes(scenes: list, scene: dict, parts, *, bounds=None, cut_aud
     for part in [scene] + clones[:-1]:
         part["extension"] = 0
     clones[-1]["extension"] = kept_extension
+    targets = [scene, *clones]
+    if hop_images:
+        _apply_hop_frames(targets, hop_images)
     at = idx + 1
     for clone in clones:
         scenes.insert(at, clone)
@@ -757,6 +780,11 @@ def enhance_segment_last_frame(frame_path: str, *, mode=LAST_FRAME_ENHANCE_DEFAU
         if not frame_path or not os.path.isfile(frame_path):
             raise FileNotFoundError(f"末帧不在：{frame_path}")
         return frame_path, False, "选了不增强"
+    from utility.comfy_image_health import seedvr2_ready
+
+    if m == "seedvr2" and not seedvr2_ready():
+        print("尾帧增强：启动自检时 SeedVR2 不可用，不修复")
+        return frame_path, False, "SeedVR2 不可用，跳过"
     return enhance_last_frame(frame_path, style=style,
                               upscale=last_frame_upscaler(m, status=status, account=account))
 

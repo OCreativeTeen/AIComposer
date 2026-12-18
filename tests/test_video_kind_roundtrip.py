@@ -136,8 +136,72 @@ class KindAndEvolveTest(unittest.TestCase):
         self.assertNotIn("客厅里聊天", text)
         last = dict(scene, story_part=3, story="They reach safety and the water stops rising.")
         end = cp.story_part_line(last)
-        self.assertIn("bring the event to its end", end)
+        self.assertIn("Perform only this last part", end)
+        self.assertIn("Do not hold the opening still", end)
         self.assertIn("Start the event", cp.story_part_line(dict(scene, story_part=1)))
+        self.assertIn("closing still", cp.story_part_line(scene))
+
+    def test_minimax_story_stays_between_the_two_stills(self):
+        scene = {
+            "story": "The water rises and they climb.",
+            "story_part": 1,
+            "story_parts": 3,
+            "speak_action": "<1> 洪水来了。",
+        }
+        text = cp.build_h3_prompt(
+            [scene], frames="two", seconds=8, speaking_as_story=True, use_speaking=False,
+        )
+        self.assertIn(cp.STORY_FRAME_LOCK, text)
+        self.assertIn("不要切镜头", text)
+        self.assertIn("最后落在尾帧", text)
+        self.assertIn(cp.H3_NO_VOICE_SPOKEN_RULE, text)
+        self.assertNotIn("speaking transcript is spoken", text)
+        self.assertNotIn("stays completely still on the view of the first frame", text)
+        self.assertIn("Do not cut to any other place", text)
+
+    def test_split_gives_each_scene_its_own_stills(self):
+        import tempfile
+
+        from utility import video_segments as vs
+
+        with tempfile.TemporaryDirectory() as folder:
+            paths = []
+            for name in ("a.png", "b.png", "c.png", "d.png"):
+                path = os.path.join(folder, name)
+                with open(path, "wb") as fh:
+                    fh.write(b"img")
+                paths.append(path)
+            src = {
+                "id": 10000,
+                "speak_action": "<1> 洪水来了。",
+                "visual": "客厅",
+                "clip_image": paths[0],
+                "narration_image": paths[1],
+                "narration_image_last": paths[2],
+                "clip_image_last": paths[3],
+            }
+            scenes = [src]
+            made = vs.split_story_scenes(
+                scenes, src, ["The water rises.", "They climb.", "They reach the roof."],
+                hop_images=paths, clone_images=lambda _a, _b: None,
+            )
+            self.assertEqual(len(made), 3)
+            self.assertEqual(made[0]["clip_image"], paths[0])
+            self.assertEqual(made[0]["clip_image_last"], paths[1])
+            self.assertEqual(made[1]["clip_image"], paths[1])
+            self.assertEqual(made[1]["clip_image_last"], paths[2])
+            self.assertEqual(made[2]["clip_image"], paths[2])
+            self.assertEqual(made[2]["clip_image_last"], paths[3])
+            for sc in made:
+                self.assertTrue(sc.get("story_frames"))
+                self.assertNotIn("narration_image", sc)
+                self.assertNotIn("narration_image_last", sc)
+            token = vs.pop_story_undo(src)
+            self.assertTrue(vs.undo_story_split(scenes, token))
+            self.assertEqual(src["clip_image"], paths[0])
+            self.assertEqual(src["narration_image"], paths[1])
+            self.assertEqual(src["clip_image_last"], paths[3])
+            self.assertNotIn("story_frames", src)
 
     def test_dialog_splits_only_the_chain_kind(self):
         from pathlib import Path

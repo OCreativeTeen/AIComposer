@@ -143,7 +143,7 @@ class M1PromptTest(unittest.TestCase):
         self.assertNotIn("Babylon", p)
         self.assertNotIn("young woman", p)
         self.assertIn(blocks.STORY_THROUGH_SCENE, p)  # t429u
-        self.assertIn("the background stays exactly <Picture 1> and the camera only moves inside it: warm lamplight slowly fills the quiet room.", p)
+        self.assertIn("the background stays exactly <Picture 1>: warm lamplight slowly fills the quiet room.", p)
         self.assertNotIn("acts out", p)
         self.assertFalse(has_cjk(p))
         self.assertEqual(speech_word(_body(p)), "")

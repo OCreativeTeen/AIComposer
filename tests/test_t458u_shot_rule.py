@@ -37,7 +37,8 @@ class ShotRuleChoiceTest(unittest.TestCase):
         self.assertEqual([k for k, _ in cp.VIDEO_FLOW_TRANSITION_CHOICES], list(HEADS))
         for cut, head in HEADS.items():
             line = cp.video_first_line(cut)
-            self.assertTrue(line.startswith(head), cut)
+            self.assertIn(head, line, cut)  # t283: 前面是 RULE 0
+            self.assertTrue(line.startswith("RULE 0"), cut)
             self.assertIn("RULE 2 — NO SUBTITLES:", line)
             self.assertNotIn("\n", line)
             self.assertTrue(cp.is_video_first_line(line))
@@ -62,18 +63,18 @@ class ShotRuleChoiceTest(unittest.TestCase):
         cp = self.cp
         for cut, head in HEADS.items():
             p = cp.build_video_fyi_only_prompt(frames="one", evolve="keep", visual_style="x", cut=cut, fyi="走")
-            self.assertTrue(_first(p).startswith(head), cut)
+            self.assertIn(head, _first(p), cut)  # t283
             self.assertEqual(cp.count_h3_no_subtitle_rules(p), 1)
             h = cp.build_h3_prompt([SC], cut=cut, use_speaking=True, seconds=6)
-            self.assertTrue(_first(h).startswith(head), cut)
+            self.assertIn(head, _first(h), cut)  # t283
             self.assertEqual(cp.video_first_line_cut(h), cut)
             # 拆出来的单独动作那一节也一样
             a = cp.build_h3_prompt([dict(SC, speak_action="<1>(点头)")], cut=cut, use_speaking=True, seconds=1.625)
-            self.assertTrue(_first(a).startswith(head), cut)
+            self.assertIn(head, _first(a), cut)  # t283
             self.assertIn("Action-only clip:", a)
             f = cp.ensure_video_no_subtitle_first_line(cp.build_video_flow_prompt(
                 frames="one", background="none", evolve="keep", visual_style="x", scene_content=[SC], cut=cut), cut=cut)
-            self.assertTrue(_first(f).startswith(head), cut)
+            self.assertIn(head, _first(f), cut)  # t283
 
     def test_other_shot_lines_agree(self):
         cp = self.cp

@@ -248,6 +248,9 @@ def minimax_fixed_length_mode(is_minimax: bool, speaking: bool, story: bool, aud
     return True
 
 
+AUTO10_MAX_SECONDS = 243 / 24  # t283: 自动10秒 的上限：243 帧 = 10.125 秒（和手选「10秒」同一格）
+
+
 def open_video_prompt_dialog(
     parent,
     anchor,
@@ -325,7 +328,11 @@ def open_video_prompt_dialog(
     if saved_duration == "13s":  # 旧项目存的 13s 当 12s（MiniMax 6/9/12）
         saved_duration = "12s"
     # t178u: MiniMax 存过的 10s（旧档）在换到 MiniMax 时由 _sync_backend 换成 9s（10↔9）
-    duration_var = tk.StringVar(value=saved_duration if saved_duration in ("6s", "10s", "15s", "7s", "9s", "12s", "auto") else "auto")  # t227u: 默认「自动」（存过的长度照旧恢复）
+    if saved_duration in ("自动", "auto15", "自动15.1秒"):  # t283: 旧的「自动」= 自动15.1秒
+        saved_duration = "auto"
+    elif saved_duration in ("自动10秒",):
+        saved_duration = "auto10"
+    duration_var = tk.StringVar(value=saved_duration if saved_duration in ("6s", "10s", "15s", "7s", "9s", "12s", "auto", "auto10") else "auto")  # t227u: 默认「自动」（存过的长度照旧恢复）
     saved_visual = True
     saved_speaking = True
     saved_actor = True  # t174u: 三项默认全勾；项目 video_prompt 里存过就按存的
@@ -510,16 +517,25 @@ def open_video_prompt_dialog(
                 _combo.configure(state=("readonly" if actor_var.get() else "disabled"))
         if config_prompt.normalize_video_kind(video_kind_var.get()) == "story_link":
             base = (
-                "表演故事 · 连接：用这一场已有的首帧、Frame、尾帧。"
-                "有几张图就分成少一张的段，这一场的音频等分。"
+                "表演故事 · 连接：分成几段只看故事有几节，跟音频多长无关。"
+                "一节只要首帧和尾帧，两节再加 Frame 1，三节再加 Frame 2。对不上就报错，不生成。"
+                "这一场的音频按节数等分，灌进每一段；画面再缩放到分到的那一段音频。"
+                "长度只选 15 秒、10 秒或 5 秒，没有自动。"
                 "相邻两张图各交给 MiniMax 生成一段（带人物肖像）。一台机器一次只提交一段。"
                 "两台都已经在做的时候不再提交下一段，等有一台做完再交。"
-                "先做完的先记在表上。"
-                "Strata 先从讲话里提炼故事，再按段数切成连续的小段，每一段只演自己那一小段。"
-                "小段连起来是这一场完整的故事。场景不拆开。拼成一条。"
-                "拼的时候丢掉生成的声音。导入时画面伸缩到和这一场音频一样长，再灌回原来的声音。"
-                "一段平分超过最长就按最长生成（tela 15.08 秒，ComfyUI 11.54 秒），拼完仍要伸缩。"
+                "先做完的先记在表上。每一段演对应的那一节。场景不拆开。拼成一条。"
+                "拼的时候丢掉生成的声音。平分超过所选秒数就按所选秒数生成，拼完仍要伸缩。"
                 "场景描述、讲话动作、人物这几项灰掉。只用于 MiniMax。"
+            )
+        elif config_prompt.normalize_video_kind(video_kind_var.get()) == "story_chain":
+            base = (
+                "表演故事 · 分节：分成几场只看故事有几节，跟音频多长无关。"
+                "一节只要首帧和尾帧，两节再加 Frame 1，三节再加 Frame 2。对不上就报错，不生成。"
+                "每一场演对应的那一节，首帧和尾帧就是这一节的两张图。"
+                "长度只选 15 秒、10 秒或 5 秒，没有自动。音频按节数等分写进每一场，画面再缩放。"
+                "MiniMax 生成时，画面只在这两张之间慢慢变，最后落在尾帧，不切到别的镜头，也不换成别的场景。"
+                "拆开的每一场写进一张表。连得上的机器一起做，一台做完就领下一场。"
+                "谁先做完谁先导入，不等其他场。场景描述、讲话动作、人物这几项灰掉。"
             )
         elif story_kind:
             base = (
@@ -812,6 +828,9 @@ def open_video_prompt_dialog(
             ))
         # t225u: 长度「自动」：每一场按自己的 speaking 估算（全集 / 本集从这一场起也是一场一场算）
         _dur = selected(duration_var)
+        _auto10 = _dur == "auto10"  # t283: 自动10秒：和自动一样算，但一段最长 10 秒（243 帧 = 10.125 秒）
+        if _auto10:
+            _dur = "auto"
         _is_tela = _cfg_mm.is_tela(backend)  # 2026-12-08d: tela 上限 15.08 秒 / 文字估算 +1 秒
         _clip_audio_seconds = 0.0
         try:
@@ -825,6 +844,11 @@ def open_video_prompt_dialog(
         _link_chain = []
         _link_plan = None
         _link_stories = []
+        _link_full_story = ""
+        if story_on and _dur == "auto":
+            _dur = "15s"
+            _auto10 = False
+            print("⏱ 表演故事不按声音自动定长，按 15 秒生成。分成几段只看故事有几节，音频再等分，画面缩放到每一段。")
         if _kind == "story_link":
             if not _cfg_mm.is_minimax(backend):
                 _msg = "表演故事 · 连接只用于 MiniMax。"
@@ -832,12 +856,21 @@ def open_video_prompt_dialog(
                     raise RuntimeError(_msg)
                 messagebox.showwarning("生场视频", _msg, parent=dlg)
                 return
-            from utility.story_link import existing_link_images, plan_link
+            from utility.scene_beats import parse_marked_story
+            from utility.story_link import existing_link_images, plan_link, story_frames_error
 
             from utility import image_hd as _hd_link
             from utility import sd_image_processor as _sdp_link
 
             _sc0 = scenes[0] if scenes else {}
+            if len(parse_marked_story(str(_sc0.get("story") or ""))) in (1, 2, 3):
+                _bad_frames = story_frames_error(_sc0)
+                if _bad_frames:
+                    print(f"表演故事 · 连接：{_bad_frames}")
+                    if quiet:
+                        raise RuntimeError(_bad_frames)
+                    messagebox.showwarning("生场视频", _bad_frames, parent=dlg)
+                    return
             _link_chain = existing_link_images(_sc0)
             if _cfg_mm.is_minimax(backend):
                 import os as _os_link
@@ -849,6 +882,8 @@ def open_video_prompt_dialog(
                     if _new and _os_link.path.isfile(_new):
                         _item["path"] = _new
             _cap_link = _sdp_link.TELA_MAX_SECONDS if _is_tela else _sdp_link.MINIMAX_MAX_SECONDS
+            if str(_dur) in ("5s", "10s", "15s"):
+                _cap_link = _sdp_link.minimax_named_seconds(_dur, tela=_is_tela)
             try:
                 _link_plan = plan_link(_clip_audio_seconds, len(_link_chain), _cap_link)
             except ValueError as exc:
@@ -886,6 +921,8 @@ def open_video_prompt_dialog(
             from utility import sd_image_processor as _sdp_k
 
             _cap = _sdp_k.TELA_MAX_SECONDS if _is_tela else _sdp_k.MINIMAX_MAX_SECONDS
+            if _auto10:
+                _cap = min(_cap, AUTO10_MAX_SECONDS)
             if _kind == "story_chain":
                 _dur = f"{_cap:.10g}s"
                 print(f"⏱ 表演故事分节：自动用最长的一节 {_cap:.2f} 秒")
@@ -917,9 +954,11 @@ def open_video_prompt_dialog(
                         _tl0 = config_prompt.h3_speaker_timeline(scenes[0]) if len(scenes) == 1 else []
                         _norm = _tl0[-1][1] if _tl0 else None
                     _dur, _speech_speed, _speech_normal, _why = config_prompt.auto_minimax_dynamic_choice(
-                        _sp, _norm, tela=_is_tela)  # 2026-12-08d: 对话文字估算 → tela 加 1 秒（前后各 0.5）
+                        _sp, _norm, tela=_is_tela,  # 2026-12-08d: 对话文字估算 → tela 加 1 秒（前后各 0.5）
+                        max_seconds=AUTO10_MAX_SECONDS if _auto10 else None)
                 else:
-                    _dur, _s0, _n0, _why = config_prompt.auto_minimax_dynamic_choice(_sp, None)
+                    _dur, _s0, _n0, _why = config_prompt.auto_minimax_dynamic_choice(
+                        _sp, None, max_seconds=AUTO10_MAX_SECONDS if _auto10 else None)
                     _speech_speed = 1.0
                     _why = _why.split("→")[0] + "→ 跟场景音频（不说快）"
             elif not _will_audio:
@@ -943,8 +982,12 @@ def open_video_prompt_dialog(
             from utility import sd_image_processor as _sdp_c
 
             _backend_max = _sdp_c.TELA_MAX_SECONDS if _is_tela else _sdp_c.MINIMAX_MAX_SECONDS
+            if _auto10:
+                _backend_max = min(_backend_max, AUTO10_MAX_SECONDS)
             if _segment_cap <= 0:
                 _segment_cap = _backend_max
+            elif _auto10:
+                _segment_cap = min(_segment_cap, AUTO10_MAX_SECONDS)
         if _kind == "story_chain" and _clip_audio_seconds > _segment_cap + 0.05:
             _chain_seconds = _clip_audio_seconds
             if _segment_cap > 0:
@@ -997,37 +1040,29 @@ def open_video_prompt_dialog(
                     except Exception as exc:  # noqa: BLE001
                         print(f"⚠️ story 没保存：{exc}")
 
-            if _kind == "story_link":
-                # 和分节同一套提炼：从讲话里取出要演的事，再按视频的段数切成连续的小段。不拆成多场。
+            def _three_sections() -> list:
+                """故事栏里按原意重述的一到三节。带说话标记的原文分组不算。没有合格的，就从讲话重述。"""
+                from utility.scene_beats import (
+                    DEVELOP_PERFORM, format_marked_story, parse_marked_story, sections_from_speech,
+                )
+
+                marked = parse_marked_story(str(live_scene.get("story") or ""))
+                if len(marked) in (1, 2, 3):
+                    print(f"表演故事：故事栏里已有按原意重述的 {len(marked)} 节，按这 {len(marked)} 节演")
+                    return marked
                 _src = str(live_scene.get("speak_action") or "").strip()
-                _vis = str(live_scene.get("visual") or "").strip()
-                _stage = str((_look.get("stage") if isinstance(_look, dict) else "") or "").strip()
-                _who = str(live_scene.get("actor") or "").strip()
-                _n = int((_link_plan or {}).get("hops") or 1)
-                _parts = []
-                if _src and _n > 1:
-                    _sys, _user = config_prompt.performed_story_parts_prompts(
-                        _src, visual=_vis, stage=_stage, actors=_who, parts=_n)
-                    _parts = config_prompt.parse_story_parts(_strata(_sys, _user), _n)
-                    if len(_parts) != _n:
-                        print(f"表演故事 · 连接：Strata 没有分成 {_n} 段，改按句子切成 {_n} 段")
-                        _parts = config_prompt.fallback_story_parts(_src, _n)
-                    _link_stories = list(_parts)
-                    _write_one(" ".join(_parts))
-                    print(f"表演故事 · 连接：故事分成 {_n} 小段，仍是这一场，不拆场景")
-                    for _i, _bit in enumerate(_parts, 1):
-                        print(f"表演故事 · 连接：第 {_i}/{_n} 小段：{_bit}")
-                elif _src:
-                    _one = _strata(*config_prompt.performed_story_prompts(
-                        _src, visual=_vis, stage=_stage, actors=_who))
-                    if _one:
-                        _write_one(" ".join(_one.split()))
-                        print("表演故事 · 连接：只有一段，story 写在这一场上")
-                    else:
-                        print("表演故事 · 连接：没提炼出来，用原来的讲话当要演的内容")
-                else:
-                    print("表演故事 · 连接：这一场没有讲话，没法提炼故事")
-            elif _story_piece(live_scene):
+                if not _src:
+                    print("表演故事：故事栏不是按原意重述的一到三节，也没有讲话可以重述")
+                    return []
+                _parts = sections_from_speech(_src, DEVELOP_PERFORM, _strata)
+                if len(_parts) not in (1, 2, 3):
+                    print("表演故事：没有按原意重述成一到三节，也切不成三节")
+                    return []
+                _write_one(format_marked_story(_parts))
+                print(f"表演故事：已按原意把讲话重述成 {len(_parts)} 节")
+                return list(_parts)
+
+            if _story_piece(live_scene):
                 _part_no = int(live_scene.get("story_part") or 0)
                 _part_n = int(live_scene.get("story_parts") or 0)
                 print(f"这一场已是 story 的第 {_part_no}/{_part_n} 节，不再拆")
@@ -1036,51 +1071,108 @@ def open_video_prompt_dialog(
                     _chain_seconds = 0.0
                     if _segment_cap > 0 and _clip_audio_seconds > _segment_cap + 0.05:
                         _dur = f"{_segment_cap:.10g}s"
+            elif _kind == "story_link":
+                from utility.scene_beats import format_marked_story
+                from utility.story_link import hop_stories, story_frames_error
+
+                _parts = _three_sections()
+                _bad_frames = story_frames_error(live_scene)
+                if _bad_frames:
+                    print(f"表演故事 · 连接：{_bad_frames}")
+                    if quiet:
+                        raise RuntimeError(_bad_frames)
+                    messagebox.showwarning("生场视频", _bad_frames, parent=dlg)
+                    return
+                _link_stories = hop_stories(_parts, _link_chain)
+                _link_full_story = " ".join(format_marked_story(_parts).split())
+                _write_one(format_marked_story(_parts))
+                print(
+                    f"表演故事 · 连接：{len(_parts)} 节对上 "
+                    f"{_link_plan['hops'] if _link_plan else 0} 段，不拆场景"
+                )
+                for _i, _bit in enumerate(_link_stories, 1):
+                    print(f"表演故事 · 连接：第 {_i} 段：{_bit}")
             else:
-                _src = str(live_scene.get("speak_action") or "").strip()
-                _vis = str(live_scene.get("visual") or "").strip()
-                _stage = str((_look.get("stage") if isinstance(_look, dict) else "") or "").strip()
-                _who = str(live_scene.get("actor") or "").strip()
                 _bounds = []
                 _n = 1
-                if _kind == "story_chain" and _clip_audio_seconds > 0 and _segment_cap > 0:
-                    from utility.minimax_segments import plan_packed_segments
+                _hop_paths = []
+                _chain_gen = 0.0
+                if _kind == "story_chain":
+                    from utility.scene_beats import parse_marked_story
+                    from utility.story_link import existing_link_images, plan_link, story_frames_error
 
-                    _plan = plan_packed_segments(_clip_audio_seconds, seg_max=_segment_cap)
-                    _bounds = [(a, b) for a, b, _sil in _plan]
-                    _n = max(1, len(_bounds))
-                _parts = []
-                if _src and _kind == "story_chain" and _n > 1:
-                    _sys, _user = config_prompt.performed_story_parts_prompts(
-                        _src, visual=_vis, stage=_stage, actors=_who, parts=_n)
-                    _parts = config_prompt.parse_story_parts(_strata(_sys, _user), _n)
-                    if len(_parts) != _n:
-                        print(f"表演故事：Strata 没有分成 {_n} 段，改按句子切成 {_n} 场")
-                        _parts = config_prompt.fallback_story_parts(_src, _n)
-                elif _src:
-                    _one = _strata(*config_prompt.performed_story_prompts(
-                        _src, visual=_vis, stage=_stage, actors=_who))
-                    if _one:
-                        _parts = [" ".join(_one.split())]
-                if _parts and _kind == "story_chain" and len(_parts) > 1:
-                    _fn = episode.get("split_story") if isinstance(episode, dict) else None
-                    _made = _fn(live_scene, _parts, _bounds) if callable(_fn) else []
-                    if _made and len(_made) > 1:
-                        _chain_seconds = 0.0
-                        if _bounds:
-                            _dur = f"{max(0.1, float(_bounds[0][1]) - float(_bounds[0][0])):.10g}s"
-                        _mirror_story()
-                    elif _made:
-                        print("表演故事：没拆成多场，整段 story 写在这一场上")
-                        _mirror_story()
+                    if len(parse_marked_story(str(live_scene.get("story") or ""))) in (1, 2, 3):
+                        _bad_frames = story_frames_error(live_scene)
+                        if _bad_frames:
+                            print(f"表演故事 · 分节：{_bad_frames}")
+                            if quiet:
+                                raise RuntimeError(_bad_frames)
+                            messagebox.showwarning("生场视频", _bad_frames, parent=dlg)
+                            return
+                    _imgs = existing_link_images(live_scene)
+                    if len(_imgs) >= 2:
+                        _hop_paths = [item["path"] for item in _imgs]
+                        _n = len(_imgs) - 1
+                        _cap_chain = _segment_cap if _segment_cap > 0 else 15.08
+                        _plink = plan_link(_clip_audio_seconds, len(_imgs), _cap_chain)
+                        _chain_gen = float(_plink["gen_seconds"])
+                        if _clip_audio_seconds > 0.05:
+                            _share = float(_plink["share_seconds"])
+                            _cursor = 0.0
+                            for _i in range(_n):
+                                _end_at = _clip_audio_seconds if _i == _n - 1 else _cursor + _share
+                                _bounds.append((_cursor, _end_at))
+                                _cursor = _end_at
+                        _names = "、".join(item["label"] for item in _imgs)
+                        print(
+                            f"表演故事分节：{_names}，共 {len(_imgs)} 张图，拆成 {_n} 场。"
+                            "每一场的故事是这一段，首帧和尾帧是这一段的两张图。"
+                        )
                     else:
-                        print("表演故事：没拆成多场，整段 story 写在这一场上")
-                        _write_one(" ".join(_parts))
+                        print("表演故事分节：首帧和尾帧不齐。")
+                _parts = _three_sections()
+                if _kind == "story_chain":
+                    from utility.story_link import story_frames_error
+
+                    _bad_frames = story_frames_error(live_scene)
+                    if _bad_frames:
+                        print(f"表演故事 · 分节：{_bad_frames}")
+                        if quiet:
+                            raise RuntimeError(_bad_frames)
+                        messagebox.showwarning("生场视频", _bad_frames, parent=dlg)
+                        return
+                if _kind == "story_chain" and _n > 1 and len(_parts) in (1, 2, 3):
+                    from utility.story_link import hop_stories
+
+                    _hop_text = hop_stories(_parts, _imgs)
+                    if len(_hop_text) == _n and all(_hop_text):
+                        for _i, _bit in enumerate(_hop_text, 1):
+                            print(f"表演故事分节：第 {_i}/{_n} 场的故事：{_bit}")
+                        _fn = episode.get("split_story") if isinstance(episode, dict) else None
+                        _made = _fn(live_scene, _hop_text, _bounds, hop_images=_hop_paths or None) if callable(_fn) else []
+                        if _made and len(_made) > 1:
+                            _chain_seconds = 0.0
+                            if _chain_gen > 0:
+                                _dur = f"{_chain_gen:.10g}s"
+                            _mirror_story()
+                        elif _made:
+                            print("表演故事：没拆成多场，三节仍写在这一场上")
+                            _mirror_story()
+                        else:
+                            print("表演故事：没拆成多场，三节仍写在这一场上")
+                    else:
+                        _bad_frames = "故事的节数和这些图对不上，不生成。"
+                        print(f"表演故事：{_bad_frames}")
+                        if quiet:
+                            raise RuntimeError(_bad_frames)
+                        messagebox.showwarning("生场视频", _bad_frames, parent=dlg)
+                        return
+                elif _parts and _kind == "story_chain":
+                    print(f"表演故事：{len(_parts)} 节对上这一场，不拆场")
                 elif _parts:
-                    _write_one(_parts[0])
-                    print("表演故事：story 写在这一场上，不拆场")
-                elif _kind == "story_chain" and _n > 1:
-                    print(f"表演故事：没有分成 {_n} 段连续的 story，这一场不拆，用原来的讲话")
+                    print(f"表演故事：{len(_parts)} 节写在这一场上，不拆场")
+                elif _kind == "story_chain":
+                    print("表演故事：故事和画面没有对上，这一场不生成")
                 else:
                     print("表演故事：没提炼出来，用原来的讲话当要演的内容")
             scenes = config_prompt.story_prompt_scenes(scenes)
@@ -1129,6 +1221,8 @@ def open_video_prompt_dialog(
         frames = "two" if _last_path else ("one" if performance else "one")
         if _kind == "story_link" and len(_link_chain) >= 2:
             frames = "two"  # 每一段都是从这一张走到下一张，不看对话框里的尾帧选项
+        elif _kind == "story_chain" and _frame_path("current:clip_image") and _frame_path("current:clip_image_last"):
+            frames = "two"  # 分节后每一场自己的首帧和尾帧，不看对话框里的尾帧选项
         target_style = ", ".join(filter(None, (style, config_prompt.scene_style_short(_look.get("scene_style")))))
         _ev = config_prompt.normalize_video_evolve(selected(evolve_var))
         try:
@@ -1213,6 +1307,12 @@ def open_video_prompt_dialog(
             if _kind == "story_link" and len(_link_chain) >= 2:
                 start = _link_chain[0]["path"]
                 end = _link_chain[1]["path"]
+            elif _kind == "story_chain":
+                _hop_a = _frame_path("current:clip_image")
+                _hop_b = _frame_path("current:clip_image_last")
+                if _hop_a and _hop_b:
+                    start, end = _hop_a, _hop_b
+                    frames = "two"
 
             def _remember(new, path):
                 if new and new != path and callable(on_scene_record):
@@ -1303,7 +1403,7 @@ def open_video_prompt_dialog(
         # t395u: MiniMax 只剩两个参考图工作流（8 步快速 / Pika 6 步），都附肖像（t392u：只给场景图里没有的人）
         _mm_r2v = _cfg_mm.is_minimax(backend) and _sdp_wf.normalize_h3_workflow(selected(h3_wf_var)) in ("r2v_fast8", "r2v_pika6")
         _head = 2 if frames == "two" else 1  # 有尾帧时人物从第 3 张起，没有时从第 2 张起
-        _link_portraits = _kind == "story_link"  # 连接每一段都带这一场的人物肖像
+        _link_portraits = _kind in ("story_link", "story_chain")  # 每一段都带人物肖像，只用来认人
         if (backend == "grok" or _mm_r2v or (performance and backend == "gemini")) and images and callable(get_actor_portraits) \
                 and (_use_actor or _link_portraits) and (not _pp_profile or _link_portraits):  # t424u: 没勾人物不附肖像；t426u: 无讲话档不附肖像
             try:
@@ -1396,7 +1496,10 @@ def open_video_prompt_dialog(
                 if _pres["refs"] or _args.get("frames") == "two":
                     p = config_prompt.h3_portrait_reference_block(
                         _pres["refs"], has_last=(_args.get("frames") == "two"),
-                        spoken=config_prompt.VIDEO_NO_VOICE_RULE not in p,  # t467u
+                        spoken=not (
+                            config_prompt.VIDEO_NO_VOICE_RULE in p
+                            or config_prompt.SPEAKING_STORY_SILENT_RULE in p
+                        ),  # 没人说话 / 表演故事：不写「每句台词由谁说」
                     ) + "\n\n" + p
                 return p
 
@@ -1496,9 +1599,9 @@ def open_video_prompt_dialog(
             extra["story_link_audio_seconds"] = _link_plan["audio_seconds"]
             extra["story_link_gen_seconds"] = _link_plan["gen_seconds"]
             extra["frames"] = "two"
-            if len(_link_stories) > 1:
+            if _link_stories and len(_link_stories) == int(_link_plan["hops"]):
                 extra["story_link_stories"] = list(_link_stories)
-                extra["story_link_story"] = " ".join(_link_stories)
+                extra["story_link_story"] = _link_full_story or " ".join(_link_stories)
         # t151u: 记下这一场的语速档，导入视频时自动按它放慢（1.0 = 不变速，也记，盖掉旧的）
         _eff_speed = _speech_speed if _amode == "none" else 1.0  # t165u: Grok / Gemini 说快了也记，导入时放慢
         extra["speech_speed"] = _eff_speed
@@ -1582,7 +1685,8 @@ def open_video_prompt_dialog(
 
         # t458u: 第一条（绝对优先）按对话框「转场」选择写；MiniMax 没有翻书 / 叠化演进，不写那句例外
         _shot_kw = dict(cut=selected(cut_var),
-                        evolve=selected(evolve_var) if (frames != "two" and not _cfg_mm.is_minimax(backend)) else "keep")
+                        evolve=selected(evolve_var) if (frames != "two" and not _cfg_mm.is_minimax(backend)) else "keep",
+                        two_frames=(frames == "two"))  # t283: 首帧 + 尾帧 → 不转场改为首帧→尾帧缓慢演变
 
         def _seal(text: str) -> str:
             """Strata 打磨完（或没用 Strata）以后再加：第一行固定，第二行是对话框里的 FYI。"""
@@ -1876,9 +1980,13 @@ def open_video_prompt_dialog(
         _rb.pack(anchor=tk.W)
         length_radios.append(_rb)
     # t225u: 自动 = 每一场按讲话长度挑（不加音频时）；加了音频整组灰掉
-    _rb = ttk.Radiobutton(length_box, text="自动", value="auto", variable=duration_var)
+    # t283: 「自动」拆成「自动15.1秒」（默认，原来的自动）和「自动10秒」（同样的算法，上限 10 秒）
+    _rb = ttk.Radiobutton(length_box, text="自动15.1秒", value="auto", variable=duration_var)
     _rb.pack(anchor=tk.W)
     length_radios.append(_rb)
+    _rb = ttk.Radiobutton(length_box, text="自动10秒", value="auto10", variable=duration_var)
+    _rb.pack(anchor=tk.W)
+    length_radios.append(_rb)  # length_radios[4]
     auto_info_lbl = ttk.Label(length_box, text="", foreground="#0a5", wraplength=170, justify=tk.LEFT)  # t169u
     auto_info_lbl.pack(anchor=tk.W)
     # t418u: MiniMax 没有讲话时只显示这三个（不自动）；平时不显示
@@ -1944,8 +2052,16 @@ def open_video_prompt_dialog(
     mm_under.pack(side=tk.TOP, anchor=tk.W, fill=tk.X, pady=(6, 0))
     enhance_box = ttk.LabelFrame(mm_under, text="尾帧增强", padding=(8, 4))
     enhance_box.pack(side=tk.LEFT, anchor=tk.N)
+    from utility.comfy_image_health import seedvr2_ready as _seedvr2_ready
+
     for value, label in _vs_enh.LAST_FRAME_ENHANCE_OPTIONS:
-        ttk.Radiobutton(enhance_box, text=label, value=value, variable=enhance_var).pack(anchor=tk.W)
+        _rb = ttk.Radiobutton(enhance_box, text=label, value=value, variable=enhance_var)
+        _rb.pack(anchor=tk.W)
+        if value == "seedvr2" and not _seedvr2_ready():
+            _rb.state(["disabled"])
+    if not _seedvr2_ready():
+        ttk.Label(enhance_box, text="自检时 SeedVR2 不可用，生视频前不修复。",
+                  foreground="#a30", wraplength=180).pack(anchor=tk.W)
     # 场景音频的「不加 / 作为说话 / 作为唱歌」收进上面的视频类型。这里不再单列。
 
     # t166u: 提交前用本机 Strata 精简提示词（默认开，记在项目里）
@@ -2020,27 +2136,29 @@ def open_video_prompt_dialog(
         for rb in mm_fixed_radios:
             rb.pack_forget()
         if mm:
-            length_radios[3].configure(text="自动（估算）")
+            length_radios[3].configure(text="自动15.1秒")
             for rb, (v, t) in zip(length_radios[:3], (("15s", "15秒"), ("10s", "10秒"), ("5s", "5秒"))):
                 rb.configure(value=v, text=t)
             for rb in length_radios:
                 rb.pack_forget()
             length_radios[3].pack(anchor=tk.W)
+            length_radios[4].pack(anchor=tk.W)
             for rb in length_radios[:3]:
                 rb.pack(anchor=tk.W)
             auto_info_lbl.pack_forget()
             auto_info_lbl.pack(anchor=tk.W)
             _cur = {"6s": "5s", "7s": "5s", "9s": "10s", "12s": "15s"}.get(duration_var.get(), duration_var.get())
-            if _cur not in ("auto", "5s", "10s", "15s"):
+            if _cur not in ("auto", "auto10", "5s", "10s", "15s"):
                 _cur = "auto"
             _set_len_quiet(_cur)
         else:
             length_radios[3].pack_forget()
+            length_radios[4].pack_forget()
             for rb, v in zip(length_radios[:3], _LEN_STD):
                 rb.configure(value=v, text=v[:-1] + "秒")
                 if not rb.winfo_ismapped():
                     rb.pack(anchor=tk.W, before=auto_info_lbl)
-            _cur = {"7s": "6s", "13s": "12s", "9s": "10s", "12s": "15s", "auto": "10s"}.get(
+            _cur = {"7s": "6s", "13s": "12s", "9s": "10s", "12s": "15s", "auto": "10s", "auto10": "10s"}.get(
                 duration_var.get(), duration_var.get())
             if _cur not in _LEN_STD:
                 _cur = "10s"
@@ -2064,16 +2182,22 @@ def open_video_prompt_dialog(
         _refresh_auto_info(mm, with_audio)
 
     def _refresh_auto_info(mm, with_audio) -> None:
-        """「自动」现在会选什么（和提交、导入同一个函数）。"""
+        """长度选项跟着视频类型走。配说话、配唱歌可以自动；说话动作和表演故事只能选死秒数。"""
         try:
-            if video_kind_var.get() == "story_link" and mm:
-                cap = "15.08" if _cfg_prefs.is_tela(backend_var.get()) else "11.54"
-                auto_info_lbl.config(text=f"按图等分\n一段最长 {cap} 秒")
-                _set_len_quiet("auto")
-                for rb in length_radios[:3]:
+            _kind_len = config_prompt.normalize_video_kind(video_kind_var.get())
+            if not config_prompt.duration_follows_audio(_kind_len):
+                for rb in length_radios[3:]:
                     rb.state(["disabled"])
+                for rb in length_radios[:3]:
+                    rb.state(["!disabled"])
+                if duration_var.get() in ("auto", "auto10"):
+                    _set_len_quiet("15s")
+                if _kind_len == "speak":
+                    auto_info_lbl.config(text="选死秒数\n讲话更长就说快")
+                else:
+                    auto_info_lbl.config(text="按故事节数分段\n音频等分后再缩放画面")
                 return
-            for rb in length_radios[:3]:
+            for rb in length_radios:
                 rb.state(["!disabled"])
             if with_audio:
                 auto_info_lbl.config(text="跟场景音频\n4.46–" + (
@@ -2183,9 +2307,10 @@ def open_video_prompt_dialog(
         _dual = (_cfg_prefs.is_minimax(backend) and callable(episode.get("generate"))
                  and not single)
         if _story_single:
-            _ep_note = ("表演故事分节：这一场按音频切开。前面每一节打满这一档的最长（tela 是 15.08 秒），"
-                        "最后一节是剩下的。每一节做完自动用原来的音频导入，末帧当下一节的首帧，接着做下一节，"
-                        "不再弹出导入窗口。")
+            _ep_note = ("表演故事分节：分成几场只看故事有几节。"
+                        "一节是首帧和尾帧，两节再加 Frame 1，三节再加 Frame 2。对不上的场报错，不生成。"
+                        "音频按节数等分。拆开的场列在一张表上。MiniMax 连得上的机器一起做，一台做完就领下一场。"
+                        "谁先做完谁先导入这一场，不等其他场。没做成的场不导入。")
         elif single:
             _ep_note = (f"这一场的讲话按 <Ns> / <s> 分成 {_segs[0]} 节，一节一节生成：每节做完插成前面一场，"
                         "末帧原样作为下一节的起始图。生成下一节深视频之前，这张图还没增强过才提高分辨率。")
@@ -2204,8 +2329,9 @@ def open_video_prompt_dialog(
                    else (" MiniMax 双机（" + ("tela" if _cfg_prefs.is_tela(backend) else "ComfyUI")
                          + "，I12700 + asus-ai）：按原场轮流，一台做这一场，另一台同时做下一场。") if _dual
                    else " 一场做完、下载好再提交下一场。")
-                + ((" 表演故事分节：这一原场拆出的几节占住同一台，一节做完，末帧增强后当下一节的首帧，"
-                    "再做下一节。这台做完才去记录表里的下一场原场。") if _kind_note == "story_chain" and _dual else "")
+                + ((" 表演故事分节：按图拆开的每一场列在一张表上。一台机器领一场，做完就领下一场。"
+                    "两台都在做就停，等有一台做完再准备下一场。谁先做完谁先导入，不等其他场。"
+                    "没做成的场不导入，已经导入的留着。") if _kind_note == "story_chain" and _dual else "")
                 + ((" 配说话 / 配唱歌：这一原场的各段也留在拿到它的那一台，不拆给另一台。")
                    if _kind_note in ("talk", "sing") and _dual else "")
                 + (f" 其中 {_seg_scenes} 场的讲话要分节（<Ns> / <s>），一节一节生成，这几节留在拿到这一场的那一台。"
@@ -2478,6 +2604,12 @@ def open_video_prompt_dialog(
                     return
                 next_scene = group[nxt]
                 finished = group[nxt - 1]
+                if next_scene.get("story_frames"):
+                    sg["part"] = nxt
+                    sg["start"] = ""
+                    print(f"表演故事分节：第 {nxt + 1} 节用自己的首帧和尾帧，不接上一段的末帧")
+                    dlg.after(300, lambda: step(i))
+                    return
                 _enh = _vs_enh.normalize_last_frame_enhance(selected(enhance_var))
                 style_now = (_look.get("visual_style") or get_style() or "").strip()
                 _enh_account = (account or _last_submit.get("account") or "") if _enh == "grok" else ""
@@ -2733,6 +2865,13 @@ def open_video_prompt_dialog(
                             ev.set()
                             return
                         next_scene = group[nxt_i]
+                        if next_scene.get("story_frames"):
+                            sg["part"] = nxt_i
+                            sg["start"] = ""
+                            job["label"] = f"第{k_no + job['i']}场 · 第{nxt_i + 1}/{len(group)}节"
+                            log(f"{job['label']}：用自己的首帧和尾帧，不接上一段的末帧，仍在 {_mmd.server_label(job['server'])}")
+                            _arm_split(job, slot, ev)
+                            return
                         _enh = _vs_enh.normalize_last_frame_enhance(selected(enhance_var))
                         style_now = (_look.get("visual_style") or get_style() or "").strip()
                         _enh_account = (account or _last_submit.get("account") or "") if _enh == "grok" else ""
@@ -3226,10 +3365,277 @@ def open_video_prompt_dialog(
 
             threading.Thread(target=prep, daemon=True).start()
 
+        def _run_story_chain_parallel() -> None:
+            """分节：拆开的每一场是表上的一行。一台机器领一场，做完就领下一场，谁先做完谁先导入。"""
+            import threading
+            import time as _time_wait
+
+            from utility import minimax_dual as _mmd_chain
+            from utility.story_link import ChainTable, start_chain_workers
+
+            def st(msg) -> None:
+                print("🎬 " + str(msg))
+
+                def ui() -> None:
+                    try:
+                        pvar.set(str(msg)[:800])
+                    except tk.TclError:
+                        pass
+
+                try:
+                    dlg.after(0, ui)
+                except tk.TclError:
+                    pass
+
+            def prep() -> None:
+                try:
+                    keys = _mmd_chain.dual_servers(backend)
+                    loads = _mmd_chain.probe_servers(keys)
+                except Exception as exc:  # noqa: BLE001
+                    dlg.after(0, lambda: finish(f"表演故事 · 分节：{exc}", False))
+                    return
+                up = [k for k in keys if loads.get(k) is not None]
+                if not up:
+                    kind = "tela" if _cfg_prefs.is_tela(backend) else "ComfyUI"
+                    dlg.after(0, lambda: finish(f"表演故事 · 分节：{kind} 的机器都连不上，没有提交。", False))
+                    return
+                st("表演故事 · 分节：用 " + "、".join(_mmd_chain.server_label(k) for k in up))
+                table = ChainTable()
+                gate = {"n": 0, "closed": False}
+                lock = threading.Lock()
+                imp_q = []
+                imp_busy = {"v": False}
+                notes = []
+                machine_n = len(up)
+
+                def maybe_finish() -> None:
+                    with lock:
+                        if gate["n"] or not gate["closed"]:
+                            return
+                    ok_n = state["ok"]
+                    body = "\n".join(notes)
+                    finish(
+                        f"表演故事 · 分节：{ok_n} 场已导入。"
+                        + ("没做成的场没有导入，已经导入的留着。" if ok_n != len(notes) or not notes else "")
+                        + (("\n" + body) if body else ""),
+                        bool(notes) and ok_n == len(notes),
+                    )
+
+                def pump() -> None:
+                    if imp_busy["v"] or not imp_q:
+                        return
+                    imp_busy["v"] = True
+                    scene, path, label, origin = imp_q.pop(0)
+                    try:
+                        pvar.set(f"{label}：视频好了，正在导入…")
+                    except tk.TclError:
+                        pass
+
+                    def imported(ok, why="") -> None:
+                        if ok:
+                            state["ok"] += 1
+                            state["files"].append(path)
+                            notes.append(f"{label}：已导入")
+                            keep = episode.get("keep_story")
+                            if callable(keep) and origin is not None:
+                                try:
+                                    keep(origin)
+                                except Exception as exc:  # noqa: BLE001
+                                    print(f"⚠️ 分节完成标记没记下：{exc}")
+                            done = episode.get("mark_done") if isinstance(episode, dict) else None
+                            if callable(done):
+                                try:
+                                    done(scene)
+                                except Exception as exc:  # noqa: BLE001
+                                    print(f"⚠️ 批处理勾选没有取消：{exc}")
+                        else:
+                            notes.append(f"{label}：导入失败（{why}）")
+                            print(f"⚠️ {label}：视频做好了，导入失败：{why}")
+                        imp_busy["v"] = False
+                        with lock:
+                            gate["n"] -= 1
+                        pump()
+                        maybe_finish()
+
+                    try:
+                        episode["import"](scene, path, lambda ok, why="": dlg.after(0, lambda: imported(ok, why)))
+                    except Exception as exc:  # noqa: BLE001
+                        imported(False, str(exc))
+
+                def on_row(row, path, error) -> None:
+                    with lock:
+                        gate["n"] += 1
+
+                    def ui() -> None:
+                        label = row.get("label") or "这一场"
+                        if error or not path:
+                            notes.append(f"{label}：没有导入（{error or '没有视频'}）")
+                            st(f"{label}：没有导入。{error or '没有视频'}")
+                            with lock:
+                                gate["n"] -= 1
+                            maybe_finish()
+                            return
+                        imp_q.append((row.get("scene"), path, label, row.get("origin")))
+                        pump()
+
+                    try:
+                        dlg.after(0, ui)
+                    except tk.TclError:
+                        with lock:
+                            gate["n"] -= 1
+
+                def generate(p, imgs, ex, server, status):
+                    return episode["generate"](p, imgs, ex, server, status)
+
+                crew = start_chain_workers(table, up, generate, on_row, st)
+
+                def _stop() -> bool:
+                    return bool(state["stop"])
+
+                def _hold(msg: str) -> bool:
+                    if table.inflight() >= machine_n:
+                        st(msg)
+                    return table.wait_free(machine_n, _stop)
+
+                def _section_label(origin_label, sc) -> str:
+                    try:
+                        part = int(sc.get("story_part") or 1)
+                        total = int(sc.get("story_parts") or 1)
+                    except (TypeError, ValueError):
+                        part, total = 1, 1
+                    if total >= 2:
+                        return f"{origin_label} 第{part}/{total}节"
+                    return origin_label
+
+                def _prompt_for(sc, label):
+                    caught = {}
+
+                    def deliver(final_prompt, images, extra, _box=caught) -> None:
+                        _box["prompt"] = final_prompt
+                        _box["images"] = list(images or [])
+                        _box["extra"] = dict(extra or {})
+                        _box["ok"] = True
+
+                    _episode_state["started"] = False
+                    try:
+                        on_go(backend, "", deliver=deliver, quiet=True)
+                    except Exception as exc:  # noqa: BLE001
+                        return str(exc)
+                    if _episode_state.get("started") and not caught.get("ok"):
+                        st(f"{label}：等 Strata 把这一场的提示词做完，再提交。")
+                        deadline = _time_wait.time() + 300
+                        while not caught.get("ok") and not caught.get("err"):
+                            if _stop() or _time_wait.time() > deadline:
+                                break
+                            _time_wait.sleep(0.05)
+                    if not caught.get("ok"):
+                        return caught.get("err") or "提示词没有做出来"
+                    return caught
+
+                cursor = 0
+                while cursor < len(todo):
+                    if _stop():
+                        st("已停止：还没提交的场不再交。已经在做的场会做完。")
+                        break
+                    if not single and not is_marked(todo[cursor]):
+                        st(f"第{k_no + cursor}场：没有勾选，跳过")
+                        cursor += 1
+                        continue
+                    if not _hold("两台都在生成，等一台做完再准备下一场。"):
+                        st("已停止：还没提交的场不再交。已经在做的场会做完。")
+                        break
+                    i = cursor
+                    origin = todo[i]
+                    cursor += 1
+                    origin_label = f"第{k_no + i}场" if not single else "这一场"
+                    try:
+                        episode["select"](origin)
+                    except Exception as exc:  # noqa: BLE001
+                        st(f"{origin_label}：切换场景失败（{exc}），这一场跳过")
+                        continue
+                    built = _prompt_for(origin, origin_label)
+                    if isinstance(built, str):
+                        st(f"{origin_label}：{built}，这一场跳过")
+                        continue
+                    group_fn = episode.get("story_group")
+                    group = []
+                    if callable(group_fn):
+                        try:
+                            group = [s for s in (group_fn(origin) or []) if isinstance(s, dict)]
+                        except Exception as exc:  # noqa: BLE001
+                            print(f"⚠️ 分节没对上：{exc}")
+                    if origin not in group:
+                        group = [origin, *[s for s in group if s is not origin]]
+                    st(f"{origin_label}：拆成 {len(group)} 场，写进表里。一台领一场。")
+                    pending = list(group)
+                    first = pending.pop(0)
+                    table.push({
+                        "label": _section_label(origin_label, first),
+                        "scene": first,
+                        "origin": origin,
+                        "prompt": built["prompt"],
+                        "images": built["images"],
+                        "extra": built["extra"],
+                    })
+                    st(table.text())
+                    while pending:
+                        if _stop():
+                            st("已停止：还没提交的场不再交。已经在做的场会做完。")
+                            pending.clear()
+                            break
+                        if not _hold("两台都在生成，等一台做完再提交下一场。"):
+                            st("已停止：还没提交的场不再交。已经在做的场会做完。")
+                            pending.clear()
+                            break
+                        nxt = pending.pop(0)
+                        nxt_label = _section_label(origin_label, nxt)
+                        try:
+                            episode["select"](nxt)
+                        except Exception as exc:  # noqa: BLE001
+                            st(f"{nxt_label}：切换场景失败（{exc}），这一场跳过")
+                            continue
+                        built_n = _prompt_for(nxt, nxt_label)
+                        if isinstance(built_n, str):
+                            st(f"{nxt_label}：{built_n}，这一场跳过")
+                            continue
+                        table.push({
+                            "label": nxt_label,
+                            "scene": nxt,
+                            "origin": origin,
+                            "prompt": built_n["prompt"],
+                            "images": built_n["images"],
+                            "extra": built_n["extra"],
+                        })
+                        st(f"{nxt_label}已提交。两台都占着时不再交下一场。")
+                        st(table.text())
+                table.close()
+                crew.join()
+
+                def closed() -> None:
+                    with lock:
+                        gate["closed"] = True
+                    maybe_finish()
+
+                try:
+                    dlg.after(0, closed)
+                except tk.TclError:
+                    closed()
+
+            threading.Thread(target=prep, daemon=True).start()
+
         _link_episode = _dual and config_prompt.normalize_video_kind(
             selected(video_kind_var), selected(audio_mode_var)) == "story_link"
+        _chain_parallel = (
+            _cfg_prefs.is_minimax(backend)
+            and config_prompt.normalize_video_kind(
+                selected(video_kind_var), selected(audio_mode_var)) == "story_chain"
+            and callable(episode.get("generate"))
+        )
         if _link_episode:
             _run_story_link_episode()
+            return
+        if _chain_parallel:
+            _run_story_chain_parallel()
             return
         if _dual:
             run_dual()
@@ -3241,19 +3647,17 @@ def open_video_prompt_dialog(
         ep_btn.pack(side=tk.TOP, fill=tk.X, pady=(6, 0))
     audio_note = ttk.Label(
         advanced,
-        text="说话动作按讲话估算长度，只有讲话里的 <s> 才分成多场。导入时留下新视频自己的声音。"
-        "配说话、配唱歌、表演故事导入时不要新视频的声音，接上这一场原来的音频；分节后接的是切开的那一段，音频长度不变。"
-        "配说话、配唱歌按所选长度对口型，只有 MiniMax 能用，不分析故事。"
-        "表演故事先用 Strata 从讲话里提炼要演的事，人物用动作和环境表演。"
-        "分节按所选长度把这一场拆成连续几场，每场一个 story：第一场起头，后面接着演，最后一场收束。"
+        text="说话动作选死 15 秒、10 秒或 5 秒，没有自动。讲话更长就说快。只有讲话里的 <s> 才分成多场。导入时留下新视频自己的声音。"
+        "配说话、配唱歌才有自动：自动是一段最长大约 15 秒，自动10秒是一段最长 10 秒，实际多长看声音，用来对口型。"
+        "配说话、配唱歌、表演故事导入时不要新视频的声音，接上这一场原来的音频；分节后接的是切开的那一段。"
+        "表演故事也没有自动，只选 15 秒、10 秒或 5 秒。分成几段只看故事有几节，跟音频多长无关。"
+        "一节只要首帧和尾帧，两节再加 Frame 1，三节再加 Frame 2。对不上就报错，不生成。"
+        "每一段演对应的那一节。音频按节数等分，画面再缩放到分到的那一段。"
+        "生成时画面只在这一段的两张图之间慢慢变，最后落在尾帧，不切到别的镜头。"
         "有一节没生成成功就不导入，拆开的几场退回原来那一场，原来的视频和音频都还原。"
-        "一次不拆场。"
-        "连接也不拆场：按已有的首帧、Frame、尾帧等分音频。"
-        "Strata 把讲话提炼成同样段数的连续小故事，每一段视频只演自己那一小段，拼起来是整场的故事。"
-        "拼好后丢掉生成的声音，"
-        "画面伸缩到和这一场音频一样长，再灌回原来的声音。"
-        "一段平分超过最长（tela 15.08 秒，ComfyUI 11.54 秒）就按最长生成，拼完仍要伸缩。"
-        "MiniMax 可以选自动、15 秒、10 秒或 5 秒。5 秒是 5.17 秒（124 帧）。"
+        "一次不拆场。连接也不拆场，拼好后丢掉生成的声音，再灌回原来的声音。"
+        "平分超过所选秒数就按所选秒数生成，拼完仍要伸缩。"
+        "配说话、配唱歌可以选自动或自动10秒，也可以选 15 秒、10 秒或 5 秒。5 秒是 5.17 秒（124 帧）。"
         "tela 最长 15.08 秒，ComfyUI 最长 11.54 秒。Grok / Gemini 仍是 6 / 10 / 15 秒。"
         + ("" if _has_audio else "这一场没有音频，配说话和配唱歌不可用。"),
         foreground="#b05a00", wraplength=900, justify=tk.LEFT,

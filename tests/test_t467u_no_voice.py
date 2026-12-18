@@ -152,7 +152,8 @@ class PolishSplitTest(unittest.TestCase):
 
     def test_dialog_wiring(self):
         dlg = Path(ROOT, "gui/video_prompt_dialog.py").read_text(encoding="utf-8")
-        self.assertIn("spoken=config_prompt.VIDEO_NO_VOICE_RULE not in p,  # t467u", dlg)
+        self.assertIn("config_prompt.VIDEO_NO_VOICE_RULE in p", dlg)
+        self.assertIn("config_prompt.SPEAKING_STORY_SILENT_RULE in p", dlg)
 
 
 if __name__ == "__main__":

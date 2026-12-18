@@ -36,15 +36,17 @@ class NoPortraitCutTest(unittest.TestCase):
 
     def test_rule_allows_camera_forbids_zoom(self):
         r = cp.video_one_shot_rule("<Picture 1>")
-        for must in ("The camera may move slowly (pan, turn, drift or reposition", "the light may shift softly",
+        for must in ("The light may shift softly",  # t283: 基础画面句不再允许镜头移动
                      "never zooms in to one face", "never cuts to a portrait", "same place, background and people stay in view",
-                     "at about the size and place they have in <Picture 1>", "摄像机可以慢慢移动", "绝不推到一个人的脸"):
+                     "at about the size and place they have in <Picture 1>", "绝不推到一个人的脸"):
             self.assertIn(must, r)
+        self.assertNotIn("摄像机可以慢慢移动", r)  # t283
+        self.assertNotIn("may move slowly", r)
+        self.assertIn("locked and static", cp._video_flow_camera_line("none"))
         self.assertNotIn("framing", r)
         self.assertEqual(r.count("）"), 1)
         self.assertTrue(r.endswith("）"))
-        held = cp.video_one_shot_rule("<Picture 1>", hold_camera=True)
-        self.assertIn("holds still", held)
+        held = cp.video_one_shot_rule("<Picture 1>", hold_camera=True)  # t283: 不再区分 hold_camera
         self.assertNotIn("may move slowly", held)
         p = _h3_r2v()
         sp = cp._rule_span(p, cp.VIDEO_ONE_SHOT_PREFIX)

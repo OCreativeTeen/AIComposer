@@ -180,12 +180,28 @@ class PromptFlowsMixin:
                 item=row,
             )
 
+        def save_beat_story(text: str) -> None:
+            scene = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
+            if not isinstance(scene, dict):
+                return
+            scene["story"] = text
+            scene["story_part"] = 1
+            scene["story_parts"] = 1
+            if hasattr(self, "scene_story"):
+                self.scene_story.delete("1.0", tk.END)
+                self.scene_story.insert("1.0", text)
+            try:
+                self.workflow.save_scenes_to_json()
+            except Exception as exc:  # noqa: BLE001
+                print(f"找帧：故事没有存盘：{exc}")
+
         open_picture_prompt_dialog(
             self.root,
             self._nb_picture_btn,
             batch_scenes=batch_scenes,
             run_batch=self._run_picture_batch,
             run_beats=self._run_beat_frames,
+            save_story=save_beat_story,
             get_step_no=self._current_cover_step,
             get_project_cover=get_project_cover,
             get_project_covers=get_project_covers,
@@ -238,7 +254,7 @@ class PromptFlowsMixin:
         return out
 
     def _number_beat_portraits(self, people, scene_count, backend):
-        """肖像排在场景图后面。落脚点从 Image 2 起，三个发展点从 Image 3 起。放不下的不附。"""
+        """肖像排在场景图后面。尾帧从 Image 2 起，Frame 1、Frame 2 从更后面起。放不下的不附。"""
         from utility.portrait_refs import max_images, person_label
 
         room = max(0, max_images(backend) - int(scene_count or 0))
@@ -363,8 +379,8 @@ class PromptFlowsMixin:
         def one(scene, label) -> str:
             from utility.portrait_refs import max_images
             from utility.scene_beats import (
-                beat_image_prompt, beat_kept_slots, beat_ref_roles, beat_steps_from, beat_system,
-                beat_user, parse_scene_beats,
+                beat_image_prompt, beat_kept_slots, beat_ref_roles, beat_steps_for, best_start,
+                format_marked_story, frame_moments, parse_marked_story, sections_from_speech,
             )
             from utility.sfx_music import ask_strata
 
@@ -374,16 +390,44 @@ class PromptFlowsMixin:
                 return f"{label}：没有起始图"
             if not speech:
                 return f"{label}：没有讲话动作"
-            ui(lambda: var.set(f"{label}：正在从讲话里找落脚点和三个发展点"))
-            try:
-                beats = parse_scene_beats(ask_strata(
-                    beat_system(develop), beat_user(speech), timeout_s=90, max_tokens=800))
-            except Exception as exc:  # noqa: BLE001
-                return f"{label}：没找出落脚点和三个发展点（{exc}）"
-            print(f"找帧 {label}：落脚点 {beats['landing']}")
-            print(f"找帧 {label}：发展1 {beats['turn1']}")
-            print(f"找帧 {label}：发展2 {beats['turn2']}")
-            print(f"找帧 {label}：发展3 {beats['turn3']}")
+            parts = parse_marked_story(str(scene.get("story") or ""))
+            if len(parts) not in (1, 2, 3):
+                ui(lambda: var.set(f"{label}：正在按原意把讲话重述，能分就分开"))
+
+                def ask(system, user):
+                    return ask_strata(system, user, timeout_s=90, max_tokens=1200)
+
+                parts = sections_from_speech(speech, develop, ask)
+                if len(parts) not in (1, 2, 3):
+                    return f"{label}：没有按原意重述成一到三节，也切不成三节"
+            marked = format_marked_story(parts)
+            beats = frame_moments(parts)
+            for i, bit in enumerate(parts, 1):
+                print(f"找帧 {label}：第{i}节 {bit}")
+            print(f"找帧 {label}：尾帧落脚点 {beats['landing']}")
+            story_box: dict = {}
+            story_evt = threading.Event()
+
+            def put_story(text=marked, box=story_box, done_evt=story_evt):
+                try:
+                    scene["story"] = text
+                    scene["story_part"] = 1
+                    scene["story_parts"] = 1
+                    self.workflow.save_scenes_to_json()
+                    cur = self.workflow.get_scene_by_index(self.current_scene_index) if self.workflow else None
+                    if cur is scene and hasattr(self, "scene_story"):
+                        self.scene_story.delete("1.0", tk.END)
+                        self.scene_story.insert("1.0", text)
+                except Exception as exc:  # noqa: BLE001
+                    box["err"] = str(exc)
+                finally:
+                    done_evt.set()
+
+            ui(put_story)
+            if not story_evt.wait(30):
+                return f"{label}：故事写回超时"
+            if story_box.get("err"):
+                return f"{label}：故事写回失败（{story_box['err']}）"
             people = self._beat_portrait_rows(scene, start, cast if isinstance(cast, dict) else None)
             if people:
                 names = "、".join(
@@ -391,13 +435,21 @@ class PromptFlowsMixin:
                 )
                 print(f"找帧 {label}：主角肖像 {names}")
             made = {"start": start}
-            for role, key, title in beat_kept_slots(start_at):
+            used = best_start(start_at, len(parts))
+            if used != start_at:
+                back = {"clip": "从首帧", "last": "从尾帧", "frame1": "从 Frame 1"}.get(used, used)
+                print(f"找帧 {label}：故事是 {len(parts)} 节，退回{back}")
+            for role, key, title in beat_kept_slots(used):
                 kept = scene.get(key) or ""
                 if not (isinstance(kept, str) and kept and os.path.isfile(kept)):
                     return f"{label}：没有已有的 {title}，不能从这里接着做"
                 made[role] = kept
-            steps = beat_steps_from(start_at)
-            done_role = {"landing": "landing", "turn1": "frame1", "turn2": "frame2", "turn3": "frame3"}
+            steps = beat_steps_for(used, len(parts))
+            if not steps:
+                print(f"找帧 {label}：故事是 {len(parts)} 节，从这里接着做没有要生成的帧")
+                return ""
+            print(f"找帧 {label}：故事 {len(parts)} 节，生成 {'、'.join(title for _k, _s, title in steps)}")
+            done_role = {"landing": "landing", "turn1": "frame1", "turn2": "frame2"}
             for kind, slot, title in steps:
                 if stop["flag"]:
                     return f"{label}：已停止"
@@ -476,7 +528,7 @@ class PromptFlowsMixin:
                 win.destroy()
             except tk.TclError:
                 pass
-            note = f"找帧完成（{who}）：{done[0]}/{len(rows)} 场已写入 Clip Last、Frame 1、Frame 2、Frame 3。"
+            note = f"找帧完成（{who}）：{done[0]}/{len(rows)} 场已按故事的节数写入。一节只找尾帧，两节再找 Frame 1，三节再找 Frame 2。"
             if failed:
                 note += "\n" + "\n".join(failed[:12])
             print(note)
@@ -627,7 +679,7 @@ class PromptFlowsMixin:
             print(f"⚠️ 分节后保存 / 刷新失败：{exc}")
         return tok
 
-    def _split_story_scenes(self, scene, parts, bounds=None):
+    def _split_story_scenes(self, scene, parts, bounds=None, hop_images=None):
         """表演故事 · 分节：按 story 把当前场拆成连续几场并保存。一段时只写 story，不插新场。"""
         from project_manager import refresh_scene_media
         from utility import video_segments as vs
@@ -658,6 +710,7 @@ class PromptFlowsMixin:
         made = vs.split_story_scenes(
             scenes, scene, parts, bounds=bounds, cut_audio=cut_audio, cut_video=cut_video,
             audio_seconds=lambda p: ap.get_duration(p), store_media=store,
+            hop_images=hop_images,
         )
         token = vs.pop_story_undo(scene)
         if token and len(made) > 1:

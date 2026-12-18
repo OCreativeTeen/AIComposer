@@ -8,18 +8,66 @@ from __future__ import annotations
 
 import os
 
-# 首帧、中间的 Frame（缺的跳过）、尾帧。顺序就是连接顺序。
+# 首帧、Frame 1、Frame 2、尾帧。到 Frame 2 为止。Frame 3 有图也不参加生视频。
+# 最多 4 张图，所以一段场景最多分成 3 段。
 LINK_SLOTS = (
     ("clip_image", "首帧"),
     ("narration_image", "Frame 1"),
     ("narration_image_last", "Frame 2"),
-    ("zero_image", "Frame 3"),
     ("clip_image_last", "尾帧"),
 )
+MAX_LINK_HOPS = 3
+# 一张图代表故事走到第几节之后。首帧是还没开始，尾帧是三节都结束。
+_SLOT_RANK = {
+    "clip_image": 0,
+    "narration_image": 1,
+    "narration_image_last": 2,
+    "clip_image_last": 3,
+}
+
+
+_NEED_SLOTS = {
+    1: ("clip_image", "clip_image_last"),
+    2: ("clip_image", "narration_image", "clip_image_last"),
+    3: ("clip_image", "narration_image", "narration_image_last", "clip_image_last"),
+}
+
+
+def story_frames_error(scene) -> str:
+    """故事节数和首帧、Frame、尾帧必须对上。对不上就返回原因，调用方不生成。"""
+    from utility.scene_beats import parse_marked_story
+
+    if not isinstance(scene, dict):
+        return "没有这一场，没法生视频。"
+    parts = parse_marked_story(str(scene.get("story") or ""))
+    n = len(parts)
+    if n not in (1, 2, 3):
+        return "这一场的故事还没有分成一节、两节或三节，没法生视频。"
+    need = _NEED_SLOTS[n]
+    labels = dict(LINK_SLOTS)
+    have = []
+    for slot, _label in LINK_SLOTS:
+        path = str(scene.get(slot) or "")
+        if path and os.path.isfile(path):
+            have.append(slot)
+    if tuple(have) == need:
+        return ""
+    missing = [labels[slot] for slot in need if slot not in have]
+    extra = [labels[slot] for slot in have if slot not in need]
+    bits = []
+    if missing:
+        bits.append("缺了" + "、".join(missing))
+    if extra:
+        bits.append("多了" + "、".join(extra))
+    want = "、".join(labels[slot] for slot in need)
+    return f"故事有 {n} 节，画面要是 {want}。{'，'.join(bits)}。对不上，不生成。"
 
 
 def existing_link_images(scene) -> list:
-    """这一场真有文件的图，按首帧、Frame 1、Frame 2、Frame 3、尾帧。空的跳过。"""
+    """这一场真有文件的图，按首帧、Frame 1、Frame 2、尾帧。空的跳过。
+
+    Frame 3（zero_image）即使有文件也不算。看到 Frame 2 就停。最多 4 张，也就是最多 3 段。
+    """
     out = []
     if not isinstance(scene, dict):
         return out
@@ -27,7 +75,46 @@ def existing_link_images(scene) -> list:
         path = str(scene.get(slot) or "")
         if path and os.path.isfile(path):
             out.append({"slot": slot, "label": label, "path": path})
+        if len(out) >= MAX_LINK_HOPS + 1:
+            break
+    frame3 = str(scene.get("zero_image") or "")
+    if frame3 and os.path.isfile(frame3):
+        print("生视频：Frame 3 有图也不用，看到 Frame 2 为止，这一场最多分成三段。")
     return out
+
+
+def _full_points(bits) -> str:
+    return " ".join(f"{i}. {bit}" for i, bit in enumerate(bits[:3], 1) if bit)
+
+
+def hop_stories(parts, images) -> list:
+    """节数和段数一样时，一段演一节。
+
+    对不上的情况生视频会先报错，不会走到这里。下面只是段数和节数不同时的旧对法。
+    """
+    bits = [" ".join(str(p or "").split()) for p in list(parts or [])[:3]]
+    while len(bits) < 3:
+        bits.append("")
+    ranks = []
+    for item in images or []:
+        slot = item.get("slot") if isinstance(item, dict) else ""
+        if slot in _SLOT_RANK:
+            ranks.append(_SLOT_RANK[slot])
+    hops = max(0, len(ranks) - 1)
+    full = _full_points(bits)
+    real = [bit for bit in bits if bit]
+    if hops == len(real) and real:
+        return real
+    if hops >= 3:
+        return real[:3]
+    if hops == 2:
+        return [real[0] if real else "", full]
+    if hops == 1:
+        if ranks[-1] >= 3:
+            return [full]
+        chosen = [bits[i] for i in range(ranks[0], ranks[-1]) if i < 3 and bits[i]]
+        return [" ".join(chosen)] if chosen else [full]
+    return []
 
 
 def plan_link(audio_seconds: float, image_count: int, cap_seconds: float) -> dict:
@@ -38,6 +125,8 @@ def plan_link(audio_seconds: float, image_count: int, cap_seconds: float) -> dic
     hops = int(image_count) - 1
     if hops < 1:
         raise ValueError("表演故事 · 连接至少要两张图：首帧，再加上 Frame 或尾帧。")
+    if hops > MAX_LINK_HOPS:
+        hops = MAX_LINK_HOPS
     cap = float(cap_seconds or 0)
     if cap <= 0:
         cap = 15.08
@@ -88,7 +177,13 @@ def segment_prompt(base: str, index: int, hops: int, start_label: str, end_label
         f"Picture 1 is this segment's opening still ({start_label}). "
         f"Picture 2 is this segment's closing still ({end_label}). "
         f"This shot is about {float(seconds):.2f} seconds. "
-        "Move continuously from Picture 1 to Picture 2. Do not cut. "
+        "The picture changes only between these two stills. "
+        "Leave Picture 1 at once and move evenly toward Picture 2 across the whole shot. "
+        "By the middle the picture is already partway to Picture 2. "
+        "Land on Picture 2 as the shot ends. "
+        "Do not hold Picture 1 and jump to Picture 2 in the last seconds. "
+        "Do not cut to another shot. Do not switch to another scene. "
+        "Do not suddenly become any other picture in the middle. "
         "Portraits after Picture 2 name the same people. Do not copy their background."
     )
     text = " ".join(str(story or "").split())
@@ -140,6 +235,9 @@ def link_parts(prompt, images, extra) -> list:
         labels.append("")
     if len(chain) < 2:
         raise RuntimeError("表演故事 · 连接至少要两张图。")
+    if len(chain) > MAX_LINK_HOPS + 1:
+        chain = chain[:MAX_LINK_HOPS + 1]
+        labels = labels[:MAX_LINK_HOPS + 1]
     hops = len(chain) - 1
     gen_seconds = float(extra.get("story_link_gen_seconds") or 0)
     portraits = []
@@ -517,6 +615,197 @@ def start_link_workers(table: LinkTable, servers, generate, on_scene, status=Non
     table.set_on_ready(_on_ready)
 
     threads = [threading.Thread(target=work, args=(server,), daemon=True, name=f"story-link-{server}")
+               for server in servers]
+    for thread in threads:
+        thread.start()
+
+    class _Crew:
+        def join(self, timeout=None) -> None:
+            for thread in threads:
+                thread.join(timeout)
+
+    return _Crew()
+
+
+class ChainTable:
+    """分节表。每一行是拆出来的一个新场景。
+
+    完成的先后不保证。谁先做完，谁先把这一场的视频交出去导入。
+    一台机器做完就领下一行。某一场失败只停这一行，旁边的场照样做。
+    """
+
+    def __init__(self):
+        import threading
+
+        self._cv = threading.Condition()
+        self.rows = []
+        self._closed = False
+        self._on_done = None
+
+    def push(self, row) -> bool:
+        if not isinstance(row, dict) or row.get("scene") is None:
+            return False
+        item = {
+            "index": 0,
+            "label": str(row.get("label") or ""),
+            "scene": row.get("scene"),
+            "prompt": row.get("prompt") or "",
+            "images": list(row.get("images") or []),
+            "extra": dict(row.get("extra") or {}),
+            "state": "wait",
+            "path": "",
+            "server": "",
+            "error": "",
+            "tries": 0,
+            "origin": row.get("origin"),
+        }
+        with self._cv:
+            item["index"] = len(self.rows) + 1
+            self.rows.append(item)
+            self._cv.notify_all()
+            return True
+
+    def inflight(self) -> int:
+        with self._cv:
+            return self._inflight_locked()
+
+    def wait_free(self, limit: int, stop=None, timeout=None) -> bool:
+        import time
+
+        limit = max(1, int(limit or 1))
+        deadline = None if timeout is None else time.time() + float(timeout)
+        with self._cv:
+            while self._inflight_locked() >= limit:
+                if callable(stop) and stop():
+                    return False
+                remaining = None if deadline is None else deadline - time.time()
+                if remaining is not None and remaining <= 0:
+                    return False
+                self._cv.wait(0.2 if remaining is None else min(0.2, remaining))
+            if callable(stop) and stop():
+                return False
+            return True
+
+    def close(self) -> None:
+        with self._cv:
+            self._closed = True
+            self._cv.notify_all()
+
+    def text(self) -> str:
+        with self._cv:
+            lines = ["分节表（每一行是一个新场景，谁先做完谁先导入）"]
+            for row in self.rows:
+                where = row["server"] or "—"
+                state = row["state"]
+                mark = {"done": "完成", "running": "生成中", "failed": "失败", "wait": "等待"}.get(state, "等待")
+                tail = row["path"] if state == "done" else (_brief_error(row["error"]) if row["error"] and state != "running" else row["label"])
+                lines.append(f"第{row['index']}行  {row['label']}  {mark}  {where}  {tail}")
+            return "\n".join(lines)
+
+    def claim(self, server: str):
+        with self._cv:
+            while True:
+                row = self._next_waiting()
+                if row is not None:
+                    row["state"] = "running"
+                    row["server"] = server
+                    row["error"] = ""
+                    row["extra"]["minimax_server"] = server
+                    return row
+                if self._closed:
+                    return None
+                self._cv.wait(0.3)
+
+    def finish(self, row, path: str) -> None:
+        with self._cv:
+            row["state"] = "done"
+            row["path"] = str(path or "")
+            row["error"] = ""
+            self._cv.notify_all()
+        self._fire(row, row["path"], "")
+
+    def fail(self, row, error: str) -> bool:
+        """失败再领一次。再失败就只标这一行，不挡住别的场。永久失败返回 True。"""
+        with self._cv:
+            if row["tries"] < 1:
+                row["tries"] += 1
+                row["state"] = "wait"
+                row["server"] = ""
+                row["error"] = str(error or "")
+                self._cv.notify_all()
+                return False
+            row["state"] = "failed"
+            row["error"] = str(error or "")
+            self._cv.notify_all()
+        self._fire(row, "", row["error"] or "生成失败")
+        return True
+
+    def set_on_done(self, callback) -> None:
+        self._on_done = callback
+
+    def _fire(self, row, path: str, error: str) -> None:
+        callback = self._on_done
+        if not callable(callback):
+            return
+        try:
+            callback(row, path, error)
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 表演故事 · 分节：这一场交不出去：{exc}")
+
+    def _inflight_locked(self) -> int:
+        return sum(1 for row in self.rows if row["state"] in ("wait", "running"))
+
+    def _next_waiting(self):
+        for row in self.rows:
+            if row["state"] == "wait":
+                return row
+        return None
+
+
+def start_chain_workers(table: ChainTable, servers, generate, on_row, status=None):
+    """一台工人守一台机器。做完当前这场就立刻领表上的下一场。
+
+    on_row(row, path, error) 在工人线程里调用。一场做完就叫，不等其他场。
+    """
+    import threading
+
+    from utility.video_segments import video_file_usable
+
+    servers = [str(s) for s in (servers or []) if str(s or "")]
+    if not servers:
+        raise RuntimeError("表演故事 · 分节：没有能用的 MiniMax 机器")
+
+    def _say(msg: str) -> None:
+        print("🎬 " + msg)
+        if callable(status):
+            try:
+                status(msg)
+            except Exception:
+                pass
+
+    def work(server: str) -> None:
+        while True:
+            row = table.claim(server)
+            if row is None:
+                return
+            _say(f"{row['label']} → {server}")
+            _say(table.text())
+            try:
+                path = generate(row["prompt"], row["images"], row["extra"], server, status)
+                why = video_file_usable(str(path or ""))
+                if why:
+                    raise RuntimeError(why)
+                table.finish(row, str(path))
+            except Exception as exc:  # noqa: BLE001
+                permanent = table.fail(row, str(exc))
+                _say(f"{row['label']}失败：{_brief_error(exc)}")
+                if not permanent:
+                    _say(table.text())
+            else:
+                _say(table.text())
+
+    table.set_on_done(on_row)
+    threads = [threading.Thread(target=work, args=(server,), daemon=True, name=f"story-chain-{server}")
                for server in servers]
     for thread in threads:
         thread.start()

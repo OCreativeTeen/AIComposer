@@ -166,7 +166,7 @@ class RoutingTest(unittest.TestCase):
 class DialogSourceTest(unittest.TestCase):
     def test_dialog_passes_tela(self):
         src = (ROOT / "gui" / "video_prompt_dialog.py").read_text(encoding="utf-8")
-        self.assertIn("auto_minimax_dynamic_choice(\n                        _sp, _norm, tela=_is_tela)", src.replace("\r\n", "\n"))
+        self.assertIn("auto_minimax_dynamic_choice(\n                        _sp, _norm, tela=_is_tela,  # 2026-12-08d", src.replace("\r\n", "\n"))  # t283: 后面多了 max_seconds
         self.assertIn("max_frames=_mf", src)
 
 

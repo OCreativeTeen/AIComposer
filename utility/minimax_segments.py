@@ -243,7 +243,7 @@ def segment_prompt(prompt: str, k: int, m: int, start: float, end: float, keep_l
                      + " their lips closed the whole segment." if silent else ".")
     if k > 1:
         note += (" Continues the same continuous take: same people, same place, same clothing, same light. "
-                 "The camera may turn inside this place. No cut and no new person or animal. "
+                 "The camera keeps doing only what the camera instruction of this prompt says. No cut and no new person or animal. "
                  "Picture 1 is the last frame of that same take.")
     return text + "\n\n" + note
 
@@ -255,7 +255,7 @@ def story_segment_note(k: int, m: int, start: float, end: float) -> str:
             "Do not cut, and do not add any person or animal that is not already in Picture 1.")
     if k > 1:
         note += (" Continues that same take: same people, same animals, same place, same clothing, same light. "
-                 "The camera may turn inside this place. Picture 1 is the last frame of the previous part. Nothing new walks in.")
+                 "The camera keeps doing only what the camera instruction of this prompt says. Picture 1 is the last frame of the previous part. Nothing new walks in.")
     return note
 
 

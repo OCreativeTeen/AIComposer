@@ -174,8 +174,9 @@ class OneShotFirstRuleTest(unittest.TestCase):
         import config_prompt as cp
 
         line = cp.VIDEO_NO_SUBTITLE_CRITICAL_LINE
-        self.assertTrue(line.startswith(cp.VIDEO_ONE_SHOT_FIRST_RULE))
-        self.assertTrue(line.startswith("RULE 1 — ONE CONTINUOUS SHOT (ABSOLUTE, INVIOLABLE"))
+        self.assertTrue(line.startswith(cp.VIDEO_NO_NEW_CHARACTERS_RULE))  # t283: 最前面是 RULE 0
+        self.assertIn(cp.VIDEO_ONE_SHOT_FIRST_RULE, line)
+        self.assertIn("RULE 1 — ONE CONTINUOUS SHOT (ABSOLUTE, INVIOLABLE", line)  # t283
         self.assertIn("no scene cut, no shot change", line)
         self.assertIn("no transition of any kind", line)
         self.assertIn("RULE 2 — NO SUBTITLES:", line)
@@ -210,7 +211,7 @@ class OneShotFirstRuleTest(unittest.TestCase):
         from utility.prompt_polish import _SYS_GENERAL, _SYS_H3
 
         for s in (_SYS_GENERAL, _SYS_H3):
-            self.assertIn('starting "RULE 1 —"', s)  # t458u: 按转场选择
+            self.assertIn('starting "RULE 0 —"', s)  # t458u: 按转场选择
             self.assertNotIn('starting "NO SUBTITLES:"', s)
 
 

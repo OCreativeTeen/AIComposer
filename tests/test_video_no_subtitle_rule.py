@@ -54,7 +54,8 @@ class NoSubtitleRuleTest(unittest.TestCase):
     def test_rule_wording_defines_subtitles_as_speaking_not_image_text(self):
         rule = cp.VIDEO_NO_SUBTITLE_CRITICAL_LINE
         # t457u: 第一条是「一个连续镜头」，禁字幕是同一行里的第二条
-        self.assertTrue(rule.startswith("RULE 1 — ONE CONTINUOUS SHOT"))
+        self.assertTrue(rule.startswith("RULE 0 — NO NEW CHARACTERS"))  # t283: 最强规则在最前
+        self.assertIn("RULE 1 — ONE CONTINUOUS SHOT", rule)
         self.assertIn("RULE 2 — NO SUBTITLES:", rule)
         self.assertIn("Dialogue and narration are audio only", rule)
         self.assertIn("禁止在视频中添加任何语言的字幕", rule)
@@ -149,7 +150,7 @@ class StrataInstructionTest(unittest.TestCase):
         from utility.prompt_polish import _SYS_GENERAL, _SYS_H3
 
         for sys_txt in (_SYS_GENERAL, _SYS_H3):
-            self.assertIn('starting "RULE 1 —"', sys_txt)  # t457u / t458u
+            self.assertIn('starting "RULE 0 —"', sys_txt)  # t457u / t458u
             self.assertIn("very first line of your output, once", sys_txt)
             self.assertIn("not about text already in the image", sys_txt)
             self.assertIn("Do not repeat it anywhere else", sys_txt)

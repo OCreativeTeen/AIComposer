@@ -36,8 +36,7 @@ def one_base_shot() -> str:
 
     return (f"{cp.VIDEO_ONE_SHOT_PREFIX} the whole video stays inside the base scene of {PIC} from the first frame to "
             f"the last: the same place, background and anyone already in it stay in view, each at about the size and "
-            f"place they have in {PIC}. The camera may move slowly (pan, turn, drift or reposition a little within this "
-            f"same place) and the light may shift softly without changing the time of day. "
+            f"place they have in {PIC}. The light may shift softly without changing the time of day. "
             f"The background stays this same picture from the first frame to the last: it is not replaced, "
             f"and a longer clip does not become another place. "
             f"Strictly no scene cut, no jump cut, no fade and no wipe, even when the clip is long. "
@@ -106,11 +105,18 @@ def light(visual: str, start_image: str) -> str:
     return en_only(text)
 
 
+def no_new_characters() -> str:
+    """t283: 最强规则（只留英文）：绝不加入起始画面里没有的人 / 动物。"""
+    import config_prompt as cp
+
+    return en_only(cp.VIDEO_NO_NEW_CHARACTERS_RULE)
+
+
 def camera(camera: str) -> str:
     import config_prompt as cp
 
     key = cp.normalize_video_camera(camera)
-    return cp._H3_CAMERA.get(key, cp._H3_CAMERA["none"])
+    return en_only(cp._H3_CAMERA.get(key, cp._H3_CAMERA["none"]))  # t283: 档位提示词只写英文
 
 
 def shot_change(cut: str) -> str:
