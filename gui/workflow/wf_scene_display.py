@@ -490,21 +490,45 @@ class SceneDisplayMixin:
         self._save_timer = self.root.after(500, lambda: self.update_current_scene())
 
     def _on_extension_change(self):
-        """延长变化：0 也写进这一场，避免下次打开又回到默认 2w。"""
+        """改延长前先问：只用于当前场，还是这一集所有场。取消就改回原来的。"""
         if not self.workflow.scenes or self.current_scene_index >= len(self.workflow.scenes):
             return
-        from utility.scene_join import stored_extension
+        from utility.scene_join import extension_value, stored_extension
 
         scene = self.workflow.get_scene_by_index(self.current_scene_index)
+        if not isinstance(scene, dict):
+            return
         val = stored_extension(self.extension_var.get())
-
-        def _apply_extension_to_scene(target, ext_val):
-            target["extension"] = ext_val
-
-        # 只改这一场和下一场的接法，其他场不动。
-        _apply_extension_to_scene(scene, val)
-
+        previous = extension_value(scene)
+        if stored_extension(previous) == val:
+            return
+        shown = self.extension_var.get()
+        choice = messagebox.askyesnocancel(
+            "延长",
+            f"延长改成 {shown}。只用在当前这一场吗？\n\n"
+            "是：只改当前这一场\n"
+            "否：改这一集的所有场\n"
+            "取消：不改",
+            parent=self.root,
+        )
+        if choice is None:
+            self.extension_var.set(self._extension_scene_value_to_combo_string(previous))
+            return
+        if choice:
+            targets = [scene]
+            where = "当前场"
+        else:
+            start = end = self.current_scene_index
+            for _name, a, b in self._episode_spans():
+                if a <= self.current_scene_index <= b:
+                    start, end = a, b
+                    break
+            targets = [s for s in self.workflow.scenes[start:end + 1] if isinstance(s, dict)]
+            where = f"这一集 {len(targets)} 场"
+        for target in targets:
+            target["extension"] = val
         self.workflow.save_scenes_to_json()
+        print(f"延长：{where}改成 {shown}")
 
     def _sync_batch_checkbox(self, scene) -> None:
         var = getattr(self, "batch_var", None)
