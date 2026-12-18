@@ -211,19 +211,28 @@ def choose_portrait_action(parent, *, has_image, can_process):
             button.state(["disabled"])
     providers = ttk.LabelFrame(panel, text="生图后端", padding=6)
     providers.pack(fill="x", pady=8)
+    from utility.comfy_image_health import backend_available
+
+    blocked = set()
+    if not backend_available("seedvr2"):
+        blocked.add("seedvr2")
+    if not backend_available("comfyui"):
+        blocked.add("comfyui")
+    if backend.get() in blocked:
+        backend.set("gemini")
     radios = []
     for value, label in labels.items():
         radio = ttk.Radiobutton(providers, text=label, value=value, variable=backend)
         radio.pack(side="left", padx=4)
-        radios.append(radio)
+        radios.append((value, radio))
     ttk.Label(panel, text="FYI（例如：把现代衣服换成明代官服）").pack(anchor="w")
     instructions = tk.Text(panel, width=56, height=3, wrap="word")
     instructions.pack(fill="x")
 
     def refresh(*_):
         disabled = action.get() == "delete"
-        for radio in radios:
-            radio.state(["disabled" if disabled else "!disabled"])
+        for value, radio in radios:
+            radio.state(["disabled"] if disabled or value in blocked else ["!disabled"])
         instructions.configure(state="disabled" if disabled else "normal")
 
     def confirm():

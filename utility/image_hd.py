@@ -175,6 +175,11 @@ def ensure_slot_hd(scene, slot: str, *, writer=None, enhancer=None) -> str:
     current = str(scene.get(slot) or "")
     if not current or not os.path.isfile(current):
         return ""
+    from utility.comfy_image_health import seedvr2_ready
+
+    if not seedvr2_ready():
+        print(f"分辨率修复：启动自检时 SeedVR2 不可用，{slot} 不修复")
+        return current
     if image_is_hd(scene, slot):
         return current
     from utility.scene_image_slots import (

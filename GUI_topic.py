@@ -37,6 +37,13 @@ def main():
     except tk.TclError:
         pass
 
+    from gui.minimax_check_dialog import ask_minimax_continue
+
+    if not ask_minimax_continue(root):
+        clear_gui_launch_source()
+        root.destroy()
+        return
+
     choice, *_rest = show_initial_choice_dialog(root, content_only=True)
 
     if choice == "cancel":

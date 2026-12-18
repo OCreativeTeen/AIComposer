@@ -2298,6 +2298,10 @@ def comfy_image_edit_func(backend):
 
 def generate_image_comfy(backend, prompt: str, images, **kwargs):
     """按后端（qn / seedvr2 / qn_seedvr2，旧 moss = seedvr2）跑 ComfyUI。"""
+    from utility.comfy_image_health import backend_available
+
+    if not backend_available(backend):
+        raise RuntimeError("图片处理的 ComfyUI 在启动自检里不可用，这一步不做。")
     fn = comfy_image_edit_func(backend)
     if fn is None:
         raise ValueError(f"不是 ComfyUI 图片后端：{backend}")
