@@ -235,6 +235,7 @@ shown = []
 messagebox.showerror = lambda t, m, **k: shown.append([t, m])
 tmp = tempfile.mkdtemp(prefix="t271_")
 config.get_scenes_path = lambda pid: os.path.join(tmp, pid, "scenes.json")
+config.scenes_json_path = config.get_scenes_path
 class Fake: pass
 class Tree:
     def selection(self): return ["i"]
@@ -276,6 +277,7 @@ shown, started = [], []
 messagebox.showerror = lambda t, m, **k: shown.append([t, m])
 tmp = tempfile.mkdtemp(prefix="t271_")
 config.get_scenes_path = lambda pid: os.path.join(tmp, pid, "scenes.json")
+config.scenes_json_path = config.get_scenes_path
 wl._focus_open_workflow = lambda pid="": False
 wl._watch_workflow_launch = lambda *a, **k: None
 class P:
@@ -311,6 +313,7 @@ shown = []
 messagebox.showerror = lambda t, m, **k: shown.append([t, m])
 tmp = tempfile.mkdtemp(prefix="t271_")
 config.get_scenes_path = lambda pid: os.path.join(tmp, pid, "scenes.json")
+config.scenes_json_path = config.get_scenes_path
 GUI_wf.llm_api.LLMApi = lambda *a, **k: object()
 GUI_wf.pygame.mixer.init = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no audio"))
 cfg = {"pid": "pT271", "scene_content": []}

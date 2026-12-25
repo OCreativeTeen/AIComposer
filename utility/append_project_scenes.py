@@ -17,7 +17,6 @@ import project_manager
 
 _TEMPLATE_MEDIA = (
     ("zero", ".mp4"),
-    ("zero_image", ".webp"),
     ("zero_audio", ".wav"),
     ("zero_image_last", ".webp"),
     ("clip", ".mp4"),
@@ -181,9 +180,7 @@ def _channel_fallback(pid: str, channel: str, row: dict | None) -> dict:
         return {}
     out = {}
     if image and os.path.isfile(image):
-        out["zero_image"] = image
         out["clip_image"] = image
-        out["zero_image_last"] = image
         out["clip_image_last"] = image
     if video and os.path.isfile(video):
         out["zero"] = video

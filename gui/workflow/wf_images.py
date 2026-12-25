@@ -1249,22 +1249,9 @@ class ImagesMixin:
                 if is_frozen_zero_last_write(current_scene, image_type):
                     show_empty()
                     return
-                # 视频首帧不用。Frame 1/2/3 和 Repair 也不从旁白轨、Zero 轨取首尾帧。
-                if image_type != "clip_image_last":
-                    show_empty()
-                    return
-                # take the first part string from image_type
-                video_type = image_type.split("_")[0]
-                video_path = current_scene.get(video_type)
-                if video_path and os.path.exists(video_path):
-                    if image_type.endswith("_last"):
-                        image_path = self.workflow.ffmpeg_processor.extract_frame(video_path, False)
-                    else:    
-                        image_path = self.workflow.ffmpeg_processor.extract_frame(video_path, True)
-                    oldi, image_path = refresh_scene_media(current_scene, image_type, ".webp", image_path)
-                else:
-                    show_empty()
-                    return
+                # 没有这张图就空着。不从视频抽首帧或末帧写进 Clip、Clip Last、Frame。
+                show_empty()
+                return
             canvas.delete("all")
             
             from PIL import Image, ImageTk

@@ -1,9 +1,8 @@
 """t342u offline tests: importing / generating a scene video never touches clip_image.
 
 Rules:
-1. clip_image keeps its original (high-res) image; the video's first frame is not used.
-2. The video's last frame goes to clip_image_last (and, for clip, a copy to the next
-   scene's zero_image_last -- unchanged behaviour, covered in test_scene_image_slots).
+1. clip_image keeps its original image; the video's first frame is not used.
+2. The video's last frame is not written to clip_image_last. Existing stills stay.
 3. zero_image is written only by 图片修改; video import / display never invents it.
 
 GUI methods are pulled from source with ast; no tkinter, ffmpeg, providers or .env.
@@ -77,16 +76,16 @@ class InstallClipFilesTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_keeps_clip_image_and_writes_only_last_frame(self):
-        scene = {"clip_image": "/orig/highres.png", "zero_image": "/orig/zero.png"}
+    def test_keeps_clip_image_and_does_not_write_last_frame(self):
+        scene = {"clip_image": "/orig/highres.png", "clip_image_last": "/orig/last.png", "zero_image": "/orig/zero.png"}
         self.fn(self.gui, scene, self.video, self.audio)
         self.assertEqual(scene["clip_image"], "/orig/highres.png")
+        self.assertEqual(scene["clip_image_last"], "/orig/last.png")
         self.assertEqual(scene["zero_image"], "/orig/zero.png")
         self.assertNotIn("clip_image", self.writes)
+        self.assertNotIn("clip_image_last", self.writes)
         self.assertNotIn("zero_image", self.writes)
-        self.assertIn("clip_image_last", self.writes)
-        self.assertEqual(Path(scene["clip_image_last"]).read_bytes(), b"LAST")
-        self.assertEqual(self.fp.calls, [False], "first frame must not even be extracted")
+        self.assertEqual(self.fp.calls, [])
 
     def test_keep_images_skips_frames(self):
         scene = {"clip_image": "/orig/highres.png", "clip_image_last": "/orig/last.png"}
@@ -139,10 +138,10 @@ class DisplayLazyFillTest(unittest.TestCase):
         self.assertEqual(self.fp.calls, [])
         self.assertNotIn("zero_image", self.scene)
 
-    def test_missing_clip_image_last_still_uses_last_frame(self):
-        self.fn(self.gui, "clip_image_last")  # display itself fails on the fake file; error is caught
-        self.assertEqual(self.fp.calls, [False])
-        self.assertEqual(self.writes, ["clip_image_last"])
+    def test_missing_clip_image_last_is_not_filled_from_last_frame(self):
+        self.fn(self.gui, "clip_image_last")
+        self.assertEqual(self.fp.calls, [])
+        self.assertEqual(self.writes, [])
 
 
 class ImportSourceContractTest(unittest.TestCase):
@@ -182,7 +181,7 @@ class ImportSourceContractTest(unittest.TestCase):
     def test_picture_edit_is_the_zero_image_writer(self):
         from utility import scene_image_slots as slots
 
-        self.assertEqual(set(slots.EDIT_OUTPUT_SLOTS), {"clip_image", "clip_image_last", "zero_image"})
+        self.assertEqual(set(slots.EDIT_OUTPUT_SLOTS), {"clip_image", "clip_image_last"})
         self.assertFalse(slots.video_import_updates_image_slots("zero"))
 
 

@@ -52,7 +52,7 @@ class PickDualServerTest(unittest.TestCase):
 
     def test_tela_backend_probes_only_tela(self):
         key, urls = self._pick("minimax_tela")
-        self.assertIn(key, (TELA_A, TELA_B))
+        self.assertIn(key, (TELA_A, TELA_B, "minimax_tela_amd5600"))
         self.assertTrue(urls and all(u.endswith(":8766/health") for u in urls), urls)
 
     def test_comfy_backend_probes_only_comfy(self):
@@ -72,7 +72,7 @@ class PickDualServerTest(unittest.TestCase):
                 mmd.pick_dual_server(None, "minimax_tela")
             with self.assertRaises(RuntimeError) as c2:
                 mmd.pick_dual_server(None, "minimax_5060")
-        self.assertIn("两台 tela 都连不上", str(c1.exception))
+        self.assertIn("3 台 tela 都连不上", str(c1.exception))  # 2026-12-23: tela 三台
         self.assertIn("MiniMax tela", str(c1.exception))
         self.assertIn("两台 ComfyUI 都连不上", str(c2.exception))
 

@@ -96,7 +96,7 @@ class SubmitRecordTest(unittest.TestCase):
         i = DLG.index('"video_kind": _kind,')
         block = DLG[i:i + 500]
         self.assertIn("config_prompt.video_dub_scene_audio(_kind, _clip_audio_seconds > 0)", block)
-        self.assertIn('False if _kind == "speak"', block)
+        self.assertIn("False if _kind in config_prompt.VIDEO_OWN_SOUND_KINDS", block)
         # 记录在 _amode 被讲话当故事内容压成 none 之后
         self.assertLess(DLG.index('_amode = "none"', DLG.index("def on_go(")), i)
 

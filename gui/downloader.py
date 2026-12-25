@@ -1571,14 +1571,18 @@ class MediaGUIManager:
             prompt_label = config_channel.default_scene_prompt_label(
                 [l for l, _t in _prompt_choice_entries(channel_key)])
         has_override = content_override is not None and str(content_override).strip()
-        if not has_override and not _pnb.analyzed_content_text(video_detail.get("analyzed_content")):
+        if (
+            str(text_backend or "").strip().lower() != "ffmpeg"
+            and not has_override
+            and not _pnb.analyzed_content_text(video_detail.get("analyzed_content"))
+        ):
             messagebox.showwarning(
                 "提示",
                 "智能生成需要 analyzed_content 作为 {content} 原始材料。\n请先在「分析」中填写或生成内容。",
                 parent=parent,
             )
             return False
-        if not prompt_label and not _prompt_choice_entries(channel_key):
+        if str(text_backend or "").strip().lower() != "ffmpeg" and not prompt_label and not _prompt_choice_entries(channel_key):
             messagebox.showwarning(
                 "提示",
                 "当前频道未配置可用的 LM 提示词，无法智能生成。",
@@ -1593,27 +1597,48 @@ class MediaGUIManager:
             scenes: list | None = None
             instr = (get_instruction() or "").strip() if callable(get_instruction) else ""
             try:
-                scenes = self._generate_scene_content_from_notebooklm_prompt(
-                    video_detail,
-                    prompt_label,
-                    instruction=instr,
-                    content_override=content_override,
-                    dialogue_mode=dialogue_mode,
-                    attachment=attachment,
-                    prompt_params=prompt_params,
-                    text_backend=text_backend,
-                    from_transcript=project_manager.normalize_scene_source(scene_source) in (
-                        project_manager.SCENE_SOURCE_AUDIO,
-                        project_manager.SCENE_SOURCE_VIDEO,
-                    ),
-                    pdf_user_instruction=pdf_user_instruction,  # t272: Strata 一页一页时用（不含「共 n 页 n 场」那句）
-                    pdf_first_page=int((scene_source_range or {}).get("start") or 1),
-                )
+                if str(text_backend or "").strip().lower() == "ffmpeg":
+                    from gui.dl.prompts_notebooklm import SCENE_SPAN_DEFAULT, clamp_scene_span
+                    from utility.media_transcript import read_timed_transcript_text
+                    from utility.silence_scenes import build_silence_scenes
+
+                    lo, hi = clamp_scene_span(
+                        video_detail.get("scene_span_min", SCENE_SPAN_DEFAULT[0]),
+                        video_detail.get("scene_span_max", SCENE_SPAN_DEFAULT[1]),
+                    )
+                    transcript_text = read_timed_transcript_text(scene_source_path, video_detail)
+                    scenes, actors = build_silence_scenes(
+                        scene_source_path, transcript_text, lo, hi,
+                        region=str(video_detail.get("setting_region") or ""),
+                    )
+                    video_detail["story_actors"] = actors
+                    print(f"FFMPEG: 按长停顿分成 {len(scenes)} 场，人物 {actors}")
+                else:
+                    scenes = self._generate_scene_content_from_notebooklm_prompt(
+                        video_detail,
+                        prompt_label,
+                        instruction=instr,
+                        content_override=content_override,
+                        dialogue_mode=dialogue_mode,
+                        attachment=attachment,
+                        prompt_params=prompt_params,
+                        text_backend=text_backend,
+                        from_transcript=project_manager.normalize_scene_source(scene_source) in (
+                            project_manager.SCENE_SOURCE_AUDIO,
+                            project_manager.SCENE_SOURCE_VIDEO,
+                        ),
+                        pdf_user_instruction=pdf_user_instruction,  # t272: Strata 一页一页时用（不含「共 n 页 n 场」那句）
+                        pdf_first_page=int((scene_source_range or {}).get("start") or 1),
+                    )
             except Exception as ex:
                 err_msg = str(ex)
-            if scenes and project_manager.normalize_scene_source(scene_source) in (
-                project_manager.SCENE_SOURCE_AUDIO,
-                project_manager.SCENE_SOURCE_VIDEO,
+            if (
+                scenes
+                and str(text_backend or "").strip().lower() != "ffmpeg"
+                and project_manager.normalize_scene_source(scene_source) in (
+                    project_manager.SCENE_SOURCE_AUDIO,
+                    project_manager.SCENE_SOURCE_VIDEO,
+                )
             ):
                 try:
                     from utility.media_transcript import apply_verbatim_speaking, read_timed_transcript_text
@@ -1783,7 +1808,14 @@ class MediaGUIManager:
             err_msg = ""
             pieces = None
             try:
-                pieces = self._generate_json_list(prompt, text_backend)
+                if str(text_backend or "").strip().lower() == "ffmpeg":
+                    from utility.media_transcript import read_timed_transcript_text
+                    from utility.silence_scenes import split_one_scene_by_silence
+
+                    transcript_text = read_timed_transcript_text(scene_source_path, video_detail)
+                    pieces = split_one_scene_by_silence(original, scene_source_path, transcript_text, lo, hi)
+                else:
+                    pieces = self._generate_json_list(prompt, text_backend)
             except Exception as exc:  # noqa: BLE001
                 err_msg = str(exc)
 
@@ -1818,7 +1850,10 @@ class MediaGUIManager:
                 for j, piece in enumerate(kept, 1):
                     piece["shot"] = f"{j}-{len(kept)}"
                 src_kind = project_manager.normalize_scene_source(scene_source) if str(scene_source or "").strip() else ""
-                if src_kind in (project_manager.SCENE_SOURCE_AUDIO, project_manager.SCENE_SOURCE_VIDEO):
+                if (
+                    str(text_backend or "").strip().lower() != "ffmpeg"
+                    and src_kind in (project_manager.SCENE_SOURCE_AUDIO, project_manager.SCENE_SOURCE_VIDEO)
+                ):
                     try:
                         from utility.media_transcript import apply_verbatim_speaking, read_timed_transcript_text
 

@@ -19,6 +19,8 @@ class H3Context:
     cast: list = field(default_factory=list)  # 勾了人物：英文身份，如 "young woman"
     place: str = ""  # 勾了人物且勾了背景：英文地域 · 时代
     stage_line: str = ""  # 勾了人物且勾了背景：故事舞台（英文才用）
+    develop: str = ""  # 故事发展类型
+    no_story: bool = False  # 没有故事也没有讲话，只按类型从首帧走到尾帧
 
     def slots(self) -> dict:
         """要让 Strata 译成英文画面方向的几段（空的不算）。"""
@@ -33,7 +35,8 @@ def _clean_fyi(fyi: str) -> str:
 
 def make_h3_context(profile: str, scenes, *, style: str = "", camera: str = "none", cut: str = "still", text: str = "erase",
                     start_image: str = "", use_visual: bool = False, story_on: bool = False, fyi: str = "",
-                    use_actor: bool = False, region: str = "", era: str = "", stage=None) -> H3Context:
+                    use_actor: bool = False, region: str = "", era: str = "", stage=None,
+                    develop: str = "") -> H3Context:
     """M0 不用任何场景资料（只按图 + FYI）；M1 用场景描述 / 讲话当故事内容 / 人物（勾了才用）。
     地域 · 时代 · 舞台只在勾了人物时写（t424u），调用方没勾背景就传空。"""
     import config_prompt as cp
@@ -45,6 +48,10 @@ def make_h3_context(profile: str, scenes, *, style: str = "", camera: str = "non
                     start_image=start_image or "", fyi=_clean_fyi(fyi))
     if profile == M0_FAITHFUL:
         return ctx
+    ctx.develop = develop or ("perform" if story_on else "speak")
+    from utility.scene_beats import scene_has_story
+
+    ctx.no_story = bool(scs) and not any(scene_has_story(scene) for scene in scs)
     if use_visual:
         ctx.visual = " ".join(str(s.get("visual") or "").strip() for s in scs).strip()
     if story_on:

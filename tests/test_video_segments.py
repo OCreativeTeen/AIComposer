@@ -363,7 +363,7 @@ class WiringTest(unittest.TestCase):
         flows = self._src("gui/workflow/wf_prompt_flows.py")
         for key in ('"segments": self._video_segment_count', '"split": self._split_video_segment',
                     '"unsplit": self._undo_video_segment', '"chain": self._chain_video_segment',
-                    "write_chained_next_zero_image_last(scene, path)"):
+                    "原末帧放在临时文件"):
             self.assertIn(key, flows)
 
     def test_segment_mark_never_in_video_prompt(self):

@@ -138,15 +138,32 @@ class TwoFrameGradualTest(unittest.TestCase):
     def test_two_frames_move_across_the_clip(self):
         p = _h3(frames="two", seconds=12.96)
         rule = _rule(p)
-        self.assertIn("moves gradually and evenly toward <Picture 2>", rule)
-        self.assertIn("Do not hold <Picture 1> until the last moment and then jump", rule)
+        self.assertIn("Only the background and the place change gradually and evenly toward <Picture 2>", rule)
+        self.assertIn("Do not hold the opening background until the last moment and then jump", rule)
+        self.assertIn("about 1.5 times normal speed", rule)
         self.assertNotIn("from the first frame to the last: the same place", rule)
         self.assertIn("objects travel from how they are in <Picture 1> to how they are in <Picture 2>", p)
-        self.assertIn("Every moment between those two marks moves gradually and evenly from Picture 1 toward Picture 2", p)
-        self.assertIn("Do not hold <Picture 1> and jump to Picture 2 in the last moment", p)
+        self.assertIn("If Picture 1 and Picture 2 show almost the same background, that background stays essentially still.", p)
+        self.assertIn("only the background moves gradually and evenly from Picture 1 toward Picture 2", p)
+        self.assertIn("Do not hold the opening background and jump to Picture 2 in the last moment", p)
+        self.assertIn("RETURN TO THE LAST FRAME", p)
+        self.assertIn("People and background both arrive there smoothly", p)
+        self.assertIn("KEEP THE PERSON AND THE SHOT SIZE", p)
+        self.assertIn("The last 5 seconds are a gradual arrival, not a jump.", p)
         one = _h3()
         self.assertNotIn("<Picture 2>", one)
         self.assertIn("from the first frame to the last: the same place", _rule(one))
+        flow = cp.build_video_flow_prompt(
+            frames="two", background="none", evolve="keep", visual_style=PIXAR,
+            scene_content=[_scene(SPEAK)], language="zh", narrative="story", text="keywords",
+            use_visual=True, use_speaking=True, use_actor=True, story_style="story_speak",
+            camera="arc", cut="once",
+        )
+        self.assertIn("RETURN TO THE LAST FRAME", flow)
+        self.assertIn("eases back to that view", flow)
+        self.assertIn("goes to the scene and the situation that help the ending match the last frame", flow)
+        self.assertNotIn("The dialog chose no transition", flow)
+        self.assertIn("If the last frame is daytime, the clip ends in daytime", flow)
 
 
 if __name__ == "__main__":

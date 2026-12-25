@@ -48,7 +48,7 @@ class AutoLengthTest(unittest.TestCase):
 
     def test_dialog_has_two_auto_options_and_legacy_auto(self):
         src = open(os.path.join(ROOT, "gui", "video_prompt_dialog.py"), encoding="utf-8").read()
-        self.assertIn('text="自动15.1秒", value="auto"', src)
+        self.assertIn('text="自动", value="auto"', src)
         self.assertIn('text="自动10秒", value="auto10"', src)
         self.assertIn('saved_duration in ("自动", "auto15", "自动15.1秒")', src)
         self.assertIn('"auto", "auto10") else "auto"', src)
@@ -93,22 +93,41 @@ class TwoFrameEvolutionTest(unittest.TestCase):
         for cut in ("still", "time"):
             line = cp.video_first_line_for(cut, "keep", True)
             self.assertIn("FIRST-TO-LAST FRAME EVOLUTION", line)
-            self.assertIn("very slowly, smoothly and gradually", line)
-            self.assertIn("no sudden jump", line)
+            self.assertIn("only the background and the place change gradually", line)
+            self.assertIn("about 1.5 times normal speed", line)
+            self.assertNotIn("very slowly", line)
+            self.assertIn("No sudden jump", line)
+            self.assertIn("No transition", line)
+            self.assertIn("The dialog chose no transition", line)
+            self.assertNotIn("no-transition does not apply", line)
+            self.assertIn("come back gradually and exactly to <Picture 2>", line)
+            self.assertIn("In the last 5 seconds", line)
+            self.assertIn("KEEP THE PERSON AND THE SHOT SIZE", line)
+            self.assertIn("Leave <Picture 1> gradually", line)
+            self.assertNotIn("transition back so the ending matches the last frame", line)
             self.assertTrue(cp.is_video_first_line(line))
             p = h3(frames="two", cut=cut)
             self.assertIn("FIRST-TO-LAST FRAME EVOLUTION", p.split("\n", 1)[0])
-            self.assertIn("strictly animates from <Picture 1> to <Picture 2>", p)
+            self.assertIn("Only the background and the place change gradually", p)
+            self.assertIn("about 1.5 times normal speed", p)
 
-    def test_once_transition_with_two_frames_unchanged(self):
+    def test_once_transition_with_two_frames_returns_to_the_last_frame(self):
         line = cp.video_first_line_for("once", "keep", True)
-        self.assertEqual(line, cp.video_first_line("once"))
+        self.assertIn("exactly one transition", line)
+        self.assertIn("RETURN TO THE LAST FRAME", line)
+        self.assertIn("goes to the scene and the situation that help the ending match the last frame", line)
+        self.assertNotIn("The dialog chose no transition", line)
+        self.assertNotIn("do not use a transition", line)
+        self.assertNotEqual(line, cp.video_first_line("once"))
 
     def test_send_side_keeps_two_frame_line(self):
         p = h3(frames="two")
         again = cp.ensure_video_no_subtitle_first_line(p)  # 发送端不给 cut：保留原来那一种
         self.assertEqual(again.split("\n", 1)[0], p.split("\n", 1)[0])
         self.assertIn("FIRST-TO-LAST", again.split("\n", 1)[0])
+        locked = h3(frames="two")
+        self.assertIn("The last frame matches <Picture 2>", locked)
+        self.assertIn("already partway to <Picture 2>", locked)
 
 
 class CameraTest(unittest.TestCase):

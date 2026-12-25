@@ -1262,13 +1262,11 @@ class MagicWorkflow(EpisodeOpsMixin):
         if not wav or not os.path.isfile(wav):
             print("ZERO: audio convert failed, skip shared zero")
             return
-        image = ""
-        for scene in scenes:
-            image = get_file_path(scene, "zero_image") or ""
-            if image and os.path.isfile(image):
-                break
+        image = self._seed_cover_path(project_manager.PROJECT_CONFIG if isinstance(project_manager.PROJECT_CONFIG, dict) else {})
+        if not image:
+            image = self.background_image if self.background_image and os.path.isfile(self.background_image) else ""
         if not image or not os.path.isfile(image):
-            print("ZERO: no zero image, skip shared zero")
+            print("ZERO: no default image, skip shared zero")
             return
         video = self.ffmpeg_processor.image_audio_to_video(image, wav)
         if not video or not os.path.isfile(video):
@@ -1276,11 +1274,7 @@ class MagicWorkflow(EpisodeOpsMixin):
             return
         self._share_one_media(scenes, "zero_audio", ".wav", wav)
         self._share_one_media(scenes, "zero", ".mp4", video)
-        # 无封面冻结时：zero 的图既是开头图，也是结尾图，所有场景共用同一张。
-        # 有封面冻结的场：保留各自独立的 zero_image / zero_image_last。
-        self._share_one_media(scenes, "zero_image", ".webp", image)
-        self._share_one_media(scenes, "zero_image_last", ".webp", image)
-        print(f"ZERO: shared image+audio on {len(scenes)} scenes (cover-origin stills kept)")
+        print(f"ZERO: shared default image+audio on {len(scenes)} scenes")
 
     @staticmethod
     def _share_one_media(scenes, slot, ext, source) -> str:
@@ -1408,7 +1402,9 @@ class MagicWorkflow(EpisodeOpsMixin):
                 continue
             refresh_scene_media(scene, "clip_audio", ".wav", piece, True)
             made = [("clip_audio", ".wav", piece)]
-            image = get_file_path(scene, "clip_image") or get_file_path(scene, "zero_image") or ""
+            image = get_file_path(scene, "clip_image") or ""
+            if not image or not os.path.isfile(image):
+                image = self.background_image if self.background_image and os.path.isfile(self.background_image) else ""
             if image and os.path.isfile(image):
                 video = fp.image_audio_to_video(image, piece)
                 if video and os.path.isfile(video):
@@ -2491,39 +2487,20 @@ class MagicWorkflow(EpisodeOpsMixin):
 
     @staticmethod
     def _has_own_clip_image(scene: dict) -> bool:
-        """场景有"自己的"首图：不是 add_story_scene 随机填进去的那张频道图（zero_image 的拷贝）。
-
-        Cover-origin scenes keep clip_image and zero_image in sync (both receive
-        edits, and both start as copies of the cover), so a byte-compare would
-        look like the old template copy and allow another seed to overwrite
-        user edits. If the freeze marker is set and clip_image exists, it is own.
-        """
-        import filecmp
-
-        from utility.scene_image_slots import scene_has_frozen_zero_last
-
+        """这一场已经有起始图文件。"""
         clip = get_file_path(scene, "clip_image")
-        if not clip:
-            return False
-        if scene_has_frozen_zero_last(scene):
-            return True
-        zero = get_file_path(scene, "zero_image")
-        try:
-            if zero and filecmp.cmp(clip, zero, shallow=False):
-                return False
-        except OSError:
-            pass
-        return True
+        return bool(clip and os.path.isfile(clip))
 
     def _seed_scenes_from_cover(self, pc: dict, *, ignore_count: bool = False) -> bool:
-        """封面独立拷进每一场的 clip_image、clip_image_last、zero_image、
-        zero_image_last（四份真实文件，内容相同）。已有自己首图的场不动。
-        成功后打上 cover_origin=cover，此后 zero_image_last 视为封面原图、不再改写。
+        """封面独立拷进每一场的 clip_image、clip_image_last。已有起始图的场不动。
+        没有封面时用项目默认图。不写 zero_image，也不把封面冻在 zero_image_last。
         来源已标明是信息图时 ignore_count=True，不再用「最多 6 场」决定要不要用封面。
         t172u: 拷进去以后记下 cover_seeded_path，魔法工作流窗口起来后自动从封面逐场提取第 N 步。"""
         from utility.scene_image_slots import seed_scene_images_from_cover
 
         cover = self._seed_cover_path(pc)
+        if not cover:
+            cover = self.background_image if self.background_image and os.path.isfile(self.background_image) else ""
         n = len(self.scenes)
         if not cover or n < 1:
             return False
@@ -2538,7 +2515,7 @@ class MagicWorkflow(EpisodeOpsMixin):
                 done += 1
             except Exception as e:  # noqa: BLE001
                 print(f"⚠️ 封面写入场景四槽失败: {e}")
-        print(f"✅ 封面 {os.path.basename(cover)} 已独立拷进 {done}/{len(self.scenes)} 场的 clip/zero 起始图与结束图")
+        print(f"✅ 封面 {os.path.basename(cover)} 已独立拷进 {done}/{len(self.scenes)} 场的起始图与结束图")
         if done:
             self.cover_seeded_path = cover
         return True
@@ -3351,13 +3328,12 @@ class MagicWorkflow(EpisodeOpsMixin):
             story.pop("group", None)
 
         oldv, zero = refresh_scene_media(story, "zero", ".mp4", self.background_video, True)
-        oldi, zero_image = refresh_scene_media(story, "zero_image", ".webp", self.background_image, True)
         zero_audio = self.ffmpeg_audio_processor.extract_audio_from_video(background_music)
         olda, zero_audio = refresh_scene_media(story, "zero_audio", ".wav", zero_audio, True)
 
         refresh_scene_media(story, "clip", ".mp4", zero, True)
         refresh_scene_media(story, "clip_audio", ".wav", zero_audio, True)
-        refresh_scene_media(story, "clip_image", ".webp", zero_image, True)
+        refresh_scene_media(story, "clip_image", ".webp", self.background_image, True)
 
         # 从已有场景往里加时，ZERO 跟来源那场走，不用频道模板盖掉。
         if src_zero and os.path.isfile(src_zero):
@@ -3410,11 +3386,9 @@ class MagicWorkflow(EpisodeOpsMixin):
 
         for story in self.scenes:
             oldv, zero = refresh_scene_media(story, "zero", ".mp4", self.background_video, True)
-            oldi, zero_image = refresh_scene_media(story, "zero_image", ".webp", self.background_image, True)
             olda, zero_audio = refresh_scene_media(story, "zero_audio", ".wav", zero_audio_extracted, True)
             refresh_scene_media(story, "clip", ".mp4", zero, True)
             refresh_scene_media(story, "clip_audio", ".wav", zero_audio, True)
-            refresh_scene_media(story, "clip_image", ".webp", zero_image, True)
-            # zero_image_last is not rewritten here; cover-origin scenes keep the frozen original.
+            refresh_scene_media(story, "clip_image", ".webp", self.background_image, True)
 
         self.save_scenes_to_json()

@@ -622,30 +622,52 @@ def _media_material_override(video: dict, media_path: str) -> str:
     return _media_source_blurb(media_path)
 
 
-# 音视频一场的秒数。最短、最长由生成对话框选择；默认 10 到 30。最短不能超过最长的一半。
-SCENE_SPAN_MINS = (10, 15, 20, 30)
-SCENE_SPAN_MAXS = (30, 40, 50, 60)
-SCENE_SPAN_DEFAULT = (10, 30)
+# 音视频一场的秒数，对上 MiniMax 的帧长。
+# 最短：10 秒 243 帧 = 10.12 秒，15 秒 362 帧 = 15.08 秒，20 秒 481 帧 = 20.04 秒。
+# 最长：30.17 秒（15.08 的 2 倍）、40.58 秒（40 秒对上 974 帧）、45.25 秒（15.08 的 3 倍）。默认最长 45.25 秒。
+# 最短不能超过最长的一半。
+def _minimax_span_seconds(nominal: float) -> float:
+    from utility.sd_image_processor import minimax_h3_frames, minimax_seconds_from_frames
+
+    return round(minimax_seconds_from_frames(minimax_h3_frames(nominal)), 2)
 
 
-def clamp_scene_span(lo, hi) -> tuple[int, int]:
-    """落回允许的一对。不合法就用 10 和 30。最短不超过最长的一半。"""
+def _tela_span_seconds(parts: int) -> float:
+    from utility.sd_image_processor import TELA_MAX_SECONDS
+
+    return round(float(TELA_MAX_SECONDS) * int(parts), 2)
+
+
+SCENE_SPAN_MINS = (_minimax_span_seconds(10), _minimax_span_seconds(15), _minimax_span_seconds(20))
+SCENE_SPAN_MAXS = (_tela_span_seconds(2), _minimax_span_seconds(40), _tela_span_seconds(3))
+SCENE_SPAN_DEFAULT = (SCENE_SPAN_MINS[1], SCENE_SPAN_MAXS[2])  # 15.08 秒到 45.25 秒
+
+
+def _nearest_span(value: float, choices: tuple) -> float:
+    return min(choices, key=lambda item: (abs(item - value), item))
+
+
+def clamp_scene_span(lo, hi) -> tuple[float, float]:
+    """落回允许的一对。不合法就用 15.08 和 45.25。最短不超过最长的一半。"""
     try:
-        lo_n, hi_n = int(lo), int(hi)
+        lo_n, hi_n = float(lo), float(hi)
     except (TypeError, ValueError):
         return SCENE_SPAN_DEFAULT
-    if hi_n not in SCENE_SPAN_MAXS:
-        hi_n = SCENE_SPAN_DEFAULT[1]
-    allowed = [m for m in SCENE_SPAN_MINS if m * 2 <= hi_n]
-    if lo_n not in allowed:
-        lo_n = allowed[-1] if allowed else SCENE_SPAN_DEFAULT[0]
+    hi_n = _nearest_span(hi_n, SCENE_SPAN_MAXS)
+    allowed = [m for m in SCENE_SPAN_MINS if m * 2 <= hi_n + 0.02]
+    if not allowed:
+        return SCENE_SPAN_DEFAULT
+    if not any(abs(lo_n - m) < 0.02 for m in allowed):
+        lo_n = _nearest_span(lo_n, tuple(allowed))
+    else:
+        lo_n = min(allowed, key=lambda item: abs(item - lo_n))
     return lo_n, hi_n
 
 
-def story_scene_span(owner) -> tuple[int, int]:
+def story_scene_span(owner) -> tuple[float, float]:
     """这条故事生成场景时选的最短、最长秒数。
 
-    先看传进来的配置，再看它对应的故事行。都没有就用上次在对话框里选的，再没有就是 10 和 30。
+    先看传进来的配置，再看它对应的故事行。都没有就用上次在对话框里选的，再没有就是 15.08 和 45.25。
     """
     srcs = []
     if isinstance(owner, dict):
@@ -723,7 +745,7 @@ def split_current_scene_prompt(scene: dict, lo: int, hi: int) -> str:
     return "\n".join(lines)
 
 
-def media_scene_length_note(lo: int = 10, hi: int = 30) -> str:
+def media_scene_length_note(lo: float = 15.08, hi: float = 45.25) -> str:
     """录音分场的时长。数字是这一次用户选的最短和最长。"""
     lo, hi = clamp_scene_span(lo, hi)
     return (
@@ -758,7 +780,7 @@ _MEDIA_SCENE_TIMING_TAIL = (
 )
 
 
-def media_scene_timing_note(lo: int = 10, hi: int = 30) -> str:
+def media_scene_timing_note(lo: float = 15.08, hi: float = 45.25) -> str:
     return media_scene_length_note(lo, hi) + " " + _MEDIA_SCENE_TIMING_TAIL
 
 

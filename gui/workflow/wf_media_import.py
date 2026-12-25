@@ -139,8 +139,8 @@ class MediaImportMixin:
         return sorted(names)
 
     def _project_video_source(self) -> tuple[str, list]:
-        """项目 media 根目录的 mp4。名字是 clip_场号_… / zero_场号_…，导入时按本场编号定位。"""
-        folder = config.get_media_path(self.workflow.pid)
+        """项目 media/input_video 里的 mp4。生成下载和外来导入都先放到这里，再导入进场。"""
+        folder = self._project_input_dir("input_video")
         return folder, self._names_in(folder, (".mp4",))
 
     def _current_scene_id(self) -> str:
@@ -860,7 +860,6 @@ class MediaImportMixin:
                 "choices": project_files,
                 "radios": sound_radios,
                 "confirm_actions": video_actions,
-                "locate_scene_id": self._current_scene_id(),
             },
         ]
         if not initial_source:

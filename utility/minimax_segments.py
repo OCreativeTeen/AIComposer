@@ -135,6 +135,25 @@ def cut_audio(src: str, start: float, end: float, out: str) -> str:
     return out
 
 
+def speed_audio(src: str, factor: float, out: str) -> str:
+    """把音频加快 factor 倍。atempo 一次只能 0.5 到 2，超过就串起来。"""
+    speed = float(factor or 1)
+    if speed <= 1.001:
+        if os.path.abspath(src) != os.path.abspath(out):
+            import shutil
+
+            shutil.copyfile(src, out)
+        return out
+    parts = []
+    left = speed
+    while left > 2.0 + 1e-9:
+        parts.append("atempo=2.0")
+        left /= 2.0
+    parts.append(f"atempo={left:.6f}")
+    _run(["-i", src, "-filter:a", ",".join(parts), "-ac", "2", "-ar", "48000", out])
+    return out
+
+
 def trim_video(src: str, seconds: float, out: str, *, keep_audio: bool = False) -> str:
     """裁到正好 round(seconds*24) 帧（24fps 重编码）。对口型去掉音轨，最后统一换原声。
     表演故事留下模型生成的音效。"""

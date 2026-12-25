@@ -98,16 +98,22 @@ class ImageHdFlagTest(unittest.TestCase):
         hd.ensure_slot_hd(scene, "clip_image_last", writer=writer, enhancer=enhancer)
         self.assertEqual(len(calls), 1)
 
-    def test_frozen_cover_is_not_replaced(self):
+    def test_cover_mark_no_longer_blocks_repair(self):
         scene = {"id": 4, "cover_origin": "cover", "zero_image_last": self.cover}
         calls = []
+
+        def writer(scene, slot, path):
+            calls.append(path)
+            scene[slot] = path
+            return path
+
         got = hd.ensure_slot_hd(
             scene, "zero_image_last",
-            writer=lambda *a: calls.append(a),
+            writer=writer,
             enhancer=lambda p: (p, True, "ok"),
         )
         self.assertEqual(got, self.cover)
-        self.assertEqual(calls, [])
+        self.assertEqual(calls, [self.cover])
 
     def test_chained_video_tail_is_restored_before_deep_video(self):
         scene = {

@@ -177,7 +177,8 @@ def check_minimax_machines(timeout: float = 3.0) -> dict:
         summary = "没有配置 MiniMax 机器。"
         ready = False
     elif not bad:
-        summary = "两台都能 ping 通，tela 都在运行。可以继续。"
+        _cnt = {2: "两台", 3: "三台"}.get(len(out), f"{len(out)} 台")
+        summary = f"{_cnt}都能 ping 通，tela 都在运行。可以继续。"
         ready = True
     else:
         summary = "、".join(bad) + " 没有准备好。可以继续进程序，生视频时没准备好的那台不会领任务。要先去看机器，就先不要进。"

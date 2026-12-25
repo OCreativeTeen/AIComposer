@@ -12,12 +12,9 @@ Lifecycle (scenes created WITH a project cover):
      copied to clip_image_last as a backup. zero_image is left as it is.
      Cover-scene extraction still writes clip_image, clip_image_last, and
      zero_image, and reads the frozen zero_image_last (not the already-changed clip).
-  4. Video generation/import updates only clip image fields (typically
-     clip_image_last from the last frame). It must not rewrite zero images,
-     except the sanctioned clip-tail chain: after a clip scene video is saved,
-     last_image_replacement independently copies that last frame into the
-     next scene's zero_image_last (even if that slot was the frozen cover).
-     Other writers still obey the freeze. zero_image is never part of this chain.
+  4. Video generation/import does not rewrite stills. The generated video's
+     last frame is not written to clip_image_last, and existing Clip / Frame
+     images stay as they are.
 
 Copies are always separate files (never a shared path, symlink, or hardlink).
 A failed multi-slot write leaves scene keys unchanged (no partial update).
@@ -33,8 +30,8 @@ from utility.file_util import safe_copy_overwrite, safe_remove
 COVER_ORIGIN_KEY = "cover_origin"
 COVER_ORIGIN_FROZEN = "cover"
 
-COVER_SEED_SLOTS = ("clip_image", "clip_image_last", "zero_image", "zero_image_last")
-EDIT_OUTPUT_SLOTS = ("clip_image", "clip_image_last", "zero_image")
+COVER_SEED_SLOTS = ("clip_image", "clip_image_last")
+EDIT_OUTPUT_SLOTS = ("clip_image", "clip_image_last")
 FROZEN_SLOT = "zero_image_last"
 # Persisted when the sanctioned clip-tail chain overwrites next.zero_image_last.
 # Does not disable freeze for edits / shared-zero / other imports.
@@ -58,18 +55,17 @@ PREVIEW_SLOT_LABELS = (
     ("zero_image", "Frame 3"),
     ("zero_image_last", "Repair"),
 )
-IMAGE_CHOICE_KEYS = ("clip_image", "clip_image_last", "zero_image", "zero_image_last")
+IMAGE_CHOICE_KEYS = ("clip_image", "clip_image_last", "zero_image_last")
 IMAGE_CHOICE_LABELS = (
     ("clip_image", "起始图"),
     ("clip_image_last", "结束图"),
-    ("zero_image", "Zero 起始"),
     ("zero_image_last", "Zero 结束"),
 )
 
 
 def scene_has_frozen_zero_last(scene) -> bool:
-    """True when this scene's zero_image_last was seeded from the project cover."""
-    return isinstance(scene, dict) and scene.get(COVER_ORIGIN_KEY) == COVER_ORIGIN_FROZEN
+    """封面原图不再冻在 zero_image_last。旧项目上的标记也不再挡住改写。"""
+    return False
 
 
 def mark_cover_origin(scene: dict) -> None:
@@ -113,11 +109,7 @@ def resolve_video_prompt_images(frames: str, chosen: str, get_image) -> tuple:
 
 
 def cover_extract_source(scene, fallback: str = "") -> str:
-    """Input image for cover-scene extraction: frozen original, else legacy clip."""
-    if scene_has_frozen_zero_last(scene):
-        path = str((scene or {}).get(FROZEN_SLOT) or "").strip()
-        if path and os.path.isfile(path):
-            return path
+    """Input image for cover-scene extraction: this scene's clip image."""
     path = str((scene or {}).get("clip_image") or "").strip()
     if path and os.path.isfile(path):
         return path
@@ -413,7 +405,7 @@ def seed_scene_images_from_cover(scene: dict, cover: str) -> dict:
 
     从故事窗带进来的图算已经是高分辨率，四格都记成已修复。
     """
-    written = write_independent_slots(scene, COVER_SEED_SLOTS, cover, mark_frozen=True)
+    written = write_independent_slots(scene, COVER_SEED_SLOTS, cover, mark_frozen=False)
     from utility.image_hd import mark_slots_hd
 
     mark_slots_hd(scene, written)

@@ -66,13 +66,13 @@ class ExistingImagesTest(unittest.TestCase):
                 "clip_image_last": touch("d.png"),
             }
             got = existing_link_images(scene)
-            self.assertEqual([item["label"] for item in got], ["首帧", "Frame 2", "尾帧"])
+            self.assertEqual([item["label"] for item in got], ["首帧", "Frame 1", "尾帧"])
+            self.assertEqual(got[1]["path"], scene["narration_image_last"])
             self.assertEqual(plan_link(20, len(got), 15.08)["hops"], 2)
             parts = ["The water rises.", "They climb.", "They reach the roof."]
             full = "1. The water rises. 2. They climb. 3. They reach the roof."
             got_stories = hop_stories(parts, got)
-            self.assertEqual(got_stories[0], "The water rises.")
-            self.assertEqual(got_stories[1], full)
+            self.assertEqual(got_stories, [full, full])
             four = [
                 {"slot": "clip_image"},
                 {"slot": "narration_image"},
@@ -87,11 +87,12 @@ class ExistingImagesTest(unittest.TestCase):
                 {"slot": "narration_image"},
                 {"slot": "clip_image_last"},
             ]
-            self.assertEqual(hop_stories(parts, mid), ["The water rises.", full])
+            self.assertEqual(hop_stories(parts, mid), [full, full])
+            self.assertEqual(hop_stories(["只有一节。"], four), ["1. 只有一节。"] * 3)
             two = ["The water rises.", "They climb."]
             self.assertEqual(hop_stories(two, mid), two)
 
-    def test_story_sections_must_match_the_frames(self):
+    def test_video_sections_follow_the_frames(self):
         with tempfile.TemporaryDirectory() as folder:
             def touch(name):
                 path = os.path.join(folder, name)
@@ -105,7 +106,7 @@ class ExistingImagesTest(unittest.TestCase):
             end = touch("d.png")
             frame3 = touch("e.png")
             two = {"story": "1. 第一点。\n2. 第二点。", "clip_image": start, "clip_image_last": end}
-            self.assertIn("缺了Frame1", story_frames_error(two).replace(" ", ""))
+            self.assertEqual(story_frames_error(two), "")
             matched = dict(two, narration_image=frame1)
             self.assertEqual(story_frames_error(matched), "")
             self.assertEqual(
@@ -113,10 +114,17 @@ class ExistingImagesTest(unittest.TestCase):
                 ["首帧", "Frame 1", "尾帧"],
             )
             extra = dict(matched, narration_image_last=frame2)
-            self.assertIn("多了Frame2", story_frames_error(extra).replace(" ", ""))
+            self.assertEqual(story_frames_error(extra), "")
             one = {"story": "1. 只有一节。", "clip_image": start, "clip_image_last": end}
             self.assertEqual(story_frames_error(one), "")
-            self.assertIn("多了Frame1", story_frames_error(dict(one, narration_image=frame1)).replace(" ", ""))
+            self.assertEqual(story_frames_error(dict(one, narration_image=frame1)), "")
+            gap = {"clip_image": start, "narration_image_last": frame2, "clip_image_last": end}
+            self.assertEqual(story_frames_error(gap), "")
+            self.assertEqual(
+                [item["label"] for item in existing_link_images(gap)],
+                ["首帧", "Frame 1", "尾帧"],
+            )
+            self.assertIn("缺了尾帧", story_frames_error({"clip_image": start}).replace(" ", ""))
             three = {
                 "story": "1. 甲。\n2. 乙。\n3. 丙。",
                 "clip_image": start,
@@ -134,6 +142,8 @@ class ExistingImagesTest(unittest.TestCase):
     def test_only_talk_and_sing_follow_the_audio_length(self):
         self.assertTrue(config_prompt.duration_follows_audio("talk"))
         self.assertTrue(config_prompt.duration_follows_audio("sing"))
+        self.assertTrue(config_prompt.duration_follows_audio("music"))
+        self.assertTrue(config_prompt.duration_follows_audio("still"))
         for kind in ("speak", "story_link", "story_chain", "story_fit"):
             self.assertFalse(config_prompt.duration_follows_audio(kind))
 
@@ -189,9 +199,30 @@ class RunLinkTest(unittest.TestCase):
         self.assertIn("Frame 2", text)
         self.assertIn("7.50", text)
         self.assertIn("Land on Picture 2 as the shot ends", text)
-        self.assertIn("Do not hold Picture 1 and jump", text)
-        self.assertIn("Do not cut to another shot", text)
-        self.assertTrue(text.endswith("story"))
+        self.assertIn("The last frame of this segment matches Picture 2", text)
+        self.assertIn("By the middle, the picture is already partway to Picture 2", text)
+        self.assertIn("almost the same background", text)
+        self.assertIn("background stays essentially still", text)
+        self.assertIn("Do not hold a different opening background", text)
+        self.assertIn("about 1.5 times normal speed", text)
+        self.assertIn("The camera stays locked and static", text)
+        self.assertIn("Do not push in. Do not zoom. Do not turn this into a close-up of the face, the chest, the vest, or a hand.", text)
+        self.assertIn("KEEP THE PERSON IN FRAME", text)
+        self.assertIn("Do not crop the head.", text)
+        self.assertIn("The whole head stays inside the picture for every second", text)
+        self.assertIn("Do not cut the picture at the neck, the chin, or the chest.", text)
+        self.assertIn("If Picture 1 and Picture 2 show the same framing, that framing stays for every second.", text)
+        self.assertIn("Stay in the place shown by Picture 1 and Picture 2.", text)
+        self.assertIn("come back gradually and exactly to Picture 2.", text)
+        self.assertIn("The last frame matches Picture 2 exactly.", text)
+        self.assertIn("Start on Picture 1. Leave Picture 1 gradually and develop.", text)
+        self.assertIn("In the last 5 seconds, come back gradually and exactly to Picture 2.", text)
+        self.assertIn("The last 0.5 seconds hold Picture 2.", text)
+        self.assertIn("The dialog chose no transition", text)
+        self.assertTrue(text.endswith("No dissolve, no crossfade, no cut, no new angle, no transition."))
+        turned = segment_prompt("story", 2, 4, "Frame 1", "Frame 2", 7.5, cut="once")
+        self.assertIn("goes to the scene and the situation that Picture 2 needs", turned)
+        self.assertNotIn("The dialog chose no transition", turned)
 
     def test_each_section_keeps_only_its_own_story(self):
         full = "The water rises. They climb. They reach the roof."

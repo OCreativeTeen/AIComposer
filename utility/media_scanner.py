@@ -401,27 +401,8 @@ class MediaScanner:
 
 
     def last_image_replacement(self, current_scene, video_path, media_type):
-        # 视频生成/导入只更新 clip 图槽；zero 视频不得改写 zero 图片。
-        # clip 场景视频另将末帧独立拷到下一场 zero_image_last（允许覆盖其冻结封面原图）。
-        from utility.scene_image_slots import video_import_updates_image_slots
-
-        if not video_import_updates_image_slots(media_type):
-            print("🧊 导入或生成 zero 视频时不改写 zero 图片（封面原图 zero_image_last 保持冻结）")
-            return
-        if str(media_type or "") != "clip":
-            print("旁白轨道的画面不写入 Frame 图")
-            return
-        frame = self.workflow.ffmpeg_processor.extract_frame(video_path, False)
-
-        if frame is None:
-            print("⚠️ 无法提取视频末帧，跳过末帧图像替换")
-            return
-        last_image = self.workflow.ffmpeg_processor.resize_image_smart(frame)
-        if last_image is None:
-            print("⚠️ 末帧图像缩放失败，跳过末帧图像替换")
-            return
-
-        # 尾帧只写回这一场的 Clip Last。Frame 1/2/3 和 Repair 不跟视频轨道绑在一起。
-        oldi, last_image = refresh_scene_media(current_scene, media_type+"_image_last", ".webp", last_image)
+        """生成或导入视频后，不再把末帧写进 Clip Last，也不改这一场已有的图。"""
+        print("生成或导入视频后不改已有的图，末帧不写入 Clip Last")
+        return
 
 

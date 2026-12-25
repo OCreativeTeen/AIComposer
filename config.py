@@ -983,6 +983,10 @@ TELA_VARIANTS = {
     MINIMAX_TELA_KEY: {"label": "MiniMax tela asus-ai", "url": TELA_BRIDGE_URL},
     "minimax_tela_i12700": {"label": "MiniMax tela I12700", "url": TELA_BRIDGE_URL_I12700},
 }
+# 2026-12-23: 新机器 AMD-5600（192.168.1.102，5070 Ti）也有 tela bridge（端口 8766）。
+#   只加进 tela：全集 / 表演故事提交时三台 tela 一起做；ComfyUI（8188）的机器列表不变。
+TELA_BRIDGE_URL_AMD5600 = _env("TELA_BRIDGE_URL_AMD5600", "http://192.168.1.102:8766")
+TELA_VARIANTS["minimax_tela_amd5600"] = {"label": "MiniMax tela AMD-5600", "url": TELA_BRIDGE_URL_AMD5600}
 # 生场视频窗口里的两个 MiniMax 选项（单选的值还是 minimax_5070ti / minimax_tela，旧设置照样认）
 MINIMAX_COMFY_DUAL_LABEL = "MiniMax H3 ComfyUI 双机"
 MINIMAX_TELA_DUAL_LABEL = "MiniMax H3 tela 双机"
@@ -2352,6 +2356,11 @@ def make_backgroud_medias(pid, channel, ffmpeg_processor, ffmpeg_audio_processor
 def get_scenes_path(pid: str) -> str:
     """获取场景文件路径"""
     return f"{get_project_path(pid)}/scenes.json"
+
+
+def scenes_json_path(pid: str) -> str:
+    """``scenes.json`` 的路径。只拼路径，不创建项目文件夹。"""
+    return os.path.join(resolve_project_dir(pid, create=False), "scenes.json")
 
 
 

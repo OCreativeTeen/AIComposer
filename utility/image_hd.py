@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 
 IMAGE_HD_KEY = "image_hd"
-HD_SLOTS = ("clip_image", "clip_image_last", "zero_image", "zero_image_last")
+HD_SLOTS = ("clip_image", "clip_image_last", "zero_image_last")
 
 
 def _abs(path) -> str:

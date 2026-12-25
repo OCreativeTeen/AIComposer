@@ -17,8 +17,17 @@ from utility import sd_image_processor as sdp  # noqa: E402
 class KindAndEvolveTest(unittest.TestCase):
     def test_old_audio_mode_and_page_turn(self):
         self.assertEqual(cp.normalize_video_kind("", "talk"), "talk")
-        self.assertEqual(cp.normalize_video_kind("", "sing"), "sing")
+        self.assertEqual(cp.normalize_video_kind("", "sing"), "talk")
+        self.assertEqual(cp.normalize_video_kind("sing"), "talk")
         self.assertEqual(cp.normalize_video_kind("", "none"), "speak")
+        self.assertEqual(cp.migrate_video_kind("speak", "", "still"), "still")
+        self.assertEqual(cp.normalize_video_kind("music"), "still")
+        self.assertEqual(cp.video_kind_develop("music"), "still")
+        self.assertEqual(cp.video_kind_develop("story_chain"), "perform")
+        self.assertEqual(
+            [label for _key, label in cp.VIDEO_KIND_CHOICES][:4],
+            ["说话动作", "配说话唱歌", "配背景 · 基本不动", "配背景 · 讲演报告"],
+        )
         self.assertEqual(cp.normalize_video_evolve("to_style_page"), "to_style_return")
         self.assertEqual(cp.normalize_video_evolve("to_style_dissolve"), "to_style_return")
         self.assertEqual(cp.normalize_video_evolve("keep"), "keep")
@@ -26,9 +35,12 @@ class KindAndEvolveTest(unittest.TestCase):
     def test_roundtrip_weaves_camera_and_returns(self):
         wide = cp.video_style_roundtrip_rule("Pixar", "wide", 15.08)
         self.assertIn("Pixar", wide)
-        self.assertIn("holds a wide view", wide)
+        self.assertIn("locked and static", wide)
         self.assertIn("original style", wide)
         self.assertIn("0.00s", wide)
+        both = cp.video_style_roundtrip_rule("Pixar", "push_pull", 15.08)
+        self.assertIn("dollies in", both)
+        self.assertIn("pulls back", both)
         push = cp.video_style_roundtrip_rule("Pixar", "push", 10)
         self.assertIn("dollies in", push)
         self.assertLess(push.index("dollies in"), push.index("original style"))
@@ -154,6 +166,7 @@ class KindAndEvolveTest(unittest.TestCase):
         self.assertIn(cp.STORY_FRAME_LOCK, text)
         self.assertIn("不要切镜头", text)
         self.assertIn("最后落在尾帧", text)
+        self.assertIn("人物不是慢动作", text)
         self.assertIn(cp.H3_NO_VOICE_SPOKEN_RULE, text)
         self.assertNotIn("speaking transcript is spoken", text)
         self.assertNotIn("stays completely still on the view of the first frame", text)
@@ -311,6 +324,12 @@ class KindAndEvolveTest(unittest.TestCase):
         self.assertFalse(cp.video_dub_scene_audio("speak", True))
         self.assertTrue(cp.video_dub_scene_audio("talk", True))
         self.assertTrue(cp.video_dub_scene_audio("sing", True))
+        self.assertTrue(cp.video_dub_scene_audio("music", True))
+        self.assertNotIn("music", [key for key, _label in cp.VIDEO_KIND_CHOICES])
+        self.assertTrue(cp.video_dub_scene_audio("still", True))
+        self.assertEqual(cp.normalize_video_kind("desk"), "site")
+        self.assertIn("配背景 · 基本不动", [label for _key, label in cp.VIDEO_KIND_CHOICES])
+        self.assertNotIn("desk", [key for key, _label in cp.VIDEO_KIND_CHOICES])
         self.assertTrue(cp.video_dub_scene_audio("story_link", True))
         self.assertTrue(cp.video_dub_scene_audio("story_chain", True))
         self.assertTrue(cp.video_dub_scene_audio("story_fit", True))

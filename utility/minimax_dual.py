@@ -135,7 +135,8 @@ def pick_dual_server(status=None, backend=None) -> str:
         key = choose_server(loads, last)
         if not key:
             _kind = "tela" if (backend is not None and config.is_tela(backend)) else "ComfyUI"
-            raise RuntimeError(f"MiniMax 双机：两台 {_kind} 都连不上（"
+            _n = "两台" if _kind == "ComfyUI" else f"{len(loads)} 台"
+            raise RuntimeError(f"MiniMax 双机：{_n} {_kind} 都连不上（"
                                + "、".join(server_label(k) for k in loads) + "）")
         remember_last(key)
         msg = "MiniMax 双机：用 " + server_label(key) + "（" + "，".join(
@@ -225,7 +226,10 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
     except (TypeError, ValueError):
         _chain = 0.0
     _chain_audio = str(extra.get("chain_audio") or "").strip()
-    if _chain > _maxs + 0.05 or (_audio and _adur > _maxs):
+    if extra.get("no_audio_split"):
+        # 按图分段：这一段已经按上限准备好。超长的音频加快或截到这一段，回来再缩回原来的长度。
+        pass
+    elif _chain > _maxs + 0.05 or (_audio and _adur > _maxs):
         # 超过一节：同一台机器上分段依次生成再接起来。对口型换上原声；表演故事不送原讲话，留下音效。
         from utility import minimax_segments as _seg
         from utility.video_segments import enhance_segment_last_frame

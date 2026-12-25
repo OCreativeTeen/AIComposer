@@ -183,7 +183,8 @@ class ProbeTest(unittest.TestCase):
             t = mmd.probe_servers(mmd.dual_servers("minimax_tela"))
             c = mmd.probe_servers(mmd.dual_servers("minimax_5070ti"))
             k = mmd.pick_single_server("minimax_tela")
-        self.assertEqual(t, {"minimax_tela": 0, "minimax_tela_i12700": None})
+        # 2026-12-23: 三台 tela；假的 /health 只有 I12700（.36）连不上
+        self.assertEqual(t, {"minimax_tela": 0, "minimax_tela_i12700": None, "minimax_tela_amd5600": 0})
         self.assertEqual(c, {"minimax_5070ti": 1, "minimax_5060": 1})
         self.assertEqual(k, "minimax_tela")
         self.assertTrue(any(u.endswith("/queue") for u in urls))

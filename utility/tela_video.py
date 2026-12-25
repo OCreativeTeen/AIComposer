@@ -16,6 +16,7 @@ import random
 import subprocess
 import tempfile
 import time
+import uuid
 from datetime import datetime
 
 import requests
@@ -37,6 +38,11 @@ def tela_health(timeout: float = 5.0):
         return r.json()
     except Exception:  # noqa: BLE001
         return None
+
+
+def media_stamp() -> str:
+    """临时图和音频的文件名。只写到秒时，三台同一秒开工就会互相覆盖，tela 读到坏 PNG。"""
+    return datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
 
 
 def _item(path: str, name: str = "") -> dict:
@@ -88,7 +94,7 @@ def generate_video_tela(image_path: str, prompt: str, seconds: float, width: int
     if not (image_path and os.path.isfile(image_path)):
         raise FileNotFoundError(f"起始图不存在：{image_path}")
     seed = int(seed) if seed is not None else random.randint(1, 2**31 - 1)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    stamp = media_stamp()
     tmp = tempfile.gettempdir()
     first = _sdp.crop_to_aspect(image_path, width, height, os.path.join(tmp, f"tela_{stamp}_first.png")) if crop else image_path
 

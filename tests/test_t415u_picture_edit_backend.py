@@ -18,6 +18,7 @@ def _module_ns():
     tree = ast.parse(DLG)
     want = {"_DEFAULT_CHOICE", "PICTURE_CONTENT_CHOICES", "PICTURE_LIGHT_CHOICES", "PICTURE_CAMERA_CHOICES",
             "PICTURE_EDIT_BACKENDS", "DEFAULT_PICTURE_EDIT_BACKEND", "COMFY_PICTURE_BACKENDS",
+            "PICTURE_BACKGROUND_CHOICES",
             "picture_edit_backend", "_clean_choice"}
     parts = []
     for node in tree.body:
@@ -128,6 +129,11 @@ class DialogWiringTest(unittest.TestCase):
         ns.update({
             "_submit_scope": {"v": "scene"}, "mode": mode, "dlg": None,
             "backend_var": types.SimpleNamespace(get=lambda: backend),
+            "background_proc_var": types.SimpleNamespace(get=lambda: "none"),
+            "_submit_background": lambda: calls.append(("background",)),
+            "backend_available": lambda _b: True,
+            "COMFY_PICTURE_BACKENDS": ns["COMFY_PICTURE_BACKENDS"],
+            "messagebox": types.SimpleNamespace(showwarning=lambda *a, **k: None),
             "on_go": lambda b, a: calls.append(("go", b, a)),
             "_run_portrait_extract": lambda a: calls.append(("portrait", a)),
             "ask_llm_and_account": lambda *a, **k: calls.append(("ask", k.get("fixed_backend"))) or picked,

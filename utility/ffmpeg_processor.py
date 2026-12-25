@@ -1418,6 +1418,37 @@ class FfmpegProcessor:
             print(f"❌ Error extracting frame: {e}")
             return None
 
+    def extract_frame_at(self, video_path, seconds):
+        """取出视频在指定秒数的那一帧。
+
+        秒数小于等于 0 取第一帧；大于等于视频长度取最后一帧。
+        """
+        try:
+            stamp = float(seconds)
+        except (TypeError, ValueError):
+            stamp = 0.0
+        duration = float(self.get_duration(video_path) or 0.0)
+        if stamp <= 0:
+            return self.extract_frame(video_path, True)
+        if duration > 0 and stamp >= duration:
+            return self.extract_frame(video_path, False)
+        frame_path = os.path.join(self.temp_dir, f"frame_{uuid.uuid4().hex[:8]}.webp")
+        try:
+            self.run_ffmpeg_command([
+                ffmpeg_path, "-y",
+                "-ss", str(stamp),
+                "-i", video_path,
+                "-vframes", "1",
+                "-c:v", "libwebp",
+                "-compression_level", "4",
+                "-q:v", "75",
+                frame_path,
+            ])
+            return frame_path
+        except Exception as e:
+            print(f"❌ Error extracting frame at {stamp}: {e}")
+            return None
+
 
     def video_fade(self, video_path, fade_in_length, fade_out_length, audio_fade):
         output_path = config.get_temp_file(self.pid, "mov")

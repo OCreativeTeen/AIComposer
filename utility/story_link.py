@@ -34,45 +34,66 @@ _NEED_SLOTS = {
 
 
 def story_frames_error(scene) -> str:
-    """故事节数和首帧、Frame、尾帧必须对上。对不上就返回原因，调用方不生成。"""
-    from utility.scene_beats import parse_marked_story
+    """生视频按已有的图分节：首帧和尾帧是一节，有 Frame 1 是两节，再有 Frame 2 是三节。
 
+    有 Frame 2、没有 Frame 1 时，Frame 2 当作 Frame 1。缺了首帧或尾帧就返回原因，调用方不生成。
+    """
     if not isinstance(scene, dict):
         return "没有这一场，没法生视频。"
-    parts = parse_marked_story(str(scene.get("story") or ""))
-    n = len(parts)
-    if n not in (1, 2, 3):
-        return "这一场的故事还没有分成一节、两节或三节，没法生视频。"
-    need = _NEED_SLOTS[n]
     labels = dict(LINK_SLOTS)
     have = []
     for slot, _label in LINK_SLOTS:
         path = str(scene.get(slot) or "")
         if path and os.path.isfile(path):
             have.append(slot)
-    if tuple(have) == need:
-        return ""
-    missing = [labels[slot] for slot in need if slot not in have]
-    extra = [labels[slot] for slot in have if slot not in need]
-    bits = []
-    if missing:
-        bits.append("缺了" + "、".join(missing))
-    if extra:
-        bits.append("多了" + "、".join(extra))
-    want = "、".join(labels[slot] for slot in need)
-    return f"故事有 {n} 节，画面要是 {want}。{'，'.join(bits)}。对不上，不生成。"
+    if "clip_image" not in have or "clip_image_last" not in have:
+        missing = [labels[slot] for slot in ("clip_image", "clip_image_last") if slot not in have]
+        return "缺了" + "、".join(missing) + "。没有首帧和尾帧，不生成。"
+    if len(have) < 2:
+        return "首帧和尾帧不齐，不生成。"
+    return ""
+
+
+def picture_frames_error(scene) -> str:
+    """生视频自己看预览里的图。首帧要有。有 Frame 2 却没有 Frame 1 时，Frame 2 当作 Frame 1。
+
+    只有首帧、没有尾帧，也可以生成。有中间图却没有尾帧，返回原因。
+    """
+    if not isinstance(scene, dict):
+        return "没有这一场，没法生视频。"
+    labels = dict(LINK_SLOTS)
+    have = []
+    for slot, _label in LINK_SLOTS:
+        path = str(scene.get(slot) or "")
+        if path and os.path.isfile(path):
+            have.append(slot)
+    if "clip_image" not in have:
+        return "缺了首帧。不生成。"
+    if ("narration_image" in have or "narration_image_last" in have) and "clip_image_last" not in have:
+        return "有中间的图，但缺了" + labels["clip_image_last"] + "。不生成。"
+    return ""
 
 
 def existing_link_images(scene) -> list:
     """这一场真有文件的图，按首帧、Frame 1、Frame 2、尾帧。空的跳过。
 
+    有 Frame 2、没有 Frame 1 时，Frame 2 当作 Frame 1。
     Frame 3（zero_image）即使有文件也不算。看到 Frame 2 就停。最多 4 张，也就是最多 3 段。
     """
     out = []
     if not isinstance(scene, dict):
         return out
+    frame1 = str(scene.get("narration_image") or "")
+    frame2 = str(scene.get("narration_image_last") or "")
+    frame1_ok = bool(frame1 and os.path.isfile(frame1))
+    frame2_ok = bool(frame2 and os.path.isfile(frame2))
     for slot, label in LINK_SLOTS:
         path = str(scene.get(slot) or "")
+        if slot == "narration_image" and not frame1_ok and frame2_ok:
+            out.append({"slot": "narration_image_last", "label": "Frame 1", "path": frame2})
+            continue
+        if slot == "narration_image_last" and not frame1_ok:
+            continue
         if path and os.path.isfile(path):
             out.append({"slot": slot, "label": label, "path": path})
         if len(out) >= MAX_LINK_HOPS + 1:
@@ -105,14 +126,17 @@ def hop_stories(parts, images) -> list:
     real = [bit for bit in bits if bit]
     if hops == len(real) and real:
         return real
+    # 分几段只看有几张图。故事节数对不上时，每一段都用整段故事。
+    if hops >= 1 and full:
+        return [full] * hops
     if hops >= 3:
         return real[:3]
     if hops == 2:
         return [real[0] if real else "", full]
     if hops == 1:
-        if ranks[-1] >= 3:
+        if ranks and ranks[-1] >= 3:
             return [full]
-        chosen = [bits[i] for i in range(ranks[0], ranks[-1]) if i < 3 and bits[i]]
+        chosen = [bits[i] for i in range(ranks[0], ranks[-1]) if ranks and i < 3 and bits[i]]
         return [" ".join(chosen)] if chosen else [full]
     return []
 
@@ -169,21 +193,156 @@ def _story_body(base: str, story: str, full: str) -> str:
     return body[:at] + mark + " " + written + body[line_end:]
 
 
-def segment_prompt(base: str, index: int, hops: int, start_label: str, end_label: str, seconds: float,
-                   story: str = "", full_story: str = "") -> str:
-    """每一段从自己的开头图走到结尾图，并且只演这一小段故事。"""
+HOP_ARRIVAL = (
+    "ARRIVE AT PICTURE 2: the first frame of this segment matches Picture 1. "
+    "The last frame of this segment matches Picture 2: the same person, the same place in the frame, "
+    "the same pose, the same size, and the same background as Picture 2. "
+    "Across the whole shot, the person and the background move continuously from Picture 1 toward Picture 2. "
+    "By the middle, the picture is already partway to Picture 2. "
+    "In the second half, the gap keeps closing. The last stretch already looks like Picture 2. "
+    "Do not keep developing away from Picture 2 and then jump to it. "
+    "Do not end on a picture that is still the opening still. "
+    "The camera stays locked and static. It does not move. "
+    "Keep the same shot size as Picture 1 and Picture 2 for the whole segment. "
+    "If Picture 1 and Picture 2 show the same framing, that framing stays for every second. "
+    "The middle does not become a closer shot. "
+    "Do not push in. Do not zoom. Do not turn this into a close-up of the face, the chest, the vest, or a hand. "
+    "The person stays the same size in the frame as in those two stills. "
+    "KEEP THE PERSON IN FRAME: the person in Picture 1 and Picture 2 stays the subject for the whole segment. "
+    "The whole head stays inside the picture for every second: the top of the head, the helmet if there is one, "
+    "the forehead, the eyes, the nose, the mouth and the chin. "
+    "The face stays visible in every second. "
+    "Do not crop the head. Do not cut the picture at the neck, the chin, or the chest. "
+    "Do not follow a hand or a gesture and leave the face out of the frame. "
+    "The person stays in the important place in the shot. "
+    "The person and the background themselves change from Picture 1 into Picture 2. "
+    "Start on Picture 1. Leave Picture 1 gradually and develop. "
+    "In the last 5 seconds, every frame moves closer to Picture 2. "
+    "By 5 seconds before the end, the picture is already close to Picture 2. "
+    "In the last 5 seconds, come back gradually and exactly to Picture 2. "
+    "The picture settles gradually and naturally into Picture 2. "
+    "The last frame matches Picture 2 exactly. "
+    "The last 0.5 seconds hold Picture 2."
+)
+HOP_NO_TRANSITION = (
+    " The dialog chose no transition. Stay in the place shown by Picture 1 and Picture 2. "
+    "Do not go indoors, do not go to another room, and do not change to another scene. "
+    "No dissolve, no crossfade, no cut, no new angle, no transition."
+)
+HOP_ONE_TRANSITION = (
+    " The dialog allows exactly one transition. "
+    "That one transition goes to the scene and the situation that Picture 2 needs. "
+    "Do not transition to a place, a room, or a situation that leaves the ending unable to match Picture 2. "
+    "After the transition, the picture is already closer to Picture 2. "
+    "In the last 5 seconds, come back gradually and exactly to Picture 2."
+)
+
+
+def hop_arrival(cut: str = "still") -> str:
+    """这一段的收尾句。不转场和一次转场，跟对话框的选择走。"""
+    import config_prompt
+
+    key = config_prompt.normalize_video_transition(cut)
+    tail = HOP_ONE_TRANSITION if key in ("once", "once_time") else HOP_NO_TRANSITION
+    return HOP_ARRIVAL + tail
+
+
+def finish_hop_video(path, images=None, again=None) -> str:
+    """生成出来的这一条直接留下。画面再差也不重做。然后把尾帧停住 0.5 秒。"""
+    from utility.hop_arrive import hold_hop_end
+
+    return hold_hop_end(str(path or ""))
+
+
+def picture_segment_prompt(base: str, index: int, hops: int, start_label: str, end_label: str,
+                           seconds: float, lip_sync: bool, cut: str = "still") -> str:
+    """配说话唱歌、配背景的一段：只在这两张图之间走完。"""
+    arrival = hop_arrival(cut)
     head = (
         f"Segment {int(index)} of {int(hops)}. "
         f"Picture 1 is this segment's opening still ({start_label}). "
         f"Picture 2 is this segment's closing still ({end_label}). "
         f"This shot is about {float(seconds):.2f} seconds. "
         "The picture changes only between these two stills. "
-        "Leave Picture 1 at once and move evenly toward Picture 2 across the whole shot. "
-        "By the middle the picture is already partway to Picture 2. "
+        "If Picture 1 and Picture 2 show almost the same background, that background stays essentially still. "
+        "If the two backgrounds differ, the background changes slowly and evenly from Picture 1 to Picture 2. "
+        + arrival + " "
+        "Do not add anything that is not already in these two stills."
+    )
+    if lip_sync:
+        head += (
+            " Mouths follow the given voice for the whole segment. "
+            "This segment opens matching Picture 1 and ends matching Picture 2. "
+            "Between those stills, the hands may move, the feet may slowly walk or take a few steps, "
+            "and the body may move, following the rise and fall of the speech or song. "
+            "The face stays visible while the hands move. "
+            "The whole head stays inside the picture. "
+            "Do not push in to the hand, the chest, or the face. "
+            "That movement stays on the way from Picture 1 to Picture 2. "
+            "In the last 5 seconds, the hands, feet, body and pose come back gradually and settle into Picture 2."
+        )
+    else:
+        head += " Mouths stay closed. No lip sync. Action only."
+    return head + "\n\n" + (base or "").strip() + "\n\n" + arrival
+
+
+def hop_timeline(timeline, start: float, end: float, speed: float) -> list:
+    """这一段音频里的台词时间，挪到这一段自己的 0 秒，说快了再按倍数缩短。"""
+    speed = float(speed or 1) or 1.0
+    out = []
+    for row in timeline or []:
+        try:
+            a, b, who = float(row[0]), float(row[1]), row[2]
+        except (TypeError, ValueError, IndexError):
+            continue
+        if b <= start or a >= end:
+            continue
+        out.append((max(0.0, a - start) / speed, (min(end, b) - start) / speed, who))
+    return out
+
+
+def fit_hop_audio(src: str, start: float, end: float, gen_seconds: float, speed_up: bool, folder: str, tag: str):
+    """切出这一段的音频。这一段比生成长度长时：配说话唱歌加快，配背景只取前面一段。
+
+    返回 (音频路径, 加快倍数)。
+    """
+    from utility.minimax_segments import cut_audio, speed_audio
+
+    os.makedirs(folder, exist_ok=True)
+    cut = os.path.join(folder, f"{tag}_cut.wav")
+    cut_audio(src, start, end, cut)
+    span = max(0.0, float(end) - float(start))
+    gen = max(0.5, float(gen_seconds or 0))
+    if span <= gen + 0.05:
+        return cut, 1.0
+    fitted = os.path.join(folder, f"{tag}_fit.wav")
+    if speed_up:
+        speed_audio(cut, span / gen, fitted)
+        return fitted, span / gen
+    cut_audio(cut, 0.0, gen, fitted)
+    return fitted, 1.0
+
+
+def segment_prompt(base: str, index: int, hops: int, start_label: str, end_label: str, seconds: float,
+                   story: str = "", full_story: str = "", cut: str = "still") -> str:
+    """每一段从自己的开头图走到结尾图，并且只演这一小段故事。"""
+    arrival = hop_arrival(cut)
+    head = (
+        f"Segment {int(index)} of {int(hops)}. "
+        f"Picture 1 is this segment's opening still ({start_label}). "
+        f"Picture 2 is this segment's closing still ({end_label}). "
+        f"This shot is about {float(seconds):.2f} seconds. "
+        "The picture changes only between these two stills. "
+        "If Picture 1 and Picture 2 show almost the same background, that background stays essentially still. "
+        "If the two backgrounds differ, only the background changes slowly and evenly from Picture 1 toward Picture 2 across the whole shot. "
         "Land on Picture 2 as the shot ends. "
-        "Do not hold Picture 1 and jump to Picture 2 in the last seconds. "
-        "Do not cut to another shot. Do not switch to another scene. "
-        "Do not suddenly become any other picture in the middle. "
+        + arrival + " "
+        "Do not hold a different opening background and jump to Picture 2 in the last seconds. "
+        "Do not add anything that is not already in these two stills. "
+        "The people are not in slow motion. They act at normal speed or faster, about 1.5 times normal speed, "
+        "with rich actions that perform this segment's story. "
+        + ("" if cut in ("once", "once_time") else "Do not cut to another shot. Do not switch to another scene. ")
+        + "Do not suddenly become any other picture in the middle. "
         "Portraits after Picture 2 name the same people. Do not copy their background."
     )
     text = " ".join(str(story or "").split())
@@ -198,7 +357,7 @@ def segment_prompt(base: str, index: int, hops: int, start_label: str, end_label
         if not swapped:
             written = text if text.endswith((".", "。")) else text + "."
             head += " Perform only this section of the story, and no other section: " + written
-    return head + "\n\n" + (body or "").strip()
+    return head + "\n\n" + (body or "").strip() + "\n\n" + arrival
 
 
 def join_silent(paths: list) -> str:
@@ -249,31 +408,60 @@ def link_parts(prompt, images, extra) -> list:
     stories = [" ".join(str(s or "").split()) for s in (extra.get("story_link_stories") or [])]
     stories = [s for s in stories if s]
     full_story = " ".join(str(extra.get("story_link_story") or "").split())
-    if len(stories) not in (0, hops):
+    picture = bool(extra.get("picture_hops"))
+    cut = str(extra.get("cut") or "still")
+    lip_sync = str(extra.get("audio_mode") or "") == "talk"
+    audio_src = str(extra.get("scene_audio") or "")
+    audio_seconds = float(extra.get("story_link_audio_seconds") or 0)
+    share = (audio_seconds / hops) if hops and audio_seconds > 0.05 else 0.0
+    speed_up = bool(extra.get("hop_speed_up"))
+    hop_dir = str(extra.get("hop_audio_dir") or "")
+    if picture and audio_src and os.path.isfile(audio_src) and not hop_dir:
+        import config
+
+        hop_dir = os.path.dirname(config.get_temp_file("picture_hop", "wav"))
+    if len(stories) not in (0, hops) and not picture:
         print(f"⚠️ 表演故事 · 连接：故事分成了 {len(stories)} 段，视频是 {hops} 段，对不上的段用整段故事")
     parts = []
     for i in range(hops):
         piece = stories[i] if i < len(stories) and len(stories) == hops else ""
+        hop_extra = {
+            "duration": f"{gen_seconds:.10g}s",
+            "frames": "two",
+            "portrait_refs": len(portraits),
+            "h3_workflow": extra.get("h3_workflow") or "r2v_fast8",
+            "orientation": extra.get("orientation") or "landscape",
+            "video_size": extra.get("video_size") or "",
+            "video_backend": extra.get("video_backend") or "",
+            "speech_speed": 1.0,
+            "minimax_server": "",
+            "resolution": extra.get("resolution") or "720p",
+            "chrome_account": extra.get("chrome_account") or "",
+            "no_audio_split": True,
+        }
+        if picture:
+            hop_prompt = picture_segment_prompt(
+                prompt, i + 1, hops, labels[i], labels[i + 1], gen_seconds, lip_sync, cut)
+            if audio_src and os.path.isfile(audio_src) and share > 0:
+                start_at = share * i
+                end_at = audio_seconds if i == hops - 1 else share * (i + 1)
+                hop_audio, hop_speed = fit_hop_audio(
+                    audio_src, start_at, end_at, gen_seconds, speed_up, hop_dir, f"hop{i + 1}")
+                hop_extra["scene_audio"] = hop_audio
+                hop_extra["audio_mode"] = extra.get("audio_mode") or ("talk" if lip_sync else "music")
+                if extra.get("speaker_timeline"):
+                    hop_extra["speaker_timeline"] = hop_timeline(
+                        extra.get("speaker_timeline"), start_at, end_at, hop_speed)
+        else:
+            hop_prompt = segment_prompt(
+                prompt, i + 1, hops, labels[i], labels[i + 1], gen_seconds, piece, full_story, cut)
         parts.append({
             "index": i + 1,
             "hops": hops,
             "label": f"{labels[i]} → {labels[i + 1]}",
-            "prompt": segment_prompt(
-                prompt, i + 1, hops, labels[i], labels[i + 1], gen_seconds, piece, full_story),
+            "prompt": hop_prompt,
             "images": [chain[i], chain[i + 1], *portraits],
-            "extra": {
-                "duration": f"{gen_seconds:.10g}s",
-                "frames": "two",
-                "portrait_refs": len(portraits),
-                "h3_workflow": extra.get("h3_workflow") or "r2v_fast8",
-                "orientation": extra.get("orientation") or "landscape",
-                "video_size": extra.get("video_size") or "",
-                "video_backend": extra.get("video_backend") or "",
-                "speech_speed": 1.0,
-                "minimax_server": "",
-                "resolution": extra.get("resolution") or "720p",
-                "chrome_account": extra.get("chrome_account") or "",
-            },
+            "extra": hop_extra,
         })
     return parts
 
@@ -298,6 +486,10 @@ def run_story_link(prompt, images, extra, generate, status=None) -> str:
         why = video_file_usable(str(path or ""))
         if why:
             raise RuntimeError(f"第 {part['index']} 段{why}")
+        path = finish_hop_video(
+            path, part.get("images") or [],
+            lambda part=part: generate(part["prompt"], part["images"], part["extra"], status),
+        )
         made.append(str(path))
     joined = join_silent(made)
     if audio_seconds > 0.05:
@@ -592,6 +784,11 @@ def start_link_workers(table: LinkTable, servers, generate, on_scene, status=Non
                 why = video_file_usable(str(path or ""))
                 if why:
                     raise RuntimeError(f"第 {row['index']} 段{why}")
+                path = finish_hop_video(
+                    path, row.get("images") or [],
+                    lambda row=row, server=server: generate(
+                        row["prompt"], row["images"], row["extra"], server, status),
+                )
                 table.finish(row, owner, str(path))
             except Exception as exc:  # noqa: BLE001
                 failed = table.fail(row, owner, str(exc))

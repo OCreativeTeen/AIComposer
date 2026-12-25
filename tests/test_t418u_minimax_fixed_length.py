@@ -87,7 +87,7 @@ class DialogWiringTest(unittest.TestCase):
 
     def test_length_box_switches(self):
         self.assertIn('("15s", "15秒"), ("10s", "10秒"), ("5s", "5秒")', DLG)
-        self.assertIn("自动15.1秒", DLG)  # t283
+        self.assertIn('text="自动", value="auto"', DLG)
         self.assertIn('text="视频类型"', DLG)
         sb = DLG.split("    def _sync_backend(", 1)[1].split("\n    def ", 1)[0]
         self.assertIn("video_kind_var", sb)

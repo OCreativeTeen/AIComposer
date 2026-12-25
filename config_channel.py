@@ -2314,7 +2314,7 @@ def comic_condense_prompt(act_count: int) -> str:
 
 
 # 系列节目和连环画「照来源分场」：PDF 一页一个场景；音频和视频按句子和意思切。
-# 录音一场默认 10 到 30 秒；生成时若内容来源说明写了另一对最短、最长，以那一对为准。
+# 录音一场默认 15.08 到 45.25 秒；生成时若内容来源说明写了另一对最短、最长，以那一对为准。
 # 同一批场景再按内容分集：每集 5 到 15 场，episode 只填集号 1、2、3。
 # 文字里不能出现单个花括号，这些提示词会被 format。
 SOURCE_SCENE_RULES = """
@@ -2323,7 +2323,7 @@ SOURCE_SCENE_RULES = """
     ** Written text. The scene count and the cuts are free, as written above. Still, one scene is one independent point told in a few whole sentences. Its length is whatever that point needs, so scenes differ in length. Do not make a scene that is only a few words, and do not pile a whole page of talk into one scene.
     ** PDF. Each page is a picture, like a picture-story book. One page is one scene, in page order. The array length equals the page count. Do not merge two pages. Do not split one page. Do not add a scene and do not drop one. Whatever the program needs, such as the host's or the counselor's opening, the closing, or the remedy, is written inside the scenes of the pages it belongs to. It does not get extra scenes. Each scene follows what its own page shows.
     ** Audio file or video. The content is the speech. Take the words that are spoken, understand them, then cut the timeline into scenes by sentence and by meaning.
-        * Size of a scene. One scene is one relatively independent, complete story fragment: a story moment, one exchange, or one point being made. For a recording, each scene is 10 to 30 seconds unless the content-source note for this run names another minimum and maximum. A piece shorter than the minimum stays with the next piece. A piece longer than the maximum is split at a sentence end. If the matter turns and the piece is already longer than the minimum, start a new scene. Do not cut in the middle of a sentence. Do not glue two fragments into one scene when that would pass the maximum.
+        * Size of a scene. One scene is one relatively independent, complete story fragment: a story moment, one exchange, or one point being made. For a recording, each scene is 15.08 to 45.25 seconds unless the content-source note for this run names another minimum and maximum. A piece shorter than the minimum stays with the next piece. A piece longer than the maximum is split at a sentence end. If the matter turns and the piece is already longer than the minimum, start a new scene. Do not cut in the middle of a sentence. Do not glue two fragments into one scene when that would pass the maximum.
         * Timing. When the speech comes as a transcript, every sentence starts with its time. A scene starts at the start time of its first sentence. Its end is the start time of the first sentence of the next scene, and the last scene ends at N.
         * Where to cut. Never cut in the middle of a sentence. Cut at a sentence end where a story fragment or a point is finished, or where a question has been answered, or where the matter turns. Do not cut a question away from its answer.
         * Variety. Scenes need not be equal. Do not write round numbers such as 30.00 or 60.00 as ends again and again: the ends follow the sentence times, so most of them are not round.

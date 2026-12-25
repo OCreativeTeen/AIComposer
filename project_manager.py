@@ -2003,6 +2003,80 @@ def complete_project_look(cfg: dict) -> bool:
     return changed
 
 
+def scene_content_from_story(cfg: dict):
+    """故事行上的场景原稿。主题分表里的项目行不存 ``scene_content``。
+
+    按 ``story_id`` 或项目 pid 在各 ``list_by_topic`` 里找带有效场景的那一行。
+    找不到返回 None。"""
+    if not isinstance(cfg, dict):
+        return None
+    from utility import story_scenes
+    from utility.story_projects import row_owns_pid
+
+    story_id = str(cfg.get("story_id") or "").strip()
+    pid = str(cfg.get("pid") or cfg.get("id") or "").strip()
+    if not story_id and not pid:
+        return None
+    best = None
+    best_rank = -1
+    for list_path in iter_channel_list_json_files():
+        try:
+            with open(list_path, "r", encoding="utf-8") as f:
+                rows = json.load(f)
+        except Exception:
+            continue
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            scenes = row.get("scene_content")
+            if story_scenes.scene_content_problem(scenes):
+                continue
+            rid = str(row.get("id") or "").strip()
+            sid = str(row.get("story_id") or "").strip()
+            owns = bool(story_id and story_id in (rid, sid))
+            if not owns and pid:
+                owns = row_owns_pid(row, pid)
+            if not owns:
+                continue
+            rank = 1
+            if story_id and rid == story_id:
+                rank += 2
+            if story_id and sid == story_id and rid and rid != pid:
+                rank += 1
+            if rank > best_rank:
+                best_rank = rank
+                best = scenes
+    return copy.deepcopy(best) if best is not None else None
+
+
+def fill_scene_content_from_story(cfg: dict) -> bool:
+    """项目还没有 ``scenes.json``、配置里也没有场景时，从故事行补上原稿。
+
+    已有 ``scenes.json`` 的项目不补，避免用故事后来的原稿盖掉项目场景。
+    补上返回 True。"""
+    if not isinstance(cfg, dict):
+        return False
+    from utility import story_scenes
+
+    value = cfg.get("scene_content")
+    if value not in (None, "", []):
+        return False
+    pid = str(cfg.get("pid") or "").strip()
+    if pid:
+        try:
+            if os.path.isfile(config.scenes_json_path(pid)):
+                return False
+        except Exception:
+            pass
+    scenes = scene_content_from_story(cfg)
+    if scenes is None or story_scenes.scene_content_problem(scenes):
+        return False
+    cfg["scene_content"] = scenes
+    return True
+
+
 def prepare_loaded_project(cfg: dict):
     """打开项目时把故事外观读进来，缺的补上，并写回故事和项目。"""
     global PROJECT_CONFIG
@@ -2011,6 +2085,7 @@ def prepare_loaded_project(cfg: dict):
     dirty = bool(cfg.pop("_story_look_dirty", False))
     if complete_project_look(cfg):
         dirty = True
+    fill_scene_content_from_story(cfg)
     PROJECT_CONFIG = cfg
     hydrate_config_cover_media(PROJECT_CONFIG)
     if dirty:

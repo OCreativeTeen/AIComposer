@@ -128,6 +128,13 @@ def build_h3(ctx, en: dict | None = None) -> H3Build:
                          "slowly across <Subject 2>, and cloth, leaves, smoke or water move softly where they already are.")
         if ctx.stage_line:
             lines.append(_sentence(ctx.stage_line))
+        from utility.scene_beats import video_develop_line
+
+        lines.append(_sentence(video_develop_line(ctx.develop or ("perform" if ctx.story else "speak"))))
+        if ctx.no_story:
+            from utility.scene_beats import video_no_story_line
+
+            lines.append(_sentence(video_no_story_line(ctx.develop or "speak")))
     fyi_text = ""
     fyi = slot("fyi")
     if fyi:

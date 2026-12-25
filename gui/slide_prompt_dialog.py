@@ -989,7 +989,7 @@ def open_slide_prompt_dialog(
     for key, label in notebooklm_cdp.AUDIO_FORMAT_CHOICES:
         ttk.Radiobutton(audio_fmt_row, text=label, value=key, variable=audio_format_var).pack(side=tk.LEFT, padx=(0, 6))
 
-    def _sync_audio_format_row(_e=None) -> None:
+    def _sync_audio_format_row(*_args) -> None:
         show = title == "节目生成" and output_var.get() == "audio_overview"
         if show:
             audio_fmt_row.pack(anchor=tk.W, pady=(6, 0), before=nb_row)

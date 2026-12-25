@@ -66,10 +66,12 @@ class SceneImageSlotsTest(unittest.TestCase):
         scene = {"id": 101}
         written = seed_scene_images_from_cover(scene, self.cover)
         self.assertEqual(set(written), set(COVER_SEED_SLOTS))
-        self.assertEqual(scene.get(COVER_ORIGIN_KEY), COVER_ORIGIN_FROZEN)
+        self.assertNotEqual(scene.get(COVER_ORIGIN_KEY), COVER_ORIGIN_FROZEN)
+        self.assertNotIn("zero_image", scene)
+        self.assertNotIn("zero_image_last", scene)
         paths = [scene[k] for k in COVER_SEED_SLOTS]
-        self.assertEqual(len(set(os.path.abspath(p) for p in paths)), 4)
-        self.assertEqual(len(self._inodes(paths)), 4)
+        self.assertEqual(len(set(os.path.abspath(p) for p in paths)), 2)
+        self.assertEqual(len(self._inodes(paths)), 2)
         for p in paths:
             self.assertTrue(os.path.isfile(p))
             self.assertFalse(os.path.islink(p))
@@ -81,32 +83,26 @@ class SceneImageSlotsTest(unittest.TestCase):
         with open(scene["clip_image"], "wb") as f:
             f.write(b"MUTATED-CLIP")
         self.assertEqual(Path(scene["clip_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
-        self.assertEqual(Path(scene["zero_image"]).read_bytes(), b"COVER-BYTES-AAAA")
-        self.assertEqual(Path(scene["zero_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
 
     def test_edit_writes_three_new_files_and_freezes_zero_last(self):
         from utility.scene_image_slots import seed_scene_images_from_cover, write_edited_scene_images
 
         scene = {"id": 202}
         seed_scene_images_from_cover(scene, self.cover)
-        old = {k: scene[k] for k in ("clip_image", "clip_image_last", "zero_image", "zero_image_last")}
-        old_last_bytes = Path(old["zero_image_last"]).read_bytes()
+        old = {k: scene[k] for k in ("clip_image", "clip_image_last")}
         edit = os.path.join(self.tmp, "edit.png")
         with open(edit, "wb") as f:
             f.write(b"EDIT-V2-XXXX")
         written = write_edited_scene_images(scene, edit)
-        self.assertEqual(set(written), {"clip_image", "clip_image_last", "zero_image"})
-        self.assertNotIn("zero_image_last", written)
-        self.assertEqual(scene["zero_image_last"], old["zero_image_last"])
-        self.assertEqual(Path(scene["zero_image_last"]).read_bytes(), old_last_bytes)
-        for slot in ("clip_image", "clip_image_last", "zero_image"):
+        self.assertEqual(set(written), {"clip_image", "clip_image_last"})
+        self.assertNotIn("zero_image", written)
+        self.assertNotIn("zero_image", scene)
+        for slot in ("clip_image", "clip_image_last"):
             self.assertNotEqual(os.path.abspath(scene[slot]), os.path.abspath(old[slot]))
             self.assertEqual(Path(scene[slot]).read_bytes(), b"EDIT-V2-XXXX")
         with open(scene["clip_image"], "wb") as f:
             f.write(b"ONLY-CLIP")
         self.assertEqual(Path(scene["clip_image_last"]).read_bytes(), b"EDIT-V2-XXXX")
-        self.assertEqual(Path(scene["zero_image"]).read_bytes(), b"EDIT-V2-XXXX")
-        self.assertEqual(Path(scene["zero_image_last"]).read_bytes(), old_last_bytes)
 
     def test_failed_multi_write_does_not_partially_update(self):
         import utility.scene_image_slots as slots
@@ -150,25 +146,26 @@ class SceneImageSlotsTest(unittest.TestCase):
 
         scene = {"id": 404}
         seed_scene_images_from_cover(scene, self.cover)
-        self.assertTrue(scene_has_frozen_zero_last(scene))
-        self.assertTrue(is_frozen_zero_last_write(scene, "zero_image_last"))
+        self.assertFalse(scene_has_frozen_zero_last(scene))
+        self.assertFalse(is_frozen_zero_last_write(scene, "zero_image_last"))
         self.assertFalse(is_frozen_zero_last_write(scene, "zero_image"))
-        self.assertTrue(should_skip_shared_zero_image(scene, "zero_image"))
-        self.assertTrue(should_skip_shared_zero_image(scene, "zero_image_last"))
+        self.assertFalse(should_skip_shared_zero_image(scene, "zero_image"))
+        self.assertFalse(should_skip_shared_zero_image(scene, "zero_image_last"))
 
         legacy = {"id": 405, "clip_image": "", "zero_image_last": ""}
         self.assertFalse(scene_has_frozen_zero_last(legacy))
         self.assertFalse(is_frozen_zero_last_write(legacy, "zero_image_last"))
         self.assertFalse(should_skip_shared_zero_image(legacy, "zero_image"))
         written = write_edited_scene_images(legacy, self.cover)
-        self.assertEqual(set(written), {"clip_image", "clip_image_last", "zero_image"})
+        self.assertEqual(set(written), {"clip_image", "clip_image_last"})
+        self.assertNotIn("zero_image", written)
         self.assertNotIn("zero_image_last", written)
 
         pm_src = Path(ROOT, "project_manager.py").read_text(encoding="utf-8")
         self.assertIn("is_frozen_zero_last_write", pm_src)
         self.assertIn("def allocate_scene_media_path", pm_src)
         mw_src = Path(ROOT, "magic_workflow.py").read_text(encoding="utf-8")
-        self.assertIn("if scene_has_frozen_zero_last(scene):", mw_src)
+        self.assertNotIn("filecmp.cmp(clip, zero", mw_src)
         self.assertIn("should_skip_shared_zero_image", mw_src)
 
     def test_cover_extract_prefers_frozen_last(self):
@@ -181,8 +178,8 @@ class SceneImageSlotsTest(unittest.TestCase):
             f.write(b"ALTERED-CLIP")
         write_edited_scene_images(scene, edit)
         src = cover_extract_source(scene, self.cover)
-        self.assertEqual(os.path.abspath(src), os.path.abspath(scene["zero_image_last"]))
-        self.assertEqual(Path(src).read_bytes(), b"COVER-BYTES-AAAA")
+        self.assertEqual(os.path.abspath(src), os.path.abspath(scene["clip_image"]))
+        self.assertEqual(Path(src).read_bytes(), b"ALTERED-CLIP")
         legacy = {"clip_image": edit}
         self.assertEqual(os.path.abspath(cover_extract_source(legacy, self.cover)), os.path.abspath(edit))
 
@@ -194,7 +191,8 @@ class SceneImageSlotsTest(unittest.TestCase):
         def get(key):
             return files[key]
 
-        self.assertEqual(len(IMAGE_CHOICE_KEYS), 4)
+        self.assertEqual(len(IMAGE_CHOICE_KEYS), 3)
+        self.assertNotIn("zero_image", IMAGE_CHOICE_KEYS)
         for key in IMAGE_CHOICE_KEYS:
             self.assertEqual(normalize_image_choice(key), key)
             start, end = resolve_video_prompt_images("one", key, get)
@@ -212,7 +210,7 @@ class SceneImageSlotsTest(unittest.TestCase):
         self.assertTrue(video_import_updates_image_slots("clip"))
         self.assertTrue(video_import_updates_image_slots("narration"))
         src = Path(ROOT, "utility/media_scanner.py").read_text(encoding="utf-8")
-        self.assertIn("video_import_updates_image_slots", src)
+        self.assertIn("末帧不写入 Clip Last", src)
 
 
 def _ensure_scanner_imports(media_dir: str):
@@ -331,38 +329,31 @@ class ClipTailChainTest(unittest.TestCase):
 
         current = self._seed(501)
         nxt = self._seed(502)
-        old_next_zero = nxt["zero_image"]
-        old_next_zero_bytes = Path(nxt["zero_image"]).read_bytes()
-        old_next_last = nxt["zero_image_last"]
         scanner = self._scanner(nxt)
+        old_last = current["clip_image_last"]
         scanner.last_image_replacement(current, os.path.join(self.tmp, "clip.mp4"), "clip")
 
-        self.assertTrue(os.path.isfile(current["clip_image_last"]))
-        self.assertEqual(Path(current["clip_image_last"]).read_bytes(), b"CLIP-TAIL-FRAME")
-        self.assertEqual(Path(nxt["zero_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
+        self.assertEqual(current["clip_image_last"], old_last)
+        self.assertEqual(Path(current["clip_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
+        self.assertNotIn("zero_image_last", nxt)
         self.assertNotIn(ZERO_LAST_CHAIN_KEY, nxt)
-        self.assertEqual(Path(nxt["zero_image"]).read_bytes(), old_next_zero_bytes)
-        self.assertTrue(is_frozen_zero_last_write(nxt, "zero_image_last"))
+        self.assertFalse(is_frozen_zero_last_write(nxt, "zero_image_last"))
 
-        chained = nxt["zero_image_last"]
-        chained_bytes = Path(chained).read_bytes()
         edit = os.path.join(self.tmp, "edit-after-chain.png")
         with open(edit, "wb") as f:
             f.write(b"EDIT-AFTER-CHAIN")
         written = write_edited_scene_images(nxt, edit)
-        self.assertEqual(set(written), {"clip_image", "clip_image_last", "zero_image"})
-        self.assertEqual(nxt["zero_image_last"], chained)
-        self.assertEqual(Path(nxt["zero_image_last"]).read_bytes(), chained_bytes)
+        self.assertEqual(set(written), {"clip_image", "clip_image_last"})
+        self.assertNotIn("zero_image_last", nxt)
 
     def test_final_scene_and_failed_extract_do_not_write_next(self):
         current = self._seed(511)
         leftover = self._seed(599)
-        old_last = leftover["zero_image_last"]
         scanner = self._scanner(None)
+        old_last = current["clip_image_last"]
         scanner.last_image_replacement(current, os.path.join(self.tmp, "clip.mp4"), "clip")
-        self.assertEqual(leftover["zero_image_last"], old_last)
-        self.assertEqual(Path(leftover["zero_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
-        self.assertTrue(os.path.isfile(current["clip_image_last"]))
+        self.assertNotIn("zero_image_last", leftover)
+        self.assertEqual(current["clip_image_last"], old_last)
 
         current2 = self._seed(512)
         nxt = self._seed(513)
@@ -370,33 +361,28 @@ class ClipTailChainTest(unittest.TestCase):
         fail_scanner = self._scanner(nxt, fail=True)
         fail_scanner.last_image_replacement(current2, os.path.join(self.tmp, "clip.mp4"), "clip")
         self.assertEqual(nxt.get("zero_image_last"), before.get("zero_image_last"))
-        self.assertEqual(Path(nxt["zero_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
         self.assertEqual(Path(current2["clip_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
 
     def test_narration_and_zero_do_not_chain_next_zero_last(self):
         current = self._seed(521)
         nxt = self._seed(522)
-        old_last = nxt["zero_image_last"]
         scanner = self._scanner(nxt)
         scanner.last_image_replacement(current, os.path.join(self.tmp, "n.mp4"), "narration")
-        self.assertEqual(nxt["zero_image_last"], old_last)
+        self.assertNotIn("zero_image_last", nxt)
         self.assertNotIn("narration_image_last", current)
 
         current_z = self._seed(523)
         nxt_z = self._seed(524)
-        old_z_last = nxt_z["zero_image_last"]
         old_z_clip_last = current_z["clip_image_last"]
         scanner.last_image_replacement(current_z, os.path.join(self.tmp, "z.mp4"), "zero")
-        self.assertEqual(nxt_z["zero_image_last"], old_z_last)
+        self.assertNotIn("zero_image_last", nxt_z)
         self.assertEqual(current_z["clip_image_last"], old_z_clip_last)
-        self.assertEqual(Path(nxt_z["zero_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
 
     def test_enh2_no_longer_writes_next_clip_image_but_chains_zero_last(self):
         # t342u: video import never touches clip_image, not even the next scene's (old ENH2 behaviour removed).
         current = self._seed(531)
         current["clip_status"] = "ENH2"
         nxt = self._seed(532)
-        old_zero = nxt["zero_image"]
         old_clip = nxt["clip_image"]
         old_cur_clip = current["clip_image"]
         scanner = self._scanner(nxt)
@@ -404,17 +390,18 @@ class ClipTailChainTest(unittest.TestCase):
         self.assertEqual(nxt["clip_image"], old_clip)
         self.assertEqual(Path(nxt["clip_image"]).read_bytes(), b"COVER-BYTES-AAAA")
         self.assertEqual(current["clip_image"], old_cur_clip)
-        self.assertTrue(os.path.isfile(current["clip_image_last"]))
-        self.assertEqual(Path(current["clip_image_last"]).read_bytes(), b"CLIP-TAIL-FRAME")
-        self.assertEqual(Path(nxt["zero_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
-        self.assertEqual(os.path.abspath(nxt["zero_image"]), os.path.abspath(old_zero))
-        self.assertEqual(Path(nxt["zero_image"]).read_bytes(), b"COVER-BYTES-AAAA")
+        self.assertEqual(Path(current["clip_image_last"]).read_bytes(), b"COVER-BYTES-AAAA")
+        self.assertNotIn("zero_image_last", nxt)
+        self.assertNotIn("zero_image", nxt)
 
     def test_chain_copy_failure_leaves_next_unchanged(self):
         import utility.scene_image_slots as slots
         from utility.scene_image_slots import write_chained_next_zero_image_last
 
         nxt = self._seed(541)
+        held = os.path.join(self.tmp, "held-last.webp")
+        Path(held).write_bytes(b"COVER-BYTES-AAAA")
+        nxt["zero_image_last"] = held
         before = dict(nxt)
         before_last = nxt["zero_image_last"]
         real = slots._copy_independent
@@ -570,7 +557,7 @@ class ProjectCoverResolveTest(unittest.TestCase):
             "zero_image_last": self.chained,
             "clip_image": self.clip,
         }
-        self.assertEqual(cover_extract_source(scene, self.primary), self.chained)
+        self.assertEqual(cover_extract_source(scene, self.primary), self.clip)
 
 
 class ManualCoverDialogContractTest(unittest.TestCase):
@@ -787,11 +774,9 @@ class PreviewSwapTest(unittest.TestCase):
         self.assertEqual(swap_preview_images(scene, "narration_image", "clip_image"), "")
         self.assertTrue(image_is_hd(scene, "clip_image"))
         mark_cover_origin(scene)
-        before = dict(scene)
-        reason = swap_preview_images(scene, "clip_image", "zero_image_last")
-        self.assertIn("Repair", reason)
-        self.assertEqual(scene["clip_image"], before["clip_image"])
-        self.assertEqual(scene["zero_image_last"], before["zero_image_last"])
+        self.assertEqual(swap_preview_images(scene, "clip_image", "zero_image_last"), "")
+        self.assertEqual(scene["clip_image"], self.clip)
+        self.assertEqual(scene["zero_image_last"], self.clip)
         empty = {"clip_image": "", "narration_image_last": ""}
         self.assertIn("没有图", swap_preview_images(empty, "clip_image", "narration_image_last"))
 
@@ -820,7 +805,7 @@ class PreviewSwapTest(unittest.TestCase):
             "narration_image_last": frame2,
             "zero_image": frame3,
         }
-        mark_image_hd(scene, "zero_image", frame3)
+        mark_image_hd(scene, "clip_image_last", self.frame)
         self.assertEqual(clear_preview_image(scene, "narration_image"), "")
         self.assertEqual(scene["narration_image"], frame2)
         self.assertEqual(scene["narration_image_last"], frame3)
@@ -832,7 +817,7 @@ class PreviewSwapTest(unittest.TestCase):
         self.assertEqual(scene["narration_image"], "")
         self.assertEqual(scene["narration_image_last"], frame2)
         self.assertEqual(scene["zero_image"], "")
-        self.assertTrue(image_is_hd(scene, "clip_image_last"))
+        self.assertFalse(image_is_hd(scene, "clip_image_last"))
         self.assertEqual(clear_preview_image(scene, "clip_image_last"), "")
         self.assertEqual(scene["clip_image_last"], frame2)
         self.assertEqual(scene["narration_image"], "")

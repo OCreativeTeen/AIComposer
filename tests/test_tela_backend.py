@@ -25,6 +25,13 @@ class TelaConfigTest(unittest.TestCase):
         self.assertTrue(config.is_tela("minimax_tela_i12700") and config.is_tela("minimax_tela"))
         self.assertFalse(config.is_tela("minimax_5070ti") or config.is_tela("minimax_dual"))
         self.assertEqual(config.tela_variant("minimax_tela_i12700")["url"], config.TELA_BRIDGE_URL_I12700)
+        # 2026-12-23: AMD-5600（192.168.1.102）加进 tela
+        self.assertEqual(opts.get("minimax_tela_amd5600"), "MiniMax tela AMD-5600")
+        self.assertEqual(config.minimax_variant_key("minimax_tela_amd5600"), "minimax_tela_amd5600")
+        self.assertTrue(config.is_tela("minimax_tela_amd5600"))
+        self.assertEqual(config.tela_variant("minimax_tela_amd5600")["url"], "http://192.168.1.102:8766")
+        self.assertEqual(list(config.TELA_VARIANTS), ["minimax_tela", "minimax_tela_i12700", "minimax_tela_amd5600"])
+        self.assertEqual(list(config.MINIMAX_VARIANTS), ["minimax_5070ti", "minimax_5060"])  # ComfyUI 仍是两台
         self.assertTrue(config.TELA_BRIDGE_URL_I12700.startswith("http://192.168.1.36"))
         self.assertEqual(config.minimax_variant_key("minimax_5070ti"), "minimax_5070ti")
         self.assertEqual(config.minimax_variant_key("minimax_xyz"), config.MINIMAX_DEFAULT_VARIANT)
@@ -38,6 +45,16 @@ class TelaConfigTest(unittest.TestCase):
         self.assertNotIn('"MiniMax 单机")', src)
         self.assertEqual(config.MINIMAX_COMFY_DUAL_LABEL, "MiniMax H3 ComfyUI 双机")
         self.assertEqual(config.MINIMAX_TELA_DUAL_LABEL, "MiniMax H3 tela 双机")
+
+
+class TelaMediaStampTest(unittest.TestCase):
+    def test_two_jobs_in_the_same_second_get_different_temp_names(self):
+        from utility.tela_video import media_stamp
+
+        first = media_stamp()
+        second = media_stamp()
+        self.assertNotEqual(first, second)
+        self.assertRegex(first, r"^\d{8}_\d{6}_[0-9a-f]{8}$")
 
 
 class TelaRequestTest(unittest.TestCase):

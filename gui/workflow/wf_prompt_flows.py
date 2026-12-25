@@ -200,6 +200,9 @@ class PromptFlowsMixin:
             self._nb_picture_btn,
             batch_scenes=batch_scenes,
             run_batch=self._run_picture_batch,
+            run_background=lambda jobs, skipped, backend, account: self._run_background_replace(
+                jobs, skipped, backend, account, open_manual=open_manual,
+            ),
             run_beats=self._run_beat_frames,
             save_story=save_beat_story,
             get_step_no=self._current_cover_step,
@@ -380,7 +383,8 @@ class PromptFlowsMixin:
             from utility.portrait_refs import max_images
             from utility.scene_beats import (
                 beat_image_prompt, beat_kept_slots, beat_ref_roles, beat_steps_for, best_start,
-                format_marked_story, frame_moments, parse_marked_story, sections_from_speech,
+                follows_story_frames, format_marked_story, frame_moments, frame_section_count,
+                natural_parts, parse_marked_story, sections_from_speech,
             )
             from utility.sfx_music import ask_strata
 
@@ -388,22 +392,37 @@ class PromptFlowsMixin:
             speech = " ".join(str(scene.get("speak_action") or "").split())
             if not (isinstance(start, str) and start and os.path.isfile(start)):
                 return f"{label}：没有起始图"
-            if not speech:
-                return f"{label}：没有讲话动作"
             parts = parse_marked_story(str(scene.get("story") or ""))
-            if len(parts) not in (1, 2, 3):
-                ui(lambda: var.set(f"{label}：正在按原意把讲话重述，能分就分开"))
-
-                def ask(system, user):
-                    return ask_strata(system, user, timeout_s=90, max_tokens=1200)
-
-                parts = sections_from_speech(speech, develop, ask)
+            story_frames = follows_story_frames(develop)
+            natural = (not story_frames) or (not speech and len(parts) not in (1, 2, 3))
+            if story_frames and not natural:
+                if not speech and len(parts) not in (1, 2, 3):
+                    return f"{label}：没有讲话动作"
                 if len(parts) not in (1, 2, 3):
-                    return f"{label}：没有按原意重述成一到三节，也切不成三节"
-            marked = format_marked_story(parts)
-            beats = frame_moments(parts)
-            for i, bit in enumerate(parts, 1):
-                print(f"找帧 {label}：第{i}节 {bit}")
+                    ui(lambda: var.set(f"{label}：正在按原意把讲话重述，能分就分开"))
+
+                    def ask(system, user):
+                        return ask_strata(system, user, timeout_s=90, max_tokens=1200)
+
+                    parts = sections_from_speech(speech, develop, ask)
+                    if len(parts) not in (1, 2, 3):
+                        return f"{label}：没有按原意重述成一到三节，也切不成三节"
+                if len(parts) == 1:
+                    natural = True
+                    print(f"找帧 {label}：故事只有一节，分不开，按故事表演从首帧自然做到尾帧")
+            if natural:
+                draw_parts = natural_parts(develop)
+                if not story_frames:
+                    print(f"找帧 {label}：不按故事分节，按所选类型从首帧自然做到尾帧")
+                elif not speech:
+                    print(f"找帧 {label}：没有故事，按类型从首帧自然做到尾帧")
+            else:
+                draw_parts = parts
+            marked = format_marked_story(parts) if len(parts) in (1, 2, 3) else ""
+            beats = frame_moments(draw_parts)
+            frame_n = frame_section_count(develop, len(parts) if story_frames else 0)
+            for i, bit in enumerate(draw_parts, 1):
+                print(f"找帧 {label}：第{i}步 {bit}")
             print(f"找帧 {label}：尾帧落脚点 {beats['landing']}")
             story_box: dict = {}
             story_evt = threading.Event()
@@ -423,11 +442,12 @@ class PromptFlowsMixin:
                 finally:
                     done_evt.set()
 
-            ui(put_story)
-            if not story_evt.wait(30):
-                return f"{label}：故事写回超时"
-            if story_box.get("err"):
-                return f"{label}：故事写回失败（{story_box['err']}）"
+            if story_frames and marked and not (natural and not speech):
+                ui(put_story)
+                if not story_evt.wait(30):
+                    return f"{label}：故事写回超时"
+                if story_box.get("err"):
+                    return f"{label}：故事写回失败（{story_box['err']}）"
             people = self._beat_portrait_rows(scene, start, cast if isinstance(cast, dict) else None)
             if people:
                 names = "、".join(
@@ -435,24 +455,31 @@ class PromptFlowsMixin:
                 )
                 print(f"找帧 {label}：主角肖像 {names}")
             made = {"start": start}
-            used = best_start(start_at, len(parts))
+            kept_last = scene.get("clip_image_last") or ""
+            if natural and isinstance(kept_last, str) and kept_last and os.path.isfile(kept_last):
+                made["landing"] = kept_last
+                print(f"找帧 {label}：已有尾帧，按首帧和尾帧推中间的变化")
+            used = best_start(start_at, frame_n)
             if used != start_at:
                 back = {"clip": "从首帧", "last": "从尾帧", "frame1": "从 Frame 1"}.get(used, used)
-                print(f"找帧 {label}：故事是 {len(parts)} 节，退回{back}")
+                print(f"找帧 {label}：这一场画 {frame_n} 步，退回{back}")
             for role, key, title in beat_kept_slots(used):
                 kept = scene.get(key) or ""
                 if not (isinstance(kept, str) and kept and os.path.isfile(kept)):
                     return f"{label}：没有已有的 {title}，不能从这里接着做"
                 made[role] = kept
-            steps = beat_steps_for(used, len(parts))
+            steps = beat_steps_for(used, frame_n)
             if not steps:
-                print(f"找帧 {label}：故事是 {len(parts)} 节，从这里接着做没有要生成的帧")
+                print(f"找帧 {label}：这一场画 {frame_n} 步，从这里接着做没有要生成的帧")
                 return ""
-            print(f"找帧 {label}：故事 {len(parts)} 节，生成 {'、'.join(title for _k, _s, title in steps)}")
+            print(f"找帧 {label}：画 {frame_n} 步，生成 {'、'.join(title for _k, _s, title in steps)}")
             done_role = {"landing": "landing", "turn1": "frame1", "turn2": "frame2"}
             for kind, slot, title in steps:
                 if stop["flag"]:
                     return f"{label}：已停止"
+                if natural and kind == "landing" and made.get("landing") and os.path.isfile(made["landing"]):
+                    print(f"找帧 {label}：尾帧已有，不重画")
+                    continue
                 if kind != "landing" and not (made.get("landing") and os.path.isfile(made["landing"])):
                     return f"{label}：没有落脚点图，{title} 没有生成"
                 roles, images = [], []
@@ -528,7 +555,7 @@ class PromptFlowsMixin:
                 win.destroy()
             except tk.TclError:
                 pass
-            note = f"找帧完成（{who}）：{done[0]}/{len(rows)} 场已按故事的节数写入。一节只找尾帧，两节再找 Frame 1，三节再找 Frame 2。"
+            note = f"找帧完成（{who}）：{done[0]}/{len(rows)} 场已写入。故事表演两节找 Frame 1，三节再找 Frame 2。故事只有一节，或不是故事表演，尾帧、Frame 1、Frame 2 都找。"
             if failed:
                 note += "\n" + "\n".join(failed[:12])
             print(note)
@@ -804,13 +831,12 @@ class PromptFlowsMixin:
             print(f"⚠️ 分节退回后保存 / 刷新失败：{exc}")
 
     def _chain_video_segment(self, token, style, status, done, enhance="seedvr2", account="") -> None:  # t395u；2026-12-08 默认 SeedVR2
-        """克隆那一节的视频末帧原样接到原场景 zero_image_last，不在这里增强。
+        """克隆那一节的视频末帧放到临时文件，作为下一节的起始图。不写 zero_image_last。
         生成下一节深视频、真正把这张图发给 workflow 之前，再看它有没有增强过。
         完成后在主线程 ``done(起始图, 是否增强, 说明)``。"""
         import threading
 
         from utility.file_util import get_file_path
-        from utility.scene_image_slots import write_chained_next_zero_image_last
 
         clone, scene = token["clone"], token["scene"]
         src = get_file_path(clone, "clip") or clone.get("clip") or ""
@@ -831,21 +857,9 @@ class PromptFlowsMixin:
             from utility.last_frame_chain import clear_segment_chain_pending
 
             clear_segment_chain_pending(clone)  # 分节接完了。这张末帧还没增强，下一节生成前再看。
-            written = ""
-            if path and os.path.isfile(path):
-                try:
-                    written = write_chained_next_zero_image_last(scene, path)
-                    print("🔗 分节：原末帧写进原场景 zero_image_last，作为下一节的起始图")
-                except Exception as exc:  # noqa: BLE001
-                    note = f"{note}；写 zero_image_last 失败：{exc}".strip("；")
-            if not written:  # 导入时已经把原末帧接到下一场（= 原场景）的 zero_image_last
-                written = str(scene.get("zero_image_last") or "")
-                enhanced = False
-            try:
-                self.workflow.save_scenes_to_json()
-                self.refresh_gui_scenes()
-            except Exception as exc:  # noqa: BLE001
-                print(f"⚠️ 分节接末帧后保存 / 刷新失败：{exc}")
+            written = path if path and os.path.isfile(path) else ""
+            if written:
+                print("🔗 分节：原末帧放在临时文件，作为下一节的起始图")
             done(written, enhanced, note)
 
         threading.Thread(target=work, daemon=True).start()
@@ -950,6 +964,41 @@ class PromptFlowsMixin:
         # t198u: 每一场的图一写回，就带着这张图让 Strata 看图调整这一场的视觉，直接写回（不弹审阅窗）
         # t319u: 每一场的图写回后，马上从这一场的 clip_image 提取还没有肖像的人物（同一 Grok 账户，逐场）
         self._run_picture_batch(jobs, backend, [], account, auto=True, remix_visual=True, portraits=True)
+
+    def _run_background_replace(self, jobs: list, skipped: list, backend: str = "grok", account: str = "",
+                               open_manual=None) -> None:
+        """背景处理：把 Clip 图和背景来源图交给 Grok 或 Gemini。"""
+        from gui.picture_prompt_dialog import _project_video_size
+        from utility.background_replace import background_edit_images, background_edit_prompt
+
+        if not jobs:
+            messagebox.showinfo("图片修改", "没有可做背景处理的场景。\n" + "\n".join(skipped[:20]), parent=self.root)
+            return
+        ffmpeg = getattr(self.workflow, "ffmpeg_processor", None) if self.workflow else None
+
+        def extract_frame(video, first):
+            if ffmpeg is None:
+                return ""
+            return ffmpeg.extract_frame(video, first) or ""
+
+        prompt = background_edit_prompt(config_prompt.output_aspect_line(_project_video_size()))
+        cache = {}
+        ready, failed = [], list(skipped)
+        for index, (scene, mode) in enumerate(jobs, 1):
+            try:
+                images = background_edit_images(scene, mode, extract_frame=extract_frame, cache=cache)
+            except Exception as exc:  # noqa: BLE001
+                failed.append(f"第{index}场：{exc}")
+                continue
+            ready.append((scene, prompt, images, {"aspect": "", "actors": [], "base": images[0]}))
+        if not ready:
+            messagebox.showinfo("图片修改", "没有可做背景处理的场景。\n" + "\n".join(failed[:20]), parent=self.root)
+            return
+        if len(ready) == 1 and not failed and callable(open_manual):
+            _scene, one_prompt, images, _meta = ready[0]
+            open_manual(one_prompt, images, backend, account, target_slot="clip_image")
+            return
+        self._run_picture_batch(ready, backend, failed, account)
 
     def _run_picture_batch(self, jobs: list, backend: str, skipped: list, account: str = "", *, auto: bool = False,
                            remix_visual: bool = False, portraits: bool = False) -> None:

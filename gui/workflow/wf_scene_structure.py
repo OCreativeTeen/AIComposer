@@ -491,15 +491,8 @@ class SceneStructureMixin:
         refresh_scene_media(scene, "clip", ".mp4", video, True)
         if audio and os.path.isfile(audio):
             refresh_scene_media(scene, "clip_audio", ".wav", audio, True)
-        if keep_images:
-            # 视频是用这一场自己的 clip 图重新生成的，起始图和结束图都不用换。
-            return
-        # t342u: 换上视频后起始图 clip_image 一律不动（保留原来的高清图，首帧不用）；只把尾帧写成结束图。
-        fp = self.workflow.ffmpeg_processor
-        saved = get_file_path(scene, "clip")
-        last = fp.extract_frame(saved, False) if saved else None
-        if last and os.path.isfile(last):
-            refresh_scene_media(scene, "clip_image_last", ".webp", last, True)
+        # 换上视频后，Clip、Clip Last、Frame 这些已有的图都不改，也不把视频末帧写进 Clip Last。
+        return
 
     def _shift_clip_to_neighbor(self, where: str, *, media_only: bool = False) -> None:
         scene = self.workflow.get_scene_by_index(self.current_scene_index) if getattr(self, "workflow", None) else None

@@ -2805,12 +2805,18 @@ VIDEO_FLOW_EVOLVE_CHOICES = (
 _EVOLVE_ALIASES = {"to_style_page": "to_style_return", "to_style_dissolve": "to_style_return"}
 VIDEO_KIND_CHOICES = (
     ("speak", "说话动作"),
-    ("talk", "配说话"),
-    ("sing", "配唱歌"),
-    ("story_link", "表演故事 · 连接"),
-    ("story_chain", "表演故事 · 分节"),
-    ("story_fit", "表演故事 · 一次"),
+    ("talk", "配说话唱歌"),
+    ("still", "配背景 · 基本不动"),
+    ("report", "配背景 · 讲演报告"),
+    ("city", "配背景 · 城市沉思"),
+    ("site", "配背景 · 现场查看"),
+    ("story_link", "故事表演 · 连接"),
+    ("story_chain", "故事表演 · 分节"),
+    ("story_fit", "故事表演 · 一次"),
 )
+VIDEO_AUDIO_KINDS = ("talk",)
+VIDEO_BG_KINDS = ("still", "report", "city", "site")
+VIDEO_OWN_SOUND_KINDS = ("speak",)
 
 
 def normalize_video_evolve(evolve: str) -> str:
@@ -2822,22 +2828,61 @@ def normalize_video_evolve(evolve: str) -> str:
 
 
 def normalize_video_kind(kind: str, audio_mode: str = "") -> str:
-    """五种视频。旧项目只存了场景音频（作为说话 / 作为唱歌）时，对上配说话 / 配唱歌。"""
+    """视频类型。旧的配说话、配唱歌都收成配说话唱歌。旧项目只存了场景音频时，也对上配说话唱歌。"""
     key = str(kind or "").strip()
+    if key == "sing":
+        return "talk"
+    if key == "desk":
+        return "site"
+    if key == "music":
+        return "still"
     if key in {k for k, _ in VIDEO_KIND_CHOICES}:
         return key
     audio = str(audio_mode or "").strip()
     if audio in ("talk", "sing"):
-        return audio
+        return "talk"
+    if audio == "music":
+        return "still"
+    return "speak"
+
+
+def video_kind_develop(kind: str, saved_develop: str = "") -> str:
+    """视频类型决定画面怎样发展。旧项目若只存了说话动作，再加故事发展类型，就用那个发展类型。"""
+    key = normalize_video_kind(kind)
+    if key in ("story_link", "story_chain", "story_fit"):
+        return "perform"
+    if key in ("still", "report", "city", "site"):
+        return key
+    if key == "speak":
+        old = str(saved_develop or "").strip()
+        if old == "desk":
+            old = "site"
+        if old in ("still", "report", "city", "site", "perform"):
+            return old
+    return "speak"
+
+
+def migrate_video_kind(kind: str, audio_mode: str = "", saved_develop: str = "") -> str:
+    """打开旧项目时，把说话动作加上的发展类型收成现在的视频类型。配说话、配唱歌收成配说话唱歌。"""
+    key = normalize_video_kind(kind, audio_mode)
+    if key != "speak":
+        return key
+    old = str(saved_develop or "").strip()
+    if old == "desk":
+        return "site"
+    if old in ("still", "report", "city", "site"):
+        return old
     return "speak"
 
 
 def duration_follows_audio(kind: str) -> bool:
-    """配说话、配唱歌可以选自动：一段最长 15 秒或 10 秒，实际多长看声音，用来对口型。
+    """配说话唱歌只用自动。配背景在这一场有音频时也跟音频。
 
-    说话动作和表演故事没有自动，只能选 15 秒、10 秒或 5 秒。
+    分成几段只看预览里有几张图。音频按段数等分。一段超过这台 MiniMax 的上限，就按上限生成，回来再缩回这一段原来的音频。
+    导入后接回原来的音频，成片长度跟原来的音频一样。
+    说话动作和故事表演没有自动，只能选 15 秒、10 秒或 5 秒。
     """
-    return normalize_video_kind(kind) in ("talk", "sing")
+    return normalize_video_kind(kind) in VIDEO_AUDIO_KINDS + VIDEO_BG_KINDS
 
 
 def video_style_roundtrip_rule(style: str, camera: str = "none", seconds: float = 15.08) -> str:
@@ -2861,9 +2906,9 @@ def video_style_roundtrip_rule(style: str, camera: str = "none", seconds: float 
             "The camera stays locked and static on picture 1's framing the whole time: no swoop, no circling arc, "
             "no orbit, no rotation, no pan, no drift; only the style changes."
         ),
-        "wide": (
-            "The camera holds a wide view of the place and the people together. "
-            "It does not push in and does not pull out; only a very slight drift."
+        "push_pull": (
+            "The camera dollies in to a near view while the style becomes the target look, "
+            "holds that near view, then pulls back to the original framing as the original style returns."
         ),
         "push": (
             "The camera starts wide and dollies in to a near view while the style becomes the target look, "
@@ -2896,15 +2941,15 @@ def video_style_roundtrip_rule(style: str, camera: str = "none", seconds: float 
         "No page turn, no flash, and no second scene. The style change is not a cut."
     )
 VIDEO_FLOW_CAMERA_CHOICES = (
-    ("none", "默认"),
-    ("wide", "广角"),
+    ("none", "固定镜头"),
     ("push", "拉近"),
     ("pull", "拉远"),
+    ("push_pull", "先拉近后拉远"),
     ("track", "跟拍"),
     ("arc", "环绕"),
 )
-# 旧的特写并进拉近（由远到近）。转镜并进环绕。延时改到「转场」。
-_CAMERA_ALIASES = {"close": "push", "rotate": "arc", "timelapse": "none"}
+# 旧的特写并进拉近（由远到近）。转镜并进环绕。延时改到「转场」。旧的广角改成固定镜头。
+_CAMERA_ALIASES = {"close": "push", "rotate": "arc", "timelapse": "none", "wide": "none"}
 _MOTION_TO_CAMERA = {"转镜 (Rotate)": "arc"}
 VIDEO_FLOW_TRANSITION_CHOICES = (
     ("still", "不转场"),
@@ -2959,14 +3004,24 @@ def video_flow_choice_label(
     return " · ".join(parts)
 
 
-def _video_flow_camera_line(camera: str) -> str:
-    """t283: 默认（不运镜）写明镜头固定不动。选了具体运镜，就只写这一句英文，写清镜头从哪到哪。"""
+def _video_flow_camera_line(camera: str, two_frames: bool = False) -> str:
+    """t283: 默认（不运镜）写明镜头固定不动。选了具体运镜，就只写这一句英文，写清镜头从哪到哪。
+    有尾帧时，运镜之后仍要平滑回到尾帧的看法。"""
     camera = normalize_video_camera(camera)
     lines = {
-        "none": "** Camera: locked and static (不运镜 / default). The camera stays completely still on the view of the first frame for the whole clip: no orbit, no rotation around the subject, no pan, no tilt, no zoom, no dolly, no drift and no change of angle. Only what is in the picture moves. （镜头固定不动：不环绕、不旋转、不平移、不摇、不推拉、不漂移、不换角度。）",
-        "wide": (
-            "** Camera: wide shot. Hold a wide view for the whole clip, with the place and the people in frame together. "
-            "The camera does not move closer and does not move farther."
+        "none": (
+            "** Camera: locked and static (固定镜头). The camera stays completely still on the view of the first frame for the whole clip: "
+            "no orbit, no rotation around the subject, no pan, no tilt, no zoom, no dolly, no drift and no change of angle. "
+            "Only what is in the picture moves. "
+            "If the first frame and the last frame show almost the same background, that background stays essentially still. "
+            "If the two backgrounds differ, the background changes slowly and evenly from the first frame to the last frame. "
+            "Do not cut to another shot, do not change to another angle, and do not add anything that is not already in these frames. "
+            "The picture moves from the first frame toward the last frame. The camera itself does not move. "
+            "（固定镜头：镜头不动。首帧和尾帧背景几乎一样，背景基本不动。背景不一样，就从首帧慢慢变到尾帧。不切镜头，不换角度，不加别的东西。）"
+        ),
+        "push_pull": (
+            "** Camera move: dolly in, then dolly out. Start on the first frame's view, move the camera closer to a near shot, "
+            "then pull back to the original framing by the last frame. One smooth move in, then one smooth move out."
         ),
         "push": (
             "** Camera move: dolly in (push in). Start on a wide shot, far from the subject, and move the camera closer, "
@@ -2986,25 +3041,118 @@ def _video_flow_camera_line(camera: str) -> str:
             "The place stays recognizable. Not a shake, and not a move in or out."
         ),
     }
-    return lines.get(camera, "")
+    line = lines.get(camera, "")
+    if two_frames and line:
+        line = line.rstrip() + " " + VIDEO_CAMERA_RETURN_LINE
+    return line
 
 
 VIDEO_TWO_FRAME_TRANSITION_LINE = (
-    "Transition: none — but a first frame and a last frame are both given, so the clip strictly animates from "
-    "<Picture 1> to <Picture 2>: the picture leaves the first frame at once and moves evenly toward "
-    "the last frame across the whole clip. By the middle it is already partway there. "
-    "It lands on the last frame as the clip ends. Do not hold the first frame and jump in the last seconds. "
-    "No sudden jump and no cut."
+    "Transition: none — but a first frame and a last frame are both given. "
+    "If <Picture 1> and <Picture 2> show almost the same background, that background stays essentially still. "
+    "If the two backgrounds differ, only the background and the place change gradually, slowly and evenly "
+    "from <Picture 1> toward <Picture 2> across the whole clip, with no jump and no cut to another scene. "
+    "Start on <Picture 1>. Leave <Picture 1> gradually and develop. "
+    "In the last 5 seconds, come back gradually and exactly to <Picture 2>. "
+    "Land on <Picture 2> as the clip ends. "
+    "Do not hold a different opening background and jump in the last seconds. "
+    "Do not cut to another shot, do not change to another angle, and do not add anything that is not already in these two stills. "
+    "The people are not in slow motion. They act at normal speed or faster, about 1.5 times normal speed, "
+    "with rich, clear actions that perform this scene. The gradual change is the background only."
 )
+
+VIDEO_KEEP_PERSON_FRAME_RULE = (
+    "KEEP THE PERSON AND THE SHOT SIZE: the person in the first frame and the last frame stays the subject for the whole clip. "
+    "The whole head stays inside the picture for every second: the top of the head, the helmet if there is one, "
+    "the forehead, the eyes, the nose, the mouth and the chin. "
+    "The face stays visible in every second. "
+    "Do not crop the head. Do not cut the picture at the neck, the chin, or the chest. "
+    "Keep the same shot size as the first frame and the last frame. "
+    "If those two stills show the person at about the same size and in about the same place, "
+    "the person stays that size and that place for the whole clip. "
+    "If the first frame and the last frame show the same framing, that framing stays for every second. "
+    "The middle does not become a closer shot. "
+    "Do not push in. Do not zoom. Do not turn this into a close-up of the face, the chest, the vest, or a hand. "
+    "The hands may move, but the framing does not follow a hand or a gesture, and the face stays in the frame. "
+    "The person stays in the important place in the shot. "
+    "（人一直是画面的主体。每一秒整颗头都留在画面里：头顶、头盔、额头、眼睛、鼻子、嘴和下巴都看得见。每一秒都要看见脸。"
+    "不要裁掉头。不要切到脖子、下巴或胸口。镜头大小和首帧、尾帧一样。"
+    "两张图里人差不多大、差不多在同一个位置，整段就保持这个大小和位置。"
+    "两张图的取景一样，每一秒都保持这个取景。中间不要变成更近的镜头。"
+    "不要推近，不要放大，不要变成脸、胸口、背心或手的特写。"
+    "手可以动，但画面不要跟着一只手走，脸要留在画面里。人停在画面的重要位置。）"
+)
+VIDEO_LAST_FRAME_RETURN_RULE = (
+    "RETURN TO THE LAST FRAME: the clip starts on the first frame and finishes matching the last frame. "
+    "People and background both arrive there smoothly. "
+    "The middle may develop, but it must not go so far that the ending has to jump. "
+    "Whatever the middle changed — a person's place, pose, size or gesture, the background, the camera view, "
+    "the light, or the time of day — comes back gradually and continuously, "
+    "so the last stretch already looks like the last frame. "
+    "Do not hold a different picture and then jump to the last frame in the last seconds. "
+    "If the camera moved, it eases back to the last frame's view. "
+    "If the camera is locked and static, it stays still, and the people and the background still arrive smoothly at the last frame. "
+    "Start on the first frame. Leave the first frame gradually and develop. "
+    "In the last 5 seconds, every frame moves closer to the last frame. "
+    "By 5 seconds before the end, the picture is already close to the last frame. "
+    "The last 5 seconds are a gradual arrival, not a jump. "
+    "In the last 5 seconds, the person and the background come back gradually and exactly to the last frame. "
+    "The last frame matches the last picture exactly. "
+    "If time or light changed and the last frame shows a different time or light, "
+    "change back gradually to the time and light of the last frame. "
+    "If the last frame is daytime, the clip ends in daytime. If the last frame is night, the clip ends at night. "
+    "（收回尾帧：开头是首帧，结尾必须对上尾帧。人物和背景都慢慢回到尾帧。"
+    "中间可以发展，但不能走远到结尾只能跳回去。"
+    "中间变过的人物位置、姿势、大小、动作、背景、镜头看法、光线和时间，都要逐渐收回来，最后一段已经像尾帧。"
+    "不要停在别的画面，最后几秒再跳到尾帧。"
+    "镜头动过，就慢慢回到尾帧的看法。固定镜头时镜头不动，人物和背景仍慢慢落到尾帧。"
+    "从首帧出发，逐渐离开首帧去发展。收尾前 5 秒，每一帧都更接近尾帧。"
+    "结束前 5 秒，画面已经接近尾帧。这 5 秒是逐渐收回，不是一跳。"
+    "收尾前 5 秒，人物和背景逐渐、准确地收回尾帧。最后一帧必须正好对上尾帧。"
+    "时间或光线变了，而尾帧是另一种时间或光线，就逐渐变回尾帧的时间和光线。"
+    "尾帧是白天，结尾就是白天；尾帧是晚上，结尾就是晚上。） "
+    + VIDEO_KEEP_PERSON_FRAME_RULE
+)
+VIDEO_CAMERA_RETURN_LINE = (
+    "A last frame is given. Whatever this camera does in the middle, the ending matches the last frame's view. "
+    "If the camera moved, it eases back to that view. "
+    "If the camera is locked and static, it stays still, and the people and the background still arrive smoothly at the last frame. "
+    "In the last 5 seconds, the view comes back gradually and exactly to the last frame. "
+    "Do not finish on a different framing and jump to the last frame."
+)
+VIDEO_NO_TRANSITION_PLACE_RULE = (
+    "The dialog chose no transition. Stay in the place shown by the first frame and the last frame. "
+    "Do not go to another room, another place, or another scene. "
+    "No cut, no dissolve, no crossfade, no transition. "
+    "（对话框选了不转场：整段停在首帧和尾帧的地方。不换房间，不换到别的地方或别的场。不切，不叠化，不转场。）"
+)
+VIDEO_TRANSITION_TOWARD_LAST_RULE = (
+    "The dialog allows exactly one transition. "
+    "That one transition goes to the scene and the situation that help the ending match the last frame. "
+    "Do not transition to a place, a room, or a situation that leaves the last frame out of reach. "
+    "After that transition, the picture is already closer to the last frame. "
+    "In the last 5 seconds, the person and the background come back gradually and exactly to the last frame. "
+    "（对话框允许一次转场：这一次转到有利于最后收到尾帧的场面和状况。不要转到尾帧收不回来的地方、房间或状况。"
+    "转过去之后，画面已经更接近尾帧。收尾前 5 秒，人物和背景逐渐、准确地收回尾帧。）"
+)
+VIDEO_TRANSITION_RETURN_LINE = VIDEO_TRANSITION_TOWARD_LAST_RULE
+
+
+def video_two_frame_transition_arrival(cut: str = "still") -> str:
+    """首帧和尾帧都有时，转场那一句跟对话框的选择走。"""
+    if normalize_video_transition(cut) in ("once", "once_time"):
+        return VIDEO_TRANSITION_TOWARD_LAST_RULE
+    return VIDEO_NO_TRANSITION_PLACE_RULE
 
 
 def _video_transition_line(cut: str, two_frames: bool = False) -> str:
     """转场四档。不转场是默认。时间变 = 原来的延时，光线和时间快变，镜头不切。
     t283: 首帧 + 尾帧时，不转场改为「从首帧非常缓慢平滑地演变到尾帧」。"""
     if two_frames and normalize_video_transition(cut) in ("still", "time"):
-        line = VIDEO_TWO_FRAME_TRANSITION_LINE
+        line = (VIDEO_TWO_FRAME_TRANSITION_LINE + " " + VIDEO_LAST_FRAME_RETURN_RULE
+                + " " + video_two_frame_transition_arrival(cut))
         if normalize_video_transition(cut) == "time":
-            line += " Time and light may also change gradually."
+            line += " Time and light may also change gradually, then return to the time and light of the last frame."
         return line
     lines = {
         "still": (
@@ -3025,7 +3173,17 @@ def _video_transition_line(cut: str, two_frames: bool = False) -> str:
             "Time and light may also change across the clip."
         ),
     }
-    return lines.get(normalize_video_transition(cut), lines["still"])
+    line = lines.get(normalize_video_transition(cut), lines["still"])
+    if two_frames:
+        line = line.rstrip() + " " + VIDEO_LAST_FRAME_RETURN_RULE
+        if normalize_video_transition(cut) in ("once", "once_time"):
+            line = line.replace("Do not cut again. ", "")
+            line += " " + VIDEO_TRANSITION_TOWARD_LAST_RULE
+        else:
+            line += " " + VIDEO_NO_TRANSITION_PLACE_RULE
+        if normalize_video_transition(cut) in ("time", "once_time"):
+            line += " Time and light may change in the middle, then return to the time and light of the last frame."
+    return line
 
 
 def _video_narrative_speech(
@@ -3131,6 +3289,9 @@ def _video_flow_instruction(
     if frames == "two":
         two_core = """** Picture 1 is the opening frame. Picture 2 is the ending frame.
 ** Move from picture 1 to picture 2. The audience sees the start, the change, and the end.
+** If picture 1 and picture 2 show almost the same background, that background stays essentially still.
+** If the two backgrounds differ, the background changes slowly and evenly from picture 1 to picture 2.
+** Do not cut to another shot, do not change to another angle, and do not add anything that is not already in these two stills.
 ** Carry that change with action, facial expression, and the place itself.
 ** Picture 1's look is the start. Picture 2's look is the end. Do not invent another visual style between them."""
         if has_speaker:
@@ -3224,7 +3385,7 @@ def _video_flow_instruction(
     else:
         chunks.append(video_caption_rule(text))
     if evolve != "to_style_return":  # 来回演进的运镜已经写在风格那一句里
-        chunks.append(_video_flow_camera_line(camera))
+        chunks.append(_video_flow_camera_line(camera, two_frames=(frames == "two")))
     motion_line = _video_flow_motion_line(motion)
     if motion_line:
         chunks.append(motion_line)
@@ -3292,7 +3453,7 @@ def build_video_fyi_only_prompt(
     if secs:
         lines.append(f"Clip length: about {secs} seconds. Pace the main action to fill the clip; do not rush it or freeze at the end.")
     if evolve != "to_style_return":
-        cam = _video_flow_camera_line(camera)
+        cam = _video_flow_camera_line(camera, two_frames=(frames == "two"))
         if cam:
             lines.append(cam.lstrip("* ").strip())
     lines.append(_video_transition_line(cut, two_frames=(frames == "two")).lstrip("* ").strip())
@@ -5135,7 +5296,8 @@ def _video_style_line(frames: str, evolve: str, style: str, camera: str = "none"
     evolve = normalize_video_evolve(evolve)
     if frames == "two":
         return ("Pictures: picture 1 is the opening frame, picture 2 the ending frame. Move from 1 to 2 so the start, "
-                "the change, and the end are all seen; their own looks set the style, invent no third look.")
+                "the change, and the end are all seen; their own looks set the style, invent no third look. "
+                + VIDEO_LAST_FRAME_RETURN_RULE)
     head = "Pictures: picture 1 is the scene, the first frame; keep the same place. "
     if evolve == "to_style":
         return video_style_evolution_rule(style)
@@ -5144,8 +5306,8 @@ def _video_style_line(frames: str, evolve: str, style: str, camera: str = "none"
     return head + "Keep picture 1's own look for the whole clip; do not restyle it. The motion stays gentle and natural."
 
 
-def _video_camera_short(camera: str) -> str:
-    return _video_flow_camera_line(camera).lstrip("* ").strip()
+def _video_camera_short(camera: str, two_frames: bool = False) -> str:
+    return _video_flow_camera_line(camera, two_frames=two_frames).lstrip("* ").strip()
 
 
 # t159u: 视频（Grok / Gemini / MiniMax 共用）的两条硬规则，放在提示词最前面（不只在 FYI 里）。
@@ -5192,9 +5354,58 @@ def _guard_parts(scenes, transition=None, start_image: str = "") -> tuple:
     return talk, changes, light
 
 
+VIDEO_TALK_BODY_LINE = (
+    "The clip opens matching the first frame and ends matching the last frame. "
+    "Between those frames, the hands may move, the feet may slowly walk or take a few steps, "
+    "and the body may move. "
+    "Hands, feet, body, gestures, and facial expression follow the rise and fall of the speech or song. "
+    "When the voice rises, the movement answers it. When the voice softens, the movement softens. "
+    "Start on the first frame and develop gradually. "
+    "In the last 5 seconds, whatever the hands, feet and body did comes back gradually and settles into the last frame's place and pose. "
+    "The face stays visible for the whole clip. The whole head stays inside the picture while the hands move. "
+    "The hands may move, but the shot does not follow the hand and leave the face out of the frame. "
+    "Do not push in to the hand, the chest, or the face. "
+    "The last frame matches the last picture: the same place, pose, size and background."
+)
+VIDEO_TALK_DEVELOP_LINE = "Development: match the speech or song. " + VIDEO_TALK_BODY_LINE
+VIDEO_TALK_NO_STORY_LINE = "No story text is given. " + VIDEO_TALK_BODY_LINE
+
+
+def talk_allow_body_move(text: str) -> str:
+    """配说话唱歌：首尾帧仍对上，中间允许手、脚和身体跟着声音动。"""
+    out = str(text or "")
+    out = out.replace(
+        "each person at about the size and place they have in",
+        "each person may move the hands, slowly walk or take a few steps, and move the body, while staying in view of",
+    )
+    out = out.replace(
+        "Each person speaks right where they are in",
+        "Each person speaks in",
+    )
+    out = out.replace(
+        "stays where they are in <Picture 1>",
+        "may move the hands, slowly walk or take a few steps, and move the body with the voice, "
+        "while the mouth stays visible and the clip still lands on the last frame",
+    )
+    out = out.replace(
+        "人物大小和位置跟起始图一样",
+        "人一直在画面里，首尾帧对上，中间可以动手、慢慢走或挪步、身体跟着声音动",
+    )
+    return out
+
+
 VIDEO_AUDIO_MODE_LINES = {
-    "talk": "Voice: the people speak along with the given voice recording, lips moving in sync with the voice.",
+    "talk": (
+        "Voice: the people move their mouths in sync with the given human voice, "
+        "whether that voice is speaking or singing. "
+        + VIDEO_TALK_BODY_LINE
+    ),
     "sing": "Song: the singer sings along with the given song, lips, breath and body moving in sync with the music.",
+    "music": (
+        "Background sound: the people move with the mood and rhythm of the given background audio. "
+        "Music is background sound too. Mouths stay closed. No lip sync, "
+        "even if the audio has a singing voice or a speaking voice."
+    ),
 }
 
 
@@ -5320,7 +5531,7 @@ def build_minimax_video_prompt(scenes, *, style: str = "", language: str = "", r
     lines.append(video_same_faces_rule("the first frame"))
     lines.append(video_one_shot_rule("the first frame", hold_camera=False))  # 镜头可以在这一张图里转，不换场景
     lines.append(video_props_lock_rule("the first frame"))  # t388u: 物品不变
-    lines.append("The video leaves the first frame at once and moves evenly toward the last frame across the whole clip. By the middle it is already partway there, and it lands on the last frame as the clip ends. Do not hold the first frame and jump in the last seconds." if two_frames else
+    lines.append(("If the first frame and the last frame show almost the same background, that background stays essentially still. If the two backgrounds differ, only the background changes slowly and evenly from the first frame to the last frame, and it lands on the last frame as the clip ends. Do not hold a different opening background and jump in the last seconds. Do not cut to another shot, do not change to another angle, and do not add anything that is not already in these two stills. The people are not in slow motion: they act at normal speed or faster, about 1.5 times normal speed, with rich actions. " + VIDEO_LAST_FRAME_RETURN_RULE) if two_frames else
                  "The video continues directly from the first frame: same place, same people. It does not go to another scene.")
     visual = " ".join(str(s.get("visual") or "").strip() for s in scs).strip()
     if isinstance(transition, dict):
@@ -5443,19 +5654,57 @@ def _plain_payload(payload: list) -> str:
 H3_I2V_LINE = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced."
 H3_FL2V_LINE = ("How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second "
                 "mark of the target video; Picture 2 (from Shot 1) aligns with the {end:.2f}-second mark of the target video. "
-                "Every moment between those two marks moves gradually and evenly from Picture 1 toward Picture 2. "
-                "The last picture is not saved for the final instant.")
+                "If Picture 1 and Picture 2 show almost the same background, that background stays essentially still. "
+                "If the two backgrounds differ, only the background moves gradually and evenly from Picture 1 toward Picture 2. "
+                "Do not cut to another shot, do not change to another angle, and do not add anything that is not already in these two stills. "
+                "The last picture is not saved for the final instant. "
+                "The people are not in slow motion: they act at normal speed or faster, about 1.5 times normal speed. "
+                + VIDEO_LAST_FRAME_RETURN_RULE)
+H3_FL2V_STILL_LINE = ("How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second "
+                "mark of the target video; Picture 2 (from Shot 1) aligns with the {end:.2f}-second mark of the target video. "
+                "If Picture 1 and Picture 2 show almost the same background, that background stays essentially still. "
+                "If the two backgrounds differ, only the background moves gradually and evenly from Picture 1 toward Picture 2. "
+                "Do not cut to another shot, do not change to another angle, and do not add anything that is not already in these two stills. "
+                "The last picture is not saved for the final instant. "
+                "The person stays nearly motionless, in the same pose as Picture 1 and Picture 2. "
+                "Arms and hands stay where they are. Do not wave, gesture, or move the hands. "
+                "Only a tiny change is allowed, such as a breath or a blink. "
+                + VIDEO_LAST_FRAME_RETURN_RULE)
 _H3_CAMERA = {
-    "none": "Camera: locked and static (不运镜 / default). The camera stays completely still on the view of the first frame for the whole clip: no orbit, no rotation around the subject, no pan, no tilt, no zoom, no dolly, no drift and no change of angle. Only what is in the picture moves. （镜头固定不动：不环绕、不旋转、不平移、不摇、不推拉、不漂移、不换角度。）",
-    "two": (
-        "Camera: no cut and no new angle. Do not orbit, pan, tilt, zoom or dolly. "
-        "The picture itself changes slowly from <Picture 1> into <Picture 2>. "
-        "Do not hold the view of <Picture 1> and then cut away to another shot. "
-        "（镜头不切、不换角度。画面自己从首帧慢慢变成尾帧，不要停在首帧再切到别的场景。）"
+    "none": (
+        "Camera: locked and static (固定镜头). The camera stays completely still on the view of the first frame for the whole clip: "
+        "no orbit, no rotation around the subject, no pan, no tilt, no zoom, no dolly, no drift and no change of angle. "
+        "Only what is in the picture moves. "
+        "If the first frame and the last frame show almost the same background, that background stays essentially still. "
+        "If the two backgrounds differ, the background changes slowly and evenly from the first frame to the last frame. "
+        "Do not cut to another shot, do not change to another angle, and do not add anything that is not already in these frames. "
+        "The picture moves from the first frame toward the last frame. The camera itself does not move. "
+        "（固定镜头：镜头不动。首帧和尾帧背景几乎一样，背景基本不动。背景不一样，就从首帧慢慢变到尾帧。不切镜头，不换角度，不加别的东西。）"
     ),
-    "wide": (
-        "Camera: wide shot. Hold a wide view for the whole clip, with the place and the people in frame together. "
-        "The camera does not move closer and does not move farther."
+    "two": (
+        "Camera: locked and static (固定镜头). No cut and no new angle. No orbit, no pan, no tilt, no zoom, no dolly. "
+        "The camera itself does not move. The person and the background change from <Picture 1> into <Picture 2>. "
+        "If <Picture 1> and <Picture 2> show almost the same background, that background stays essentially still. "
+        "If the two backgrounds differ, the background changes slowly and evenly from <Picture 1> into <Picture 2>. "
+        "The person's place, pose and size also move continuously from <Picture 1> to <Picture 2>. "
+        "By the middle the picture is already partway to <Picture 2>. "
+        "The last frame matches <Picture 2>: the same place, pose, size and background. "
+        "Do not hold the opening picture and jump to <Picture 2> at the end. "
+        "Do not add anything that is not already in these two stills. "
+        "The people act at normal speed or faster, not in slow motion. "
+        "The person stays the subject. The whole head stays fully inside the picture and visible for every second. "
+        "Do not crop the head. Do not cut the picture at the neck, the chin, or the chest. "
+        "Do not follow a hand and leave the face out of the frame. "
+        "Keep the same shot size as <Picture 1> and <Picture 2>. Do not push in. Do not turn this into a close-up. "
+        "（固定镜头：镜头不动。人物和背景从首帧连续变成尾帧。两张图背景几乎一样，背景基本不动。背景不一样，就从首帧慢慢变到尾帧。"
+        "人物的位置、姿势和大小也从首帧连续走到尾帧。中间已经走出一段。最后一帧对上尾帧。不要停在开头、最后再跳到尾帧。"
+        "人一直在画面里，每一秒整颗头和脸都看得见。不要裁掉头，不要切到脖子、下巴或胸口。不要跟着一只手推近，把脸裁出画面。"
+        "镜头大小和这两张图一样，不要推近，不要变成特写。"
+        "不切镜头，不换角度，不加别的东西。人物按正常速度或更快，不是慢动作。）"
+    ),
+    "push_pull": (
+        "Camera move: dolly in, then dolly out. Start on the first frame's view, move the camera closer to a near shot, "
+        "then pull back to the original framing by the last frame. One smooth move in, then one smooth move out."
     ),
     "push": (
         "Camera move: dolly in (push in). Start on a wide shot, far from the subject, and move the camera closer, "
@@ -6228,9 +6477,168 @@ def video_first_line(cut: str = "still", evolve: str = "keep") -> str:
 
 
 VIDEO_NO_SUBTITLE_CRITICAL_LINE = video_first_line("still")  # 默认（不转场）
-# t283: 首帧和尾帧都有时，不转场（/ 不转场 · 时间变）不再是「停在这一张图」：忽略不转场，
-# 整段从首帧非常缓慢、平滑地演变到尾帧，中间不跳、不切。
+# 首帧和尾帧都有时，不转场不再是「停在这一张图」。
+# 慢慢变的只是背景和场景：从首帧连续走到尾帧，不跳、不切到别的场。
+# 人物不是慢动作：正常速度或更快，大约 1.5 倍，用丰富的动作演出这一场。
 VIDEO_TWO_FRAME_EVOLUTION_RULE = (
+    "FIRST-TO-LAST FRAME EVOLUTION (a first frame and a last frame are both given. No transition): "
+    "only the background and the place change gradually from <Picture 1> toward <Picture 2>. "
+    "If <Picture 1> and <Picture 2> show almost the same background, that background stays essentially still. "
+    "If the two backgrounds differ, the background changes slowly and evenly from <Picture 1> toward <Picture 2> "
+    "across the whole clip. Land on <Picture 2> as the clip ends. "
+    "Do not hold a different opening background and jump to <Picture 2> in the last seconds. "
+    "No sudden jump, no abrupt change, no cut, and no switch to another scene. "
+    "Do not change to another angle, and do not add anything that is not already in these two stills. "
+    "The whole clip stays in the place shown by <Picture 1> and <Picture 2>. "
+    "Do not go indoors, do not go to another room, and do not change to another scene. "
+    "Keep the same shot size as <Picture 1> and <Picture 2>. Do not push in. Do not turn this into a close-up. "
+    "The people are not in slow motion. They act at normal speed or faster, about 1.5 times normal speed, "
+    "with rich, clear actions that perform this scene's story. "
+    "People may act in the middle, and their place, pose and size gradually return to <Picture 2>. "
+    "Start on <Picture 1>. Leave <Picture 1> gradually and develop. "
+    "In the last 5 seconds, the person and the background come back gradually and exactly to <Picture 2>. "
+    "The last frame matches <Picture 2> exactly. "
+    "The person stays the subject. The whole head stays fully inside the picture and visible for every second. "
+    "Do not crop the head. Do not cut the picture at the neck, the chin, or the chest. "
+    "Do not follow a hand or a gesture and leave the face out of the frame. "
+    "If <Picture 1> and <Picture 2> show the same framing, that framing stays for every second. "
+    "This is one continuous shot, not a transition. "
+    "（首帧和尾帧都有：不转场。两张图背景几乎一样，背景基本不动。背景不一样，就从首帧慢慢、均匀地变到尾帧，"
+    "结尾落到尾帧。不要停在开头不一样的背景、最后几秒再跳过去。不跳、不切、不换角度、不换到别的场，也不加别的东西。"
+    "整段都停在首帧和尾帧的地方。不要进到室内，不要换房间，不要换到别的场。镜头大小和这两张图一样，不要推近，不要变成特写。"
+    "人物不是慢动作，按正常速度或更快，大约正常速度的 1.5 倍，用丰富、清楚的动作演出这一场的故事。"
+    "人物中间可以表演，位置、姿势和大小再逐渐回到尾帧。从首帧出发，逐渐离开首帧去发展。"
+    "收尾前 5 秒，人物和背景逐渐、准确地收回尾帧。最后一帧必须正好是尾帧。人一直在画面里，每一秒整颗头和脸都看得见。不要裁掉头，不要切到脖子、下巴或胸口。不要跟着一只手推近，把脸裁出画面。"
+    "两张图取景一样，每一秒都保持这个取景。"
+    "这是一个连续镜头，不是转场。）"
+)
+# 基本不动：背景仍从首帧慢慢走到尾帧，人几乎不动。
+VIDEO_TWO_FRAME_STILL_RULE = (
+    "FIRST-TO-LAST FRAME EVOLUTION (a first frame and a last frame are both given. No transition): "
+    "only the background and the place change gradually from <Picture 1> toward <Picture 2>. "
+    "If <Picture 1> and <Picture 2> show almost the same background, that background stays essentially still. "
+    "If the two backgrounds differ, the background changes slowly and evenly from <Picture 1> toward <Picture 2> "
+    "across the whole clip. Land on <Picture 2> as the clip ends. "
+    "Do not hold a different opening background and jump to <Picture 2> in the last seconds. "
+    "No sudden jump, no abrupt change, no cut, and no switch to another scene. "
+    "Do not change to another angle, and do not add anything that is not already in these two stills. "
+    "The person stays nearly motionless. <Picture 1> and <Picture 2> show nearly the same person in the same pose. "
+    "Arms and hands stay where they are. Do not wave, gesture, or move the hands. "
+    "Only a tiny change is allowed, such as a breath or a blink. "
+    "Do not move the body or the hands to follow the sound. "
+    "The gradual change is the background only. "
+    "Start on <Picture 1>. Leave <Picture 1> gradually. "
+    "In the last 5 seconds, come back gradually and exactly to <Picture 2>. "
+    "The last frame matches <Picture 2> exactly. "
+    "The person stays the subject. The whole head stays fully inside the picture and visible for every second. "
+    "Do not crop the head. Do not cut the picture at the neck, the chin, or the chest. "
+    "Keep the same shot size as <Picture 1> and <Picture 2>. Do not push in. "
+    "This is one continuous shot, not a transition. "
+    "（首帧和尾帧都有：两张图背景几乎一样，背景基本不动。背景不一样，背景才慢慢变。人物几乎静止，姿势和首帧、尾帧一样，手停在原处，不要挥手、不要比划。"
+    "只允许呼吸或眨眼这样极小的变化。从首帧逐渐离开。收尾前 5 秒逐渐、准确地收回尾帧，最后一帧必须正好是尾帧。"
+    "人一直在画面里，每一秒整颗头和脸都看得见。不要裁掉头，不要切到脖子、下巴或胸口。镜头大小和这两张图一样，不要推近。"
+    "不跳、不切、不换角度，也不加别的东西。这是一个连续镜头，不是转场。）"
+)
+STILL_DEVELOP_MARK = "Development: almost still."
+_STILL_PEOPLE_SWAPS = (
+    ("The people are not in slow motion. They act at normal speed or faster, about 1.5 times normal speed, "
+     "with rich, clear actions that perform this scene's story.",
+     "The person stays nearly motionless, in the same pose as the first picture and the last picture. "
+     "Arms and hands stay where they are. Do not wave, gesture, or move the hands."),
+    ("The people are not in slow motion. They act at normal speed or faster, about 1.5 times normal speed, "
+     "with rich, clear actions that perform this scene.",
+     "The person stays nearly motionless, in the same pose as the first picture and the last picture. "
+     "Arms and hands stay where they are. Do not wave, gesture, or move the hands."),
+    ("They are not in slow motion. They act at normal speed or faster, about 1.5 times normal speed, with rich actions.",
+     "The person stays nearly motionless. Hands stay where they are. Do not wave or gesture."),
+    ("The people are not in slow motion. They act at normal speed or faster, about 1.5 times normal speed, "
+     "with rich actions that perform this part of the story.",
+     "The person stays nearly motionless, in the same pose in Picture 1 and Picture 2. "
+     "Hands stay where they are. Do not wave or gesture."),
+    ("The people are not in slow motion: they act at normal speed or faster, "
+     "about 1.5 times normal speed, with rich, clear actions.",
+     "The person stays nearly motionless. Hands stay where they are. Do not wave or gesture."),
+    ("The people are not in slow motion: they act at normal speed or faster, about 1.5 times normal speed, "
+     "with rich actions that perform this scene.",
+     "The person stays nearly motionless, in the same pose as the first picture and the last picture. "
+     "Hands stay where they are. Do not wave or gesture."),
+    ("The people are not in slow motion: they act at normal speed or faster, about 1.5 times normal speed.",
+     "The person stays nearly motionless. Hands stay where they are. Do not wave or gesture."),
+    ("The people act at normal speed or faster, not in slow motion.",
+     "The person stays nearly motionless. Hands stay where they are."),
+    ("perform this scene with rich actions at normal speed or faster, about 1.5 times normal speed. "
+     "They are not in slow motion.",
+     "stay nearly motionless, with hands where they are and no waving or gesturing."),
+    ("performs this scene with rich actions at normal speed or faster, about 1.5 times normal speed.",
+     "stays nearly motionless, with hands where they are and no waving or gesturing."),
+    ("with rich actions at normal speed or faster, about 1.5 times normal speed.",
+     "and stay nearly motionless, with hands where they are and no waving or gesturing."),
+    ("用丰富的动作按正常速度或更快演出这一场。",
+     "人物几乎静止，手停在原处，不要挥手。"),
+    ("人物不是慢动作，按正常速度或更快，大约正常速度的 1.5 倍，用丰富、清楚的动作演出这一场的故事。",
+     "人物几乎静止，姿势和首帧、尾帧一样，手停在原处，不要挥手、不要比划。"),
+    ("人物不是慢动作，按正常速度或更快，大约 1.5 倍。",
+     "人物几乎静止，手停在原处。"),
+    ("人物不是慢动作，按正常速度或更快，大约 1.5 倍，用丰富的动作演出这一段故事。",
+     "人物几乎静止，姿势和首帧、尾帧一样，手停在原处。"),
+    ("人物按正常速度或更快，不是慢动作。",
+     "人物几乎静止，手停在原处。"),
+    ("may only make small natural movements (a nod, a glance, a gesture)",
+     "stay nearly motionless, with hands where they are and no waving or gesturing"),
+    ("Any change is slow, small and local (faces, hands, hair, cloth, light), never the whole scene.",
+     "The person stays nearly motionless. Hands stay where they are. Only the background may change."),
+    ("keep their lips closed and act through small natural movements.",
+     "keep their lips closed and stay nearly motionless, with hands where they are."),
+    ("只做小动作",
+     "几乎静止，手停在原处"),
+    ("只有缓慢的局部变化，不换整个场景。",
+     "人物几乎不动，只有背景可以慢慢变。"),
+)
+
+
+def prompt_wants_still(prompt: str) -> bool:
+    return STILL_DEVELOP_MARK in str(prompt or "")
+
+
+def apply_still_people(prompt: str) -> str:
+    """基本不动：把「人物可以快动」换成「人几乎不动」。背景慢慢变的句子留着。"""
+    text = str(prompt or "")
+    for old, new in _STILL_PEOPLE_SWAPS:
+        text = text.replace(old, new)
+    return text
+
+
+def video_first_line_for(cut: str = "still", evolve: str = "keep", two_frames: bool = False,
+                         still: bool = False) -> str:
+    """t283: 首帧 + 尾帧且选了不转场（或只让时间光线变）→ 第一条换成首帧→尾帧的缓慢演变；其余照旧。
+    still：基本不动。背景仍慢慢变，人几乎不动。"""
+    key = normalize_video_transition(cut)
+    if two_frames and key in ("still", "time"):
+        rule = VIDEO_TWO_FRAME_STILL_RULE if still else VIDEO_TWO_FRAME_EVOLUTION_RULE
+        rule += " " + VIDEO_LAST_FRAME_RETURN_RULE + " " + VIDEO_NO_TRANSITION_PLACE_RULE
+        if key == "time":
+            rule += " Time and light may also change gradually through the clip, then return to the time and light of the last frame. （时间和光线也可以随片子渐渐变化，最后回到尾帧的时间和光线。）"
+        exc = _VIDEO_EVOLVE_EXCEPTIONS.get(normalize_video_evolve(evolve), "")
+        rule = rule + (" " + exc.strip() if exc else "")
+        return VIDEO_NO_NEW_CHARACTERS_RULE + " " + rule + " " + _VIDEO_RULE_2_NO_SUBTITLES
+    if two_frames and key in ("once", "once_time"):
+        rule = video_shot_rule(cut, evolve)
+        rule = rule.replace("and never a second one.",
+                            "and that one transition goes to the scene and the situation that help the ending match the last frame.")
+        rule = rule.replace("绝不能有第二次", "这一次转到有利于最后收到尾帧的场面和状况")
+        rule = rule + " " + VIDEO_LAST_FRAME_RETURN_RULE + " " + VIDEO_TRANSITION_TOWARD_LAST_RULE
+        return VIDEO_NO_NEW_CHARACTERS_RULE + " " + rule + " " + _VIDEO_RULE_2_NO_SUBTITLES
+    return video_first_line(cut, evolve)
+
+
+_VIDEO_FIRST_LINES = {}
+for _c, _l in VIDEO_FLOW_TRANSITION_CHOICES:
+    for _e in ("keep",) + tuple(_VIDEO_EVOLVE_EXCEPTIONS):
+        _VIDEO_FIRST_LINES[video_first_line(_c, _e)] = (_c, _e)
+        _VIDEO_FIRST_LINES[video_first_line_for(_c, _e, True)] = (_c, _e)
+        _VIDEO_FIRST_LINES[video_first_line_for(_c, _e, True, still=True)] = (_c, _e)
+# 上一版首尾帧第一行：整段画面都写得很慢。发送旧提示词时换成现在这一行。
+_OLD_TWO_FRAME_EVOLUTION = (
     "FIRST-TO-LAST FRAME EVOLUTION (a first frame and a last frame are both given, so 不转场 / no-transition does not "
     "apply): animate strictly from the first frame to the last frame. The picture evolves very slowly, smoothly and "
     "gradually from <Picture 1> toward <Picture 2> across the whole length of the clip. "
@@ -6241,26 +6649,14 @@ VIDEO_TWO_FRAME_EVOLUTION_RULE = (
     "（首帧和尾帧都有：不转场不适用。从一开始就离开首帧，往尾帧均匀地走，放到中间已经走出一段，"
     "结尾才落到尾帧。不要一直停在首帧、最后几秒再跳过去。不突然跳变、不切。这是一个连续镜头，不是转场。）"
 )
-
-
-def video_first_line_for(cut: str = "still", evolve: str = "keep", two_frames: bool = False) -> str:
-    """t283: 首帧 + 尾帧且选了不转场（或只让时间光线变）→ 第一条换成首帧→尾帧的缓慢演变；其余照旧。"""
-    key = normalize_video_transition(cut)
-    if two_frames and key in ("still", "time"):
-        rule = VIDEO_TWO_FRAME_EVOLUTION_RULE
-        if key == "time":
-            rule += " Time and light may also change gradually through the clip. （时间和光线也可以随片子渐渐变化。）"
-        exc = _VIDEO_EVOLVE_EXCEPTIONS.get(normalize_video_evolve(evolve), "")
-        rule = rule + (" " + exc.strip() if exc else "")
-        return VIDEO_NO_NEW_CHARACTERS_RULE + " " + rule + " " + _VIDEO_RULE_2_NO_SUBTITLES
-    return video_first_line(cut, evolve)
-
-
-_VIDEO_FIRST_LINES = {}
-for _c, _l in VIDEO_FLOW_TRANSITION_CHOICES:
+_OLD_TWO_FRAME_FIRST = {}
+for _c, _extra in (("still", ""), ("time", " Time and light may also change gradually through the clip. （时间和光线也可以随片子渐渐变化。）")):
     for _e in ("keep",) + tuple(_VIDEO_EVOLVE_EXCEPTIONS):
-        _VIDEO_FIRST_LINES[video_first_line(_c, _e)] = (_c, _e)
-        _VIDEO_FIRST_LINES[video_first_line_for(_c, _e, True)] = (_c, _e)
+        _rule = _OLD_TWO_FRAME_EVOLUTION + _extra
+        _exc = _VIDEO_EVOLVE_EXCEPTIONS.get(_e, "")
+        _rule = _rule + (" " + _exc.strip() if _exc else "")
+        _OLD_TWO_FRAME_FIRST[VIDEO_NO_NEW_CHARACTERS_RULE + " " + _rule + " " + _VIDEO_RULE_2_NO_SUBTITLES] = (_c, _e)
+_VIDEO_FIRST_LINES.update(_OLD_TWO_FRAME_FIRST)
 _VIDEO_FIRST_LINES_LONGEST = tuple(sorted(_VIDEO_FIRST_LINES, key=len, reverse=True))
 
 
@@ -6372,31 +6768,42 @@ def video_one_shot_rule(pic: str = "the start picture", speaking: bool = True, c
                             "and time and light change quickly through the clip (time-lapse) while the place stays the same")
         text = text.replace("光线可以柔和变化", "时间和光线可以快速变化（延时）、地方不变")
     if key in ("once", "once_time"):
-        text = text.replace("but the video never cuts, never switches shots",
-                            "but apart from the one transition that RULE 1 allows, the video never cuts, never switches shots")
-        text = text.replace("但绝不切镜头、绝不换场景", "但除了第一条允许的那一次转场，绝不切镜头、绝不换场景")
+        if toward_last:
+            text = text.replace("but the video never cuts, never switches shots",
+                                "but apart from the transition away and the transition back to the last frame, the video never cuts, never switches shots")
+            text = text.replace("但绝不切镜头、绝不换场景", "但除了离开的那一次转场和回到尾帧的那一次转场，绝不切镜头、绝不换场景")
+        else:
+            text = text.replace("but the video never cuts, never switches shots",
+                                "but apart from the one transition that RULE 1 allows, the video never cuts, never switches shots")
+            text = text.replace("但绝不切镜头、绝不换场景", "但除了第一条允许的那一次转场，绝不切镜头、绝不换场景")
+    if toward_last:
+        text += " " + VIDEO_LAST_FRAME_RETURN_RULE
     return text  # t283: 基础画面句不再提镜头怎么动；镜头只按运镜那一句（默认 = 固定不动）
 
 
 def _video_two_frame_rule_base(speaking: bool) -> str:
     """选了首帧和尾帧：整段从首帧一点点走到尾帧。仍是一个镜头，不切到肖像。"""
-    text = (f"{VIDEO_ONE_SHOT_PREFIX} the clip starts on <Picture 1> and moves gradually and evenly toward <Picture 2> "
-            f"across the whole length, so the middle already looks partway between them. Pose, place, size and expression "
-            f"drift from <Picture 1> toward <Picture 2> the whole time, and <Picture 2> is the landing as the clip ends. "
-            f"Do not hold <Picture 1> until the last moment and then jump. The change is even across the whole clip, slow and smooth, "
-            f"never sudden. The light may shift softly without changing the time of day, but the video never cuts, never switches shots "
+    text = (f"{VIDEO_ONE_SHOT_PREFIX} the clip starts on <Picture 1> and ends on <Picture 2>. "
+            f"Only the background and the place change gradually and evenly toward <Picture 2> across the whole length, "
+            f"so the middle already looks partway between them. The background lands on <Picture 2> as the clip ends. "
+            f"Do not hold the opening background until the last moment and then jump. The background change is even, "
+            f"continuous and never sudden. The people are not in slow motion: they act at normal speed or faster, "
+            f"about 1.5 times normal speed, with rich, clear actions. "
+            f"People and background both arrive at <Picture 2> smoothly. "
+            f"The light may shift softly without changing the time of day, but the video never cuts, never switches shots "
             f"or scenes, never zooms in to one face, and never cuts to a portrait, a close-up or a single-person shot. ")
     if speaking:
-        text += ("Each person speaks while travelling that path: the speaker's lips move in sync with their line, and "
-                 "everyone who is not speaking keeps the mouth closed and may only make small natural movements. "
+        text += ("Each person speaks while the background travels that path: the speaker's lips move in sync with their line, and "
+                 "everyone who is not speaking keeps the mouth closed and still acts at normal speed or faster. "
                  "When two or more people talk, they talk with each other inside this same continuous shot. ")
-        tail = "谁说话谁在这段移动里对口型，不说话的人闭嘴，可以做小动作。）"
+        tail = "谁说话谁对口型，不说话的人闭嘴，动作仍按正常速度或更快。）"
     else:
-        text += "Nobody speaks: anyone already in the shot keeps the mouth closed and may only make small natural movements. "
-        tail = "没有人说话，图里的人闭嘴，只做小动作。）"
-    text += ("（基础画面：整段从首帧一点点、均匀地走到尾帧，中间已经能看出在往尾帧走；姿态、位置、大小和神情全程慢慢变过去，"
-             "只在最后才是尾帧。不要一直停在首帧、最后一刻才跳过去，变化非常缓慢、平滑。光线可以柔和变化，"
-             "但绝不切镜头、绝不换场景、绝不推到一个人的脸、绝不切到肖像或单人特写；" + tail)
+        text += ("Nobody speaks: anyone already in the shot keeps the mouth closed and performs this scene "
+                 "with rich actions at normal speed or faster, about 1.5 times normal speed. ")
+        tail = "没有人说话，图里的人闭嘴，用丰富的动作按正常速度或更快演出这一场。）"
+    text += ("（基础画面：只有背景从首帧均匀、连续地走到尾帧，中间已经能看出在往尾帧走，结尾落到尾帧。"
+             "不要停在开头的背景、最后一刻才跳过去。人物不是慢动作，按正常速度或更快，大约 1.5 倍。"
+             "光线可以柔和变化，但绝不切镜头、绝不换场景、绝不推到一个人的脸、绝不切到肖像或单人特写；" + tail)
     return text
 
 
@@ -6800,6 +7207,7 @@ SPEAKING_STORY_SHOW_PREFIX = "Tell the story in pictures:"
 SPEAKING_STORY_SHOW_RULE = (
     "Tell the story in pictures: the story content is acted only by the people and animals already in the start "
     "picture, through their movement, gestures and expressions, inside that same picture. Never say, read or write it. "
+    "They are not in slow motion. They act at normal speed or faster, about 1.5 times normal speed, with rich actions. "
     "Do not cut to another shot, another angle or another place, even if the story moves somewhere else. "
     "If the story names a person or an animal that is not already in the start picture, do not show them."
 )
@@ -6811,12 +7219,20 @@ SPEAKING_STORY_SOUND_RULE = (
 # 表演故事的每一段都是一张首帧和一张尾帧。变化只能发生在这两张之间。
 STORY_FRAME_LOCK = (
     "STAY BETWEEN THESE TWO STILLS: Picture 1 is the opening of this clip and Picture 2 is the closing. "
-    "The whole change stays strictly inside that range. The scene in Picture 1 turns slowly and continuously "
-    "into the scene in Picture 2, and the clip lands on Picture 2 at the end. "
-    "Do not cut to another shot. Do not switch to another scene. Do not suddenly become any other picture, "
+    "The whole change stays strictly inside that range. "
+    "If Picture 1 and Picture 2 show almost the same background, that background stays essentially still. "
+    "If the two backgrounds differ, only the background turns gradually and continuously "
+    "from the scene in Picture 1 into the scene in Picture 2, and the clip lands on Picture 2 at the end. "
+    "Do not cut to another shot. Do not switch to another scene. Do not change to another angle. "
+    "Do not add anything that is not already in these two stills. Do not suddenly become any other picture, "
     "place or angle in the middle. "
-    "（整段只在首帧和尾帧之间慢慢变：从首帧的场景渐渐变成尾帧的场景，最后落在尾帧。"
-    "不要切镜头，不要换成别的场景，中间不要突然变成别的画面。）"
+    "The people are not in slow motion. They act at normal speed or faster, about 1.5 times normal speed, "
+    "with rich actions that perform this part of the story. "
+    + VIDEO_LAST_FRAME_RETURN_RULE +
+    "（整段只在首帧和尾帧之间：两张图背景几乎一样，背景基本不动。背景不一样，背景才从首帧慢慢变成尾帧，最后落在尾帧。"
+    "不要切镜头，不要换角度，不要换成别的场景，也不要加别的东西。中间不要突然变成别的画面。"
+    "人物不是慢动作，按正常速度或更快，大约 1.5 倍，用丰富的动作演出这一段故事。"
+    "人物和背景都慢慢回到尾帧，最后几秒不要跳。）"
 )
 
 
@@ -7028,10 +7444,13 @@ def story_part_line(scene) -> str:
     if part < 1 or total < 2 or part > total:
         return ""
     place = ("The listed people perform this part through what they do and through the place around them. "
-             "They do not speak it. Do not cut to another shot or another place. "
-             "If a closing still is given, leave the opening still at once and move evenly to that closing still "
-             "across the whole clip. By the middle the picture is already partway there. "
-             "Land on the closing still as the clip ends. Do not hold the opening still and jump in the last seconds. "
+             "They do not speak it. They are not in slow motion: they act at normal speed or faster, "
+             "about 1.5 times normal speed, with rich, clear actions. "
+             "Do not cut to another shot or another place. "
+             "If a closing still is given, only the background leaves the opening still at once and moves evenly "
+             "to that closing still across the whole clip. By the middle the background is already partway there. "
+             "Land on the closing still as the clip ends. People and background both arrive there smoothly. "
+             "Do not hold the opening still and jump in the last seconds. "
              "Do not become any other scene in the middle. "
              "Do not add a person or an animal that is not already in the start picture.")
     if part == 1:
@@ -7276,16 +7695,28 @@ def ensure_video_no_subtitle_first_line(prompt: str, cut=None, evolve=None, line
     REFERENCE PICTURES 等元数据留在它后面。
     t458u: 第一条按对话框「转场」选择：给了 cut（/ evolve）就用那一种；给了 line 就用那一行；
     都没给就保留提示词里已有的那一种（发送端 Grok / Gemini / MiniMax 不改用户的选择），没有才用默认（不转场）。"""
-    if line and is_video_first_line(line):
+    if line and str(line).strip() in _OLD_TWO_FRAME_FIRST:
+        _c0, _e0 = _OLD_TWO_FRAME_FIRST[str(line).strip()]
+        critical = video_first_line_for(_c0, _e0, True, still=prompt_wants_still(prompt))
+    elif line and is_video_first_line(line) and not prompt_wants_still(prompt):
         critical = str(line).strip()
     elif cut is not None:
-        critical = video_first_line_for(cut, evolve or "keep", bool(two_frames))
+        critical = video_first_line_for(cut, evolve or "keep", bool(two_frames), still=prompt_wants_still(prompt))
     else:
         critical = video_first_line_of(prompt) or VIDEO_NO_SUBTITLE_CRITICAL_LINE
-        if two_frames and critical in _VIDEO_FIRST_LINES:
+        if critical in _OLD_TWO_FRAME_FIRST:
+            _c0, _e0 = _OLD_TWO_FRAME_FIRST[critical]
+            critical = video_first_line_for(_c0, _e0, True, still=prompt_wants_still(prompt))
+        elif "no-transition does not apply" in critical or "In the last 3 seconds the picture settles onto <Picture 2>" in critical:
+            critical = video_first_line_for(cut or "still", evolve or "keep", True, still=prompt_wants_still(prompt))
+        elif two_frames and critical in _VIDEO_FIRST_LINES:
             _c0, _e0 = _VIDEO_FIRST_LINES[critical]
-            critical = video_first_line_for(_c0, _e0, True)
+            critical = video_first_line_for(_c0, _e0, True, still=prompt_wants_still(prompt))
+        elif prompt_wants_still(prompt) and two_frames:
+            critical = video_first_line_for(cut or "still", evolve or "keep", True, still=True)
     text = strip_video_no_subtitle_lines(prompt)
+    if prompt_wants_still(prompt):
+        text = apply_still_people(text)
     if VIDEO_NO_VOICE_RULE in text:  # t467u: 「没有人声」紧跟在第一行后面
         return place_no_voice_rule(text, critical)
     return critical + "\n\n" + text if text else critical
@@ -7416,7 +7847,8 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
                     seconds: float = 6.0, use_visual: bool = True, use_speaking: bool = True, fyi: str = "",
                     stage=None, speaker_notes: dict | None = None, portrait_pictures: dict | None = None,
                     speech_speed: float = 1.0, text: str = "", speaking_as_story: bool = False,
-                    use_actor: bool = True, faithful: bool = False, style_evolution: str = "", performance: bool = False) -> str:
+                    use_actor: bool = True, faithful: bool = False, style_evolution: str = "", performance: bool = False,
+                    develop: str = "") -> str:
     """t165u: 场景内容 → MiniMax H3 官方格式提示词。
     t422u/t424u: ``use_actor`` False = 没勾人物：不加人（No new people），不写地域 / 时代 / 舞台；
     ``faithful`` = 场景描述、讲话、讲话当故事内容、人物都没勾：只让 <Picture 1> 本身动起来，不用场景里的人物 / 讲话。
@@ -7432,6 +7864,8 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
         audio_mode = "none"
     if faithful:  # t422u: 只按图：场景资料（人物、讲话、画面描述）一概不用
         scs, use_visual, use_speaking, use_actor, audio_mode = [], False, False, False, "none"
+    if audio_mode == "music":  # 配背景：嘴巴不动，不对口型
+        use_speaking = False
     if not use_actor:  # t424u: 没勾人物：不写地域 / 时代 / 舞台
         region, era, stage = "", "", None
     sc = scs[0] if scs else {}
@@ -7449,7 +7883,22 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     lang = lang or "Chinese"
     import project_manager
 
-    first = H3_FL2V_LINE.format(end=float(seconds)) if two else H3_I2V_LINE
+    if not str(develop or "").strip():
+        develop = "perform" if speaking_as_story else "speak"
+    from utility.scene_beats import DEVELOP_DUB, normalize_develop
+
+    develop = normalize_develop(develop)
+    if develop in DEVELOP_DUB:  # 配背景：只有动作，不对口型
+        use_speaking = False
+    first = (H3_FL2V_STILL_LINE if str(develop).strip() == "still" else H3_FL2V_LINE).format(end=float(seconds)) if two else H3_I2V_LINE
+    if two:
+        first = first + " " + video_two_frame_transition_arrival(cut)
+        if normalize_video_transition(cut, camera) in ("once", "once_time"):
+            first = first.replace(
+                "Do not cut to another shot, do not change to another angle, and do not add anything that is not already in these two stills. ",
+                "The one transition goes to the scene and the situation that Picture 2 needs. "
+                "Do not transition away from Picture 2. Do not add anything that is not already in these two stills. ",
+            )
     era_s, reg_s = str(era or "").strip(), str(region or "").strip()
     place = era_s if (reg_s and reg_s in era_s) else ", ".join(x for x in (era_s, reg_s) if x)
     shot_style = "Open on <Picture 1> in its original style" if style_evolution and not two else _h3_style(style)
@@ -7465,6 +7914,24 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
     shot.append(video_props_lock_rule("<Picture 1>", toward_last=two))  # 有尾帧：东西从首帧慢慢变成尾帧
     shot.append(video_nothing_new_rule("<Picture 1>"))  # 图里有什么就是什么：不加人、不加动物
     shot.append(video_same_faces_rule("<Picture 1>"))  # 起始图里的人不能换成别人
+    from utility.scene_beats import video_develop_line
+
+    if not faithful:
+        if audio_mode == "talk":
+            shot.append(VIDEO_TALK_DEVELOP_LINE)
+        else:
+            shot.append(video_develop_line(develop))
+        from utility.scene_beats import scene_has_story, video_no_story_line
+
+        if scs and not any(scene_has_story(scene) for scene in scs):
+            shot.append(VIDEO_TALK_NO_STORY_LINE if audio_mode == "talk" else video_no_story_line(develop))
+        if audio_mode == "music":
+            shot.append(
+                "Mouths stay closed for the whole clip. No lip sync. "
+                "Even if the music has a singing voice or a speaking voice, "
+                "nobody on screen moves their lips to that voice. "
+                "Body movement, gesture, and expression follow the mood and rhythm of the music."
+            )
     if faithful:
         shot.append(video_faithful_rule("<Picture 1>"))  # t422u
     if not use_actor:
@@ -7558,12 +8025,17 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
         elif light.startswith("It is night"):  # H3: 室内外都适用的写法
             light = (f"It is night throughout: the same darkness outside and the same lights as in {pic}, "
                      "unchanged from the first frame to the last.")
-        if talk:
+        if talk and two:
+            light = light.rstrip(".") + "; the light, the time of day, the view outside and everyone's clothes " \
+                    "end matching <Picture 2>. If the middle changed them, they return gradually to <Picture 2>."
+        elif talk:
             light = light.rstrip(".") + "; this is one continuous real-time moment, so the light, the time of day, " \
                     "the view outside and everyone's clothes stay exactly the same from the first frame to the last."
         shot.append(light)
     _h3_cam = _H3_CAMERA.get("two" if two and (camera or "none") == "none" else (camera or "none"), "")
     if _h3_cam:
+        if two:
+            _h3_cam = _h3_cam.rstrip() + " " + VIDEO_CAMERA_RETURN_LINE
         shot.append(_h3_cam)
     shot.append(_video_transition_line(cut, two_frames=two).lstrip("* ").strip())
     # 台词：(S1)(S2) = actor 第 1/2 个人；每句写清谁说、谁闭嘴，换人时口型换人（t150u），声音描述只在第一次出现时写
@@ -7668,17 +8140,27 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
         if _single_inner:
             shot.append("The provided voice recording is that actor's exact speaking line; the mouth stays closed (no lip sync).")
         else:
-            shot.append("Their voices and lip movements follow the provided voice recording.")
+            shot.append(
+                "Their voices and lip movements follow the provided voice recording. "
+                + VIDEO_TALK_BODY_LINE
+            )
     if said:
         pass
     elif audio_mode == "sing" and rows:
         shot.append(f"{_h3_speaker_phrase(rows[0])[0].upper() + _h3_speaker_phrase(rows[0])[1:]} (S1) sings along with the song, "
                     "lips, breath and body moving with the music.")
     elif audio_mode == "talk" and rows:
-        shot.append(f"{_h3_speaker_phrase(rows[0])[0].upper() + _h3_speaker_phrase(rows[0])[1:]} (S1) speaks, lips moving with the voice.")
+        shot.append(
+            f"{_h3_speaker_phrase(rows[0])[0].upper() + _h3_speaker_phrase(rows[0])[1:]} (S1) speaks, lips moving with the voice. "
+            + VIDEO_TALK_BODY_LINE
+        )
     elif not talk:
-        shot.append("Nobody speaks; the people keep their lips closed and act through small natural movements."
-                    if rows else "Only gentle natural movement in the scene.")
+        if two and rows:
+            shot.append("Nobody speaks; the people keep their lips closed and perform this scene with rich actions "
+                        "at normal speed or faster, about 1.5 times normal speed. They are not in slow motion.")
+        else:
+            shot.append("Nobody speaks; the people keep their lips closed and act through small natural movements."
+                        if rows else "Only gentle natural movement in the scene.")
     if speaking_as_story:  # t416u
         shot.append(SPEAKING_STORY_SILENT_RULE)
         _part_line = story_part_line(sc)
@@ -7693,18 +8175,23 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
                                + _story_line)
             shot.append(f"{SPEAKING_STORY_LABEL}: " + _story_line)
     if two:
-        shot.append("The shot moves gradually and evenly from <Picture 1> toward <Picture 2> across the whole clip "
-                    "and ends exactly on Picture 2. Do not hold <Picture 1> and jump to Picture 2 in the last moment.")
+        shot.append("Only the background moves gradually and evenly from <Picture 1> toward <Picture 2> across the whole clip "
+                    "and ends exactly on Picture 2. Do not hold the opening background and jump to Picture 2 in the last moment. "
+                    "The people are not in slow motion: they act at normal speed or faster, about 1.5 times normal speed, "
+                    "with rich actions that perform this scene. " + VIDEO_LAST_FRAME_RETURN_RULE)
         if speaking_as_story:
             shot.append(STORY_FRAME_LOCK)
     extra = "\n".join(ln.strip() for ln in str(fyi or "").splitlines() if ln.strip())
     if extra:
         shot.append("Direction: " + " ".join(extra.split()))
-    if audio_mode == "sing":
+    if audio_mode == "music":
+        sound = "The given music. Nobody on screen sings or speaks."
+        music = "the given music"
+    elif audio_mode == "sing":
         sound = "The singing voice from the song, with soft room ambience underneath."
         music = "N/A"
     else:
-        sound = ("Quiet indoor ambience with soft room tone, small movement sounds and the rustle of clothing."
+        sound = ("Natural ambience of the place shown in the pictures, with small movement sounds and the rustle of clothing."
                  if talk or rows else "Natural ambient sound of the place.")
         music = "N/A"
         if speaking_as_story:  # t416u: 只有音效
@@ -7714,8 +8201,9 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
         _cue_sound = sound_cue_line(speak_action_sound_cues(sc.get("speak_action") or ""))
         if _cue_sound:
             # t475u: 写了音效时不说「安静的室内」，免得把方括号里的音效压掉
-            sound = _cue_sound + " " + sound.replace("Quiet indoor ambience with soft room tone",
-                                                     "Natural ambience of this place with soft room tone")
+            sound = _cue_sound + " " + sound.replace(
+                "Natural ambience of the place shown in the pictures",
+                "Natural ambience of this place")
             music = "as written in the square brackets"
         if _silent and not speaking_as_story:  # 已有的纯圆括号动作：提示词里补音效或一小段音乐，不补语气词
             sound += (" During each silent action beat the action is not spoken; it keeps its own time, about 1 to 2 "
@@ -7735,7 +8223,10 @@ def build_h3_prompt(scenes, *, frames: str = "one", transition=None, style: str 
         if _no_voice:
             sound = sound.rstrip() + " " + NO_VOICE_SOUND_LINE
     # t321u: 禁字幕只在物理第一行说一次（ensure_video_no_subtitle_first_line），这里不再重复
-    raw = (first + "\n\nintegrated_multimodal_description: " + " ".join(shot)
+    _shot_text = " ".join(shot)
+    if audio_mode == "talk":
+        _shot_text = talk_allow_body_move(_shot_text)
+    raw = (first + "\n\nintegrated_multimodal_description: " + _shot_text
            + "\n\noverall_soundscape: " + sound + "\n\nnon_diegetic_music: " + music)
     if _no_voice:
         raw = VIDEO_NO_VOICE_RULE + "\n\n" + raw
@@ -7896,6 +8387,7 @@ def build_video_flow_prompt(
     speaking_as_story: bool = False,
     host_portrait: bool | None = None,
     seconds: float = 0.0,
+    develop: str = "",
 ) -> str:
     """生场视频提示词。每一点只写一次：画面 / 风格、表现形式（叙事风格）、谁说话（故事风格）、人物、文字、运镜、声音，
     然后是口语语言和场景内容。
@@ -7932,6 +8424,13 @@ def build_video_flow_prompt(
         raise ValueError("场景描述、讲话、人物至少要选一项。")
     cast = _video_cast(scenes, use_actor)
     mode, host_case, vis_cast, vis_scenes, dir_scenes = _video_act_plan(sstyle, cast, scenes, host_portrait, style)  # t263
+    from utility.scene_beats import DEVELOP_DUB, normalize_develop
+
+    if not str(develop or "").strip():
+        develop = "perform" if speaking_as_story else "speak"
+    develop = normalize_develop(develop)
+    if develop in DEVELOP_DUB:  # 配背景：只有动作，不对口型
+        use_speaking = False
     speech, content_key = _video_speech_rules(sstyle, narrative, cast, scenes, host_narrator, use_speaking, host_case)
     instruction = [_video_style_line(frames, evolve, style, camera, seconds)]
     if evolve == "keep":  # t369u: 画风锁定（演进到目标风格时不锁）
@@ -7946,6 +8445,13 @@ def build_video_flow_prompt(
             "It is silent picture direction: never read, summarize, or translate it into speech."
         )
     instruction.append(_video_form_line(narrative, mode, host_case))
+    from utility.scene_beats import video_develop_line
+
+    instruction.append(video_develop_line(develop))
+    from utility.scene_beats import scene_has_story, video_no_story_line
+
+    if scenes and not any(scene_has_story(scene) for scene in scenes):
+        instruction.append(video_no_story_line(develop))
     instruction += speech
     if use_speaking and len(scenes) == 1 and content_key in ("speaking", "dialogue") \
             and not _speech_scene_flags(scenes)["single"]:  # t490u: 逐句定位说话人
@@ -7958,7 +8464,7 @@ def build_video_flow_prompt(
     instruction += _video_direction_lines(dir_scenes, use_visual)  # t181u
     instruction.append(_video_text_line(text, background, narrative))
     if evolve != "to_style_return":
-        instruction.append(_video_camera_short(camera))
+        instruction.append(_video_camera_short(camera, two_frames=(frames == "two")))
     instruction.append(_video_transition_line(cut, two_frames=(frames == "two")).lstrip("* ").strip())
     _flow_cues = []
     for _sc in scenes:
@@ -10189,7 +10695,8 @@ def h3_portrait_reference_block(refs: list, *, has_last: bool = False, spoken: b
              "- <Picture 1> is the scene: the video itself (opening frame, setting and composition)."]
     k = 2
     if has_last:
-        lines.append("- <Picture 2> is the closing frame. The shot moves gradually toward this picture and ends on it. It is not a person and not a portrait.")
+        lines.append("- <Picture 2> is the closing frame. The shot moves gradually toward this picture and ends on it. "
+                     "People and background both arrive there smoothly. It is not a person and not a portrait.")
         k = 3
     portrait_rule = (
         "The video starts on <Picture 1> and moves gradually and evenly toward <Picture 2> across the whole clip, ending on <Picture 2>. Later pictures are portraits only and are never shown as a shot."
@@ -10761,15 +11268,14 @@ NO_SPEECH_RECORD_KEY = "no_speech"
 
 
 def video_dub_scene_audio(kind: str, has_audio: bool) -> bool:
-    """配说话、配唱歌、表演故事：这一场原来有音频时，导入丢掉新视频的声音，接上原来的音频。
-    说话动作留下新视频自己的声音。"""
+    """只有说话动作留下新视频自己的声音。其余类型在这一场原来有音频时，导入丢掉新视频的声音，接上原来的音频，并把画面伸缩到这段音频的长度。"""
     if not has_audio:
         return False
-    return normalize_video_kind(kind) in ("talk", "sing", "story_link", "story_chain", "story_fit")
+    return normalize_video_kind(kind) != "speak"
 
 
 def import_should_dub(scene) -> bool:
-    """自动导入：说话动作留下新视频的声音。配说话、配唱歌、表演故事用这一场原来的音频换掉它。
+    """自动导入：说话动作留下新视频的声音。其余类型用这一场原来的音频换掉它，画面伸缩到这段音频的长度。
 
     表演故事分节即使没把标记写上，只要这场是分出来的一节、而且还有原来的音频，也换。"""
     import os as _os

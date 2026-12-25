@@ -142,7 +142,17 @@ def project_open_problem(cfg, row=None, *, pid: str = "") -> str:
         try:
             import config
 
-            scenes_path = config.get_scenes_path(pid)
+            # 只看文件在不在。get_scenes_path 会顺手建出空的项目文件夹。
+            scenes_path = config.scenes_json_path(pid)
         except Exception:  # noqa: BLE001
             scenes_path = ""
+    if not (scenes_path and os.path.isfile(scenes_path)):
+        try:
+            import project_manager
+
+            if isinstance(cfg, dict):
+                cfg = dict(cfg)
+                project_manager.fill_scene_content_from_story(cfg)
+        except Exception:  # noqa: BLE001
+            pass
     return open_problem(cfg, row, scenes_path=scenes_path)

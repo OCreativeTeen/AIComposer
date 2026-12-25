@@ -15,9 +15,13 @@ class ParsePingTest(unittest.TestCase):
 class MachineListTest(unittest.TestCase):
     def test_two_hosts_from_config(self):
         rows = minimax_machines()
-        self.assertEqual([row["name"] for row in rows], ["I12700", "asus-ai"])
-        self.assertEqual([row["host"] for row in rows], ["192.168.1.36", "192.168.1.185"])
-        self.assertTrue(all(row["tela_url"] and row["comfy_url"] for row in rows))
+        # 2026-12-23: AMD-5600 只跑 tela，没有 ComfyUI
+        self.assertEqual([row["name"] for row in rows], ["I12700", "AMD-5600", "asus-ai"])
+        self.assertEqual([row["host"] for row in rows], ["192.168.1.36", "192.168.1.102", "192.168.1.185"])
+        by_host = {row["host"]: row for row in rows}
+        self.assertTrue(all(by_host[h]["tela_url"] and by_host[h]["comfy_url"] for h in ("192.168.1.36", "192.168.1.185")))
+        self.assertEqual(by_host["192.168.1.102"]["tela_url"], "http://192.168.1.102:8766")
+        self.assertEqual(by_host["192.168.1.102"]["comfy_url"], "")
 
 
 class ReportTest(unittest.TestCase):
@@ -61,6 +65,24 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(report["ready"])
         self.assertIn("可以继续", report["summary"])
         self.assertTrue(all(row["tela"] == "空闲，排队 0，空闲显存 8000 MB" for row in report["machines"]))
+        self.assertIn("两台", report["summary"])
+
+    def test_three_tela_machines_up_says_three(self):
+        specs = [
+            {"name": "I12700", "host": "192.168.1.36", "tela_url": "http://a", "comfy_url": "http://a"},
+            {"name": "AMD-5600", "host": "192.168.1.102", "tela_url": "http://c", "comfy_url": ""},
+            {"name": "asus-ai", "host": "192.168.1.185", "tela_url": "http://b", "comfy_url": "http://b"},
+        ]
+        with mock.patch("utility.minimax_check.minimax_machines", return_value=specs), \
+                mock.patch("utility.minimax_check.ping_host", return_value=(True, 2)), \
+                mock.patch("utility.minimax_check.tela_health", return_value={"ok": True, "busy": "", "queued": 0, "gpu_free_mb": 8000}), \
+                mock.patch("utility.minimax_check.comfy_queue_load", return_value=0):
+            report = check_minimax_machines()
+        self.assertTrue(report["ready"])
+        self.assertIn("三台", report["summary"])
+        by_name = {row["name"]: row for row in report["machines"]}
+        self.assertTrue(by_name["AMD-5600"]["ok"])
+        self.assertEqual(by_name["AMD-5600"]["comfy"], "没有配置")
 
 
 if __name__ == "__main__":

@@ -204,7 +204,7 @@ class DialogScopeTest(unittest.TestCase):
     def test_no_more_yes_no_cancel_scope_prompt(self):
         self.assertNotIn("askyesnocancel", self.src)
         self.assertNotIn('mode != "modify" and callable(batch_scenes)', self.src)
-        self.assertEqual(self.src.count("got_scope = _resolve_scope("), 3)  # cover / general (含修改图片) / upscale
+        self.assertEqual(self.src.count("got_scope = _resolve_scope("), 4)  # cover / 背景处理 / general (含修改图片) / upscale
 
     def test_two_buttons_and_portrait_current_only(self):
         self.assertIn('big_submit_button(dlg, bottom, lambda: on_submit("scene"), text="提交")', self.src)

@@ -1416,7 +1416,12 @@ class SceneEditorImpl:
 
                 downloader = getattr(self, "downloader", None)
                 pid = str(getattr(downloader, "pid", "") or getattr(self, "pid", "") or "")
-                language = str(getattr(downloader, "language", "") or getattr(self, "language", "") or "zh")
+                language = str(
+                    video_detail.get("speech_language")
+                    or getattr(downloader, "language", "")
+                    or getattr(self, "language", "")
+                    or "zh"
+                )
                 path, error = media_transcript.transcribe_with_progress_dialog(
                     dlg, media_path, pid=pid, language=language, out_dir=dest_dir
                 )
@@ -2570,6 +2575,51 @@ class SceneEditorImpl:
             )
             setting_era_combo.pack(side=tk.LEFT)
 
+            # 说话语言单独选，不跟地域走。转录和文字稿用这一项。
+            _speech_labels = {
+                "zh": "中文", "tw": "繁体", "en": "English", "ja": "日本語",
+                "ko": "한국어", "fr": "Français", "de": "Deutsch", "es": "Español",
+            }
+            _speech_saved = str(
+                video_detail.get("speech_language")
+                or video_detail.get("language")
+                or getattr(self, "language", "")
+                or "zh"
+            ).strip().lower()
+            if _speech_saved not in _speech_labels:
+                _speech_saved = "zh"
+            speech_language_var = tk.StringVar(value=_speech_labels[_speech_saved])
+            ttk.Label(size_frm, text="语言").pack(side=tk.LEFT, padx=(12, 4))
+            speech_language_combo = ttk.Combobox(
+                size_frm,
+                textvariable=speech_language_var,
+                values=list(_speech_labels.values()),
+                state="readonly",
+                width=8,
+            )
+            speech_language_combo.pack(side=tk.LEFT, padx=(0, 6))
+
+            def _speech_code() -> str:
+                label = (speech_language_var.get() or "").strip()
+                for code, name in _speech_labels.items():
+                    if name == label:
+                        return code
+                return "zh"
+
+            def _commit_speech_language(_e=None):
+                code = _speech_code()
+                video_detail["speech_language"] = code
+                pp = video_detail.get(project_manager.PROJECT_PROFILE_KEY)
+                if isinstance(pp, dict):
+                    pp["speech_language"] = code
+                try:
+                    persist(video_detail, parent=dlg)
+                except Exception:
+                    pass
+
+            speech_language_combo.bind("<<ComboboxSelected>>", _commit_speech_language)
+            video_detail["speech_language"] = _speech_code()
+
             def _sync_setting_eras(*_a):
                 eras = config_prompt.setting_era_labels(setting_region_var.get())
                 setting_era_combo["values"] = eras
@@ -3654,8 +3704,9 @@ class SceneEditorImpl:
                             print(f"⚠️ 自动摘要没有启动:{exc}")
 
                     def _ask_scene_text_backend(parent, text_only_blocked: bool = False, pdf_source: bool = False, ask_span: bool = False, current_index: int = 0, current_caption: str = ""):
-                        """t119u/t121u: 场景生成前选 Grok / Gemini / DeepSeek / Strata（记住上次；DeepSeek 直接调 API）。取消 / Esc 返回空串。
-                        音视频（含文字稿）只许 Grok / Gemini。PDF 时 Strata 可以一页一看，DeepSeek 不行。
+                        """t119u/t121u: 场景生成前选 Grok / Gemini / DeepSeek / Strata / FFmpeg（记住上次；DeepSeek 直接调 API）。取消 / Esc 返回空串。
+                        音视频（含文字稿）只许 Grok / Gemini / FFmpeg。FFmpeg 按声音里的长停顿分场，不调语言模型。
+                        PDF 时 Strata 可以一页一看，DeepSeek 不行。
                         音视频再选一场的最短、最长秒数。光标在某一条上时，可以只把这一条再拆细。
                         返回 (后端, (最短, 最长) 或 None, 要拆的第几条或 0)。"""
                         from gui.dl.prompts_notebooklm import SCENE_SPAN_DEFAULT, SCENE_SPAN_MAXS, SCENE_SPAN_MINS, clamp_scene_span
@@ -3667,7 +3718,7 @@ class SceneEditorImpl:
                         except Exception:
                             prefs = {}
                             last = "grok"
-                        if last not in ("grok", "gemini", "deepseek", "strata"):
+                        if last not in ("grok", "gemini", "deepseek", "strata", "ffmpeg"):
                             last = "grok"
                         text_only = ("deepseek",) if pdf_source else ("deepseek", "strata")  # 不能带 PDF / 音视频附件（Strata 的 PDF 按页看图）
                         if text_only_blocked and last in text_only:
@@ -3698,6 +3749,8 @@ class SceneEditorImpl:
                         span_boxes = {}
 
                         def pick(v):
+                            if v == "ffmpeg" and not ask_span:
+                                return
                             if text_only_blocked and v in text_only and mode.get() != "one":
                                 return
                             res["v"] = v
@@ -3719,16 +3772,22 @@ class SceneEditorImpl:
                             box.destroy()
 
                         btns = {}
-                        for v, txt in (("grok", "Grok"), ("gemini", "Gemini"), ("deepseek", "DeepSeek"), ("strata", "Strata")):
+                        media_source = bool(ask_span)
+                        backend_choices = [("grok", "Grok"), ("gemini", "Gemini"), ("deepseek", "DeepSeek"), ("strata", "Strata")]
+                        if media_source:
+                            backend_choices.append(("ffmpeg", "FFmpeg"))
+                        for v, txt in backend_choices:
                             btns[v] = ttk.Button(row, text=txt, width=10, command=lambda v=v: pick(v))
                             btns[v].pack(side=tk.LEFT, padx=6)
                             if text_only_blocked and v in text_only:
                                 btns[v].state(["disabled"])
+                        if last == "ffmpeg" and not media_source:
+                            last = "grok"
                         if text_only_blocked:
                             ttk.Label(
                                 box,
                                 text=("素材是 PDF：DeepSeek 不支持；Strata 一页一页看图，一页一个场景" if pdf_source
-                                      else "音视频生成场景用 Grok 或 Gemini。只拆当前这一条时，四个都可以，因为只把这一场的文字送进去。"),
+                                      else "音视频生成场景用 Grok、Gemini 或 FFmpeg。FFmpeg 按声音里的长停顿分场，不看文字意思。只拆当前这一条时，语言模型都可以，因为只把这一场的文字送进去。"),
                                 foreground="gray40",
                             ).pack(padx=20, pady=(0, 6 if show_span else 12))
                         if show_span:
@@ -3739,33 +3798,37 @@ class SceneEditorImpl:
                             span_row = ttk.Frame(box)
                             span_row.pack(padx=20, pady=(0, 4))
                             ttk.Label(span_row, text="一场最短").pack(side=tk.LEFT)
-                            min_box = ttk.Combobox(span_row, width=7, state="readonly")
+                            min_box = ttk.Combobox(span_row, width=9, state="readonly")
                             min_box.pack(side=tk.LEFT, padx=(6, 14))
                             ttk.Label(span_row, text="一场最长").pack(side=tk.LEFT)
-                            max_box = ttk.Combobox(span_row, width=7, state="readonly")
+                            max_box = ttk.Combobox(span_row, width=9, state="readonly")
                             max_box.pack(side=tk.LEFT, padx=(6, 0))
                             span_boxes["lo"] = min_box
                             span_boxes["hi"] = max_box
                             guard = {"on": False}
 
-                            def _sec(text) -> int:
-                                return int(str(text).replace("秒", "").strip())
+                            def _sec(text) -> float:
+                                return float(str(text).replace("秒", "").strip())
 
                             def _show_min(hi_n: int) -> None:
-                                allowed = [m for m in SCENE_SPAN_MINS if m * 2 <= hi_n]
-                                min_box["values"] = [f"{m} 秒" for m in allowed]
+                                allowed = [m for m in SCENE_SPAN_MINS if m * 2 <= hi_n + 0.02]
+                                min_box["values"] = [f"{m:.2f} 秒" for m in allowed]
                                 cur = _sec(min_box.get()) if min_box.get() else lo0
-                                if cur not in allowed:
+                                if not any(abs(cur - m) < 0.02 for m in allowed):
                                     cur = allowed[-1]
-                                min_box.set(f"{cur} 秒")
+                                else:
+                                    cur = min(allowed, key=lambda m: abs(m - cur))
+                                min_box.set(f"{cur:.2f} 秒")
 
-                            def _show_max(lo_n: int) -> None:
-                                allowed = [m for m in SCENE_SPAN_MAXS if lo_n * 2 <= m]
-                                max_box["values"] = [f"{m} 秒" for m in allowed]
+                            def _show_max(lo_n: float) -> None:
+                                allowed = [m for m in SCENE_SPAN_MAXS if lo_n * 2 <= m + 0.02]
+                                max_box["values"] = [f"{m:.2f} 秒" for m in allowed]
                                 cur = _sec(max_box.get()) if max_box.get() else hi0
-                                if cur not in allowed:
+                                if not any(abs(cur - m) < 0.02 for m in allowed):
                                     cur = allowed[0]
-                                max_box.set(f"{cur} 秒")
+                                else:
+                                    cur = min(allowed, key=lambda m: abs(m - cur))
+                                max_box.set(f"{cur:.2f} 秒")
 
                             def _on_max(_e=None):
                                 if guard["on"]:
@@ -3785,15 +3848,15 @@ class SceneEditorImpl:
                                 finally:
                                     guard["on"] = False
 
-                            max_box.set(f"{hi0} 秒")
+                            max_box.set(f"{hi0:.2f} 秒")
                             _show_max(lo0)
-                            min_box.set(f"{lo0} 秒")
+                            min_box.set(f"{lo0:.2f} 秒")
                             _show_min(hi0)
                             min_box.bind("<<ComboboxSelected>>", _on_min)
                             max_box.bind("<<ComboboxSelected>>", _on_max)
                             ttk.Label(
                                 box,
-                                text="最短不超过最长的一半。最长 30 秒时，最短最多 15 秒；最长 60 秒时，最短可以到 30 秒。",
+                                text="秒数对上 MiniMax 的帧长。最长可选 30.17、40.58、45.25 秒。最短不超过最长的一半。默认最长 45.25 秒。",
                                 foreground="gray40",
                             ).pack(padx=20, pady=(0, 12))
 
@@ -3801,6 +3864,8 @@ class SceneEditorImpl:
                             splitting = mode.get() == "one"
                             for name, button in btns.items():
                                 blocked = text_only_blocked and name in text_only and not splitting
+                                if name == "ffmpeg" and not ask_span:
+                                    blocked = True
                                 button.state(["disabled"] if blocked else ["!disabled"])
 
                         if current_index >= 1:
@@ -3833,14 +3898,14 @@ class SceneEditorImpl:
                         from utility import cast_preset as _cast_preset
 
                         _cast_mode = _cast_preset.mode_for_label(label)
+                        _cast_block = ""
                         if _cast_mode and (_cast_mode == "story_act" or not _cast_preset.dynamic_cast_enabled(video_detail)):  # t272: 勾了「动态生成人物」不拦
                             _panel = scene_ui.get("actor_panel")
                             _cast_now = (_panel.get_text() if _panel is not None
                                          else str(video_detail.get("story_actors") or ""))
                             _ok, _why = _cast_preset.validate_cast_for_mode(_cast_mode, _cast_now)
                             if not _ok:
-                                show_auto_close_popup(dlg, "场景生成", _why, kind="error", duration_ms=6000)
-                                return
+                                _cast_block = _why
                         kind = _selected_material_kind()
                         override = None
                         pdf_text_mode = False  # t275: 「把 PDF 当文字内容」
@@ -3946,6 +4011,10 @@ class SceneEditorImpl:
                                 narrative=video_narrative,
                                 text=video_text,
                                 use_actor=bool(saved_video.get("actor")) if isinstance(saved_video, dict) else False,
+                                develop=config_prompt.video_kind_develop(
+                                    saved_video.get("video_kind") if isinstance(saved_video, dict) else "speak",
+                                    saved_video.get("develop") if isinstance(saved_video, dict) else "",
+                                ),
                             )
 
                             def _on_workflow_image(step_idx, step_title, pil_img):
@@ -4117,13 +4186,16 @@ class SceneEditorImpl:
                         )
                         if not backend:
                             return  # 取消 / Esc
+                        if backend != "ffmpeg" and _cast_block:
+                            show_auto_close_popup(dlg, "场景生成", _cast_block, kind="error", duration_ms=6000)
+                            return
                         if span:
-                            video_detail["scene_span_min"] = int(span[0])
-                            video_detail["scene_span_max"] = int(span[1])
+                            video_detail["scene_span_min"] = float(span[0])
+                            video_detail["scene_span_max"] = float(span[1])
                             _span_pp = video_detail.get(project_manager.PROJECT_PROFILE_KEY)
                             if isinstance(_span_pp, dict):
-                                _span_pp["scene_span_min"] = int(span[0])
-                                _span_pp["scene_span_max"] = int(span[1])
+                                _span_pp["scene_span_min"] = float(span[0])
+                                _span_pp["scene_span_max"] = float(span[1])
                         if split_at:
                             self._split_current_scene_async(
                                 dlg,

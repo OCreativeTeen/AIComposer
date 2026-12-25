@@ -17,7 +17,7 @@ def ask_minimax_continue(parent) -> bool:
         pass
     box = ttk.Frame(dlg, padding=16)
     box.pack(fill=tk.BOTH, expand=True)
-    status = ttk.Label(box, text="正在检查两台 MiniMax，以及图片处理的 ComfyUI……", wraplength=460)
+    status = ttk.Label(box, text="正在检查 MiniMax 机器，以及图片处理的 ComfyUI……", wraplength=460)
     status.pack(anchor=tk.W)
     body = ttk.Frame(box)
     body.pack(anchor=tk.W, fill=tk.X, pady=(10, 8))

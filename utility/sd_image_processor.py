@@ -1077,7 +1077,9 @@ def crop_to_aspect(image_path: str, width: int, height: int, out_path: str) -> s
         else:  # 太高：裁上下
             nh = int(round(w / want))
             box = (0, (h - nh) // 2, w, (h - nh) // 2 + nh)
-        im.crop(box).resize((int(width), int(height)), Image.LANCZOS).save(out_path, "PNG")
+        tmp_out = out_path + ".part.png"
+        im.crop(box).resize((int(width), int(height)), Image.LANCZOS).save(tmp_out, "PNG")
+        os.replace(tmp_out, out_path)
     return out_path
 
 

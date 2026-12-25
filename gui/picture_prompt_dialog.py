@@ -50,7 +50,16 @@ PICTURE_CAMERA_CHOICES = (
     ("wide", "广角"),
     ("close", "特写"),
 )
-_DEFAULT_CHOICE = {"content_mode": "keep", "light": "none", "camera": "none", "text": "keep", "backend": "qn"}
+_DEFAULT_CHOICE = {
+    "content_mode": "keep", "light": "none", "camera": "none", "text": "keep", "backend": "qn",
+    "background_proc": "none",
+}
+PICTURE_BACKGROUND_CHOICES = (
+    ("none", "不做"),
+    ("clip_last", "用 Clip Last 的背景"),
+    ("zero_first", "用 Zero 首帧的背景"),
+    ("zero_last", "用 Zero 尾帧的背景"),
+)
 
 
 # t415u: 图片修改窗口里直接选生图后端。ComfyUI 后端都在 ASUS2060（config.COMFYUI_QN_URL / COMFYUI_SEEDVR2_URL，
@@ -101,6 +110,9 @@ def _clean_choice(saved) -> dict:
     choice["fyi_history"] = clean_fyi_history(saved)
     choice["backend"] = picture_edit_backend(saved.get("backend"))
     choice["background"] = bool(saved.get("background", True))
+    from utility.background_replace import normalize_background_mode
+
+    choice["background_proc"] = normalize_background_mode(saved.get("background_proc"))
     for key in ("use_visual", "use_speak_action", "use_actor"):
         choice[key] = bool(saved.get(key))
     return choice
@@ -304,6 +316,7 @@ def open_picture_prompt_dialog(
     run_beats=None,
     get_selected_slot=None,
     save_story=None,
+    run_background=None,
 ) -> None:
     """选内容模式并套用项目画风。全集提交使用每场自己的图片和演员。"""
     step_no = 0
@@ -339,6 +352,14 @@ def open_picture_prompt_dialog(
     hint.pack(anchor=tk.W)
     groups = ttk.Frame(main)
     groups.pack(anchor=tk.W, pady=(8, 8))
+    background_proc_var = tk.StringVar(value=last.get("background_proc") or "none")
+    background_proc_box = ttk.LabelFrame(groups, text="背景处理", padding=(8, 4))
+    if mode == "modify":
+        background_proc_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
+        for value, label in PICTURE_BACKGROUND_CHOICES:
+            ttk.Radiobutton(
+                background_proc_box, text=label, value=value, variable=background_proc_var,
+            ).pack(anchor=tk.W)
     bottom = ttk.Frame(main)
     bottom.pack(fill=tk.X)
 
@@ -541,6 +562,7 @@ def open_picture_prompt_dialog(
             "fyi_history": get_fyi_history(),
             "background": bool(bg_include_var.get()),
             "backend": picture_edit_backend(backend_var.get()),
+            "background_proc": background_proc_var.get() if mode == "modify" else "none",
             "mode": mode,
             "use_visual": bool(visual_var.get()),
             "use_speak_action": bool(speak_var.get()),
@@ -583,6 +605,13 @@ def open_picture_prompt_dialog(
                 text="提高分辨率：用下面选中的场景图，按它自己的比例提高到 1920 级（长边 1920；16:9 = 1920x1080，"
                      "9:16 = 1080x1920）。只加清晰度和细节，构图、人物、文字、颜色、画风一点都不改。"
                      "可以写「注意 / FYI」（会放在提示词最前面）。回来的图再用 Lanczos 对齐到这个尺寸，写回方式同其他图片修改。",
+            )
+            return
+        if mode == "modify" and background_proc_var.get() != "none":
+            label = dict(PICTURE_BACKGROUND_CHOICES).get(background_proc_var.get(), "")
+            hint.config(
+                foreground="",
+                text=f"背景处理：{label}。用下面选的 Grok 或 Gemini 换背景。留下当前 Clip 图里的人物和物体。不用自己写提示词，也不用本场内容和注意。",
             )
             return
         picked = []
@@ -1000,10 +1029,52 @@ def open_picture_prompt_dialog(
         print(f"图片修改 · 全集提交：{span}")
         return "episode", list(batch_list), k_no, m_no
 
+    def _submit_background() -> None:
+        """背景处理：用 Grok 或 Gemini 换当前 Clip 图的背景。"""
+        from utility.background_replace import BACKGROUND_BACKENDS
+
+        if not callable(run_background):
+            messagebox.showwarning("图片修改", "这里不能做背景处理。", parent=dlg)
+            return
+        backend = picture_edit_backend(backend_var.get())
+        if backend not in BACKGROUND_BACKENDS:
+            messagebox.showwarning("图片修改", "背景处理请选 Grok 或 Gemini。", parent=dlg)
+            return
+        picked = ask_llm_and_account(
+            dlg, title=f"背景处理（{dict(PICTURE_EDIT_BACKENDS)[backend]}）", fixed_backend=backend,
+        )
+        if not picked:
+            return
+        mode_key = background_proc_var.get()
+        got_scope = _resolve_scope("每一场用自己的 Clip 图换背景")
+        if got_scope is None:
+            return
+        scope, batch_list, k_no, _m_no = got_scope
+        jobs, skipped = [], []
+        if scope == "episode":
+            for sc in batch_list:
+                if not isinstance(sc, dict):
+                    continue
+                label = _marked_for_batch(sc, jobs, skipped, k_no)
+                if label:
+                    jobs.append((sc, mode_key))
+        else:
+            scene = get_scene() if get_scene is not None else None
+            if not isinstance(scene, dict):
+                messagebox.showwarning("图片修改", "没有当前场景", parent=dlg)
+                return
+            jobs.append((scene, mode_key))
+        remember()
+        dlg.destroy()
+        run_background(jobs, skipped, backend, picked[1])
+
     def on_submit(scope: str = "scene") -> None:
         """t129u / t229u: 「提交」先问后端（Grok / Gemini / Qwen / SeedVR2 / Qwen + SeedVR2）和 Chrome 账户；ComfyUI 后端不用账户。
         t413u: ``scope`` = "scene"（提交）/ "episode"（全集提交）。"""
         _submit_scope["v"] = "episode" if scope == "episode" else "scene"
+        if mode == "modify" and background_proc_var.get() != "none":
+            _submit_background()
+            return
         # t415u: 后端在窗口里已经选好（默认 QN）。Qwen / SeedVR2 / Qwen + SeedVR2 = ComfyUI，直接发；Grok / Gemini 只再问 Chrome 账户。
         backend = picture_edit_backend(backend_var.get())
         if backend in COMFY_PICTURE_BACKENDS and not backend_available(backend):
@@ -1027,15 +1098,29 @@ def open_picture_prompt_dialog(
     # t415u: 生图后端（t461u: 提取人物肖像已移到人物窗）
     backend_box = ttk.LabelFrame(bottom, text="生图后端", padding=(6, 2))
     backend_box.pack(side=tk.LEFT, anchor=tk.N, padx=(12, 0))
-    from utility.comfy_image_health import backend_available
+    from utility.comfy_image_health import (
+        backend_available, check_comfy_image, checked, qwen_ready, seedvr2_ready,
+    )
 
+    # 启动时已经查过。若当时还以为 Qwen / SeedVR2 能用，打开窗口时再查一次。
+    if (not checked()) or qwen_ready() or seedvr2_ready():
+        try:
+            check_comfy_image(timeout=2.0)
+        except Exception as exc:  # noqa: BLE001
+            print(f"图片修改：再查图片机失败：{exc}")
     if not backend_available(backend_var.get()):
         backend_var.set("grok")
+    _backend_buttons = []
     for _v, _t in PICTURE_EDIT_BACKENDS:
         _rb = ttk.Radiobutton(backend_box, text=_t, value=_v, variable=backend_var)
         _rb.pack(anchor=tk.W)
+        _backend_buttons.append((_v, _rb))
         if _v in COMFY_PICTURE_BACKENDS and not backend_available(_v):
             _rb.state(["disabled"])
+    if not qwen_ready() or not seedvr2_ready():
+        ttk.Label(
+            backend_box, text="启动自检时不可用的已灰掉。", foreground="#666", wraplength=180,
+        ).pack(anchor=tk.W, pady=(4, 0))
 
     submit_btn = big_submit_button(dlg, bottom, lambda: on_submit("scene"), text="提交")
     submit_btn.pack(side=tk.LEFT, anchor=tk.S, padx=(12, 0))
@@ -1063,6 +1148,59 @@ def open_picture_prompt_dialog(
     actor_field_var.trace_add("write", refresh)
     if _img_box is not None and getattr(_img_box, "_choice_var", None) is not None:
         _img_box._choice_var.trace_add("write", refresh)
+
+    _bg_locked = {"on": False, "states": []}
+
+    def _walk(widget):
+        found = []
+        for child in widget.winfo_children():
+            found.append(child)
+            found.extend(_walk(child))
+        return found
+
+    def _sync_background_mode(*_a) -> None:
+        if mode != "modify":
+            return
+        on = background_proc_var.get() != "none"
+        boxes = [content_box, light_box, camera_box, text_box, scene_box, _fyi_box, _bg_box]
+        if on and not _bg_locked["on"]:
+            saved = []
+            for box in boxes:
+                for widget in _walk(box):
+                    try:
+                        saved.append((widget, str(widget.cget("state"))))
+                    except tk.TclError:
+                        continue
+                    try:
+                        widget.state(["disabled"])
+                    except Exception:
+                        try:
+                            widget.configure(state="disabled")
+                        except Exception:
+                            pass
+            _bg_locked["states"] = saved
+            _bg_locked["on"] = True
+        elif (not on) and _bg_locked["on"]:
+            for widget, state in _bg_locked["states"]:
+                try:
+                    if state == "disabled":
+                        widget.state(["disabled"])
+                    else:
+                        widget.state(["!disabled"])
+                except Exception:
+                    try:
+                        widget.configure(state=state or "normal")
+                    except Exception:
+                        pass
+            for key, button in _backend_buttons:
+                if key in COMFY_PICTURE_BACKENDS and not backend_available(key):
+                    button.state(["disabled"])
+            _bg_locked["on"] = False
+            _bg_locked["states"] = []
+        refresh()
+
+    background_proc_var.trace_add("write", _sync_background_mode)
+    _sync_background_mode()
     refresh()
     near = anchor if anchor is not None else parent
     _place_popup_near(dlg, near, below=True)
@@ -1075,8 +1213,9 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
     import config_prompt
 
     from utility.scene_beats import (
-        DEVELOP_PERFORM, DEVELOP_SPEAK, START_CLIP, START_FRAME1, START_LAST,
-        normalize_develop, normalize_start, parse_marked_story, parse_scene_story, start_choices,
+        DEVELOP_CHOICES, START_CLIP, START_FRAME1, START_LAST,
+        develop_label, follows_story_frames, frame_section_count, normalize_develop, normalize_start,
+        parse_marked_story, parse_scene_story, start_choices,
     )
 
     if not callable(run_beats):
@@ -1097,12 +1236,18 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
         frm,
         wraplength=640,
         justify=tk.LEFT,
-        text="用这一场的起始图（Clip）和讲话动作。先把讲话直接重述。能分开就分成两节；两节说不清才分成三节；实在分不开才是一节。写成 1. 2. 3. 放进故事栏。不写「说话者指出」，不编新故事，不另加画面，也不留说话标记。"
-             "然后按最后一节生成 Clip Last。"
-             "有两节或三节，才按第一节生成 Frame 1。只有一节就不找 Frame，只用首帧和尾帧。"
-             "有三节，才再生成 Frame 2。没有 Frame 3。"
+        text="用这一场的起始图（Clip）。只有故事表演才按故事分节：先把讲话直接重述。能分开就分成两节；两节说不清才分成三节；实在分不开才是一节。写成 1. 2. 3. 放进故事栏。不写「说话者指出」，不编新故事，不另加画面，也不留说话标记。"
+             "故事表演有两节，生成 Clip Last 和 Frame 1。有三节，再生成 Frame 2。没有 Frame 3。"
+             "故事表演只有一节，故事分不开，就按故事表演从首帧自然做到尾帧，尾帧、Frame 1、Frame 2 都画。"
+             "说话动作和配背景不按故事内容分节。按所选类型从首帧自然变化到尾帧，尾帧、Frame 1、Frame 2 都画。已经有尾帧，就按首帧和尾帧来推中间的变化。"
              "说话动作：人留在这张图里讲述，不转场。"
              "故事表演：人把故事演出来，画面可以进到故事自己的地方。起始图本身不改。"
+             "配背景只有动作，嘴巴不动，没有对口型。音乐也是背景声音，导入时再配上这一场原来的音频。"
+             "配背景 · 基本不动：人物几乎静止，姿势和首帧一样，手停在原处，不要挥手。只允许呼吸或眨眼这样极小的变化。背景如果不同，尾帧和中间帧只让背景跟着变。"
+             "配背景 · 讲演报告：人在台上，手势、眼神、向前向后走，嘴巴不动。"
+             "配背景 · 城市沉思：一个人在城里独自思考或散步，踱步、抱臂、望天，嘴巴不动。"
+             "配背景 · 现场查看：人在现场看、指、走几步，嘴巴不动。"
+             "运镜按右边选的那一项写进每一张帧：固定镜头保持起始图的看法，拉近、拉远、先拉近后拉远、跟拍、环绕都照选的做。"
              "勾上有肖像的人物后，这些肖像跟每一张帧一起送去：对得上就确认，对不上就把主角换回这张肖像。"
              "主角不换成别人，形象和衣服都不换。",
     ).pack(anchor=tk.W)
@@ -1112,8 +1257,12 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
     develop_var = tk.StringVar(master=dlg, value=normalize_develop(saved.get("develop")))
     kind_box = ttk.LabelFrame(options, text="故事发展类型", padding=(8, 4))
     kind_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
-    for value, label in ((DEVELOP_SPEAK, "说话动作"), (DEVELOP_PERFORM, "故事表演")):
-        ttk.Radiobutton(kind_box, text=label, value=value, variable=develop_var).pack(anchor=tk.W)
+    develop_cols = (ttk.Frame(kind_box), ttk.Frame(kind_box))
+    develop_cols[0].pack(side=tk.LEFT, anchor=tk.N)
+    develop_cols[1].pack(side=tk.LEFT, anchor=tk.N, padx=(10, 0))
+    for value, label in DEVELOP_CHOICES:
+        col = 0 if value in ("speak", "perform") else 1
+        ttk.Radiobutton(develop_cols[col], text=label, value=value, variable=develop_var).pack(anchor=tk.W)
     camera_var = tk.StringVar(master=dlg, value=config_prompt.normalize_video_camera(saved.get("camera")))
     camera_box = ttk.LabelFrame(options, text="运镜", padding=(8, 4))
     camera_box.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
@@ -1160,12 +1309,12 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
         choices = start_choices(n)
         if start_var.get() not in {key for key, _label in choices}:
             start_var.set(choices[0][0])
-        if n <= 1:
-            start_status.set("这一场只有一节。首帧不用找，只找尾帧。")
+        if sections_ready.get("natural"):
+            start_status.set("不按故事分节。按所选类型从首帧自然做到尾帧，可以找尾帧、Frame 1 和 Frame 2。")
         elif n == 2:
-            start_status.set("这一场有两节。可以找尾帧和 Frame 1。")
+            start_status.set("故事表演，这一场有两节。可以找尾帧和 Frame 1。")
         else:
-            start_status.set("这一场有三节。可以找尾帧、Frame 1，也可以只从 Frame 1 找 Frame 2。")
+            start_status.set("故事表演，这一场有三节。可以找尾帧、Frame 1，也可以只从 Frame 1 找 Frame 2。")
         for value, label in choices:
             rb = ttk.Radiobutton(start_box, text=label, value=value, variable=start_var)
             rb.pack(anchor=tk.W)
@@ -1205,7 +1354,7 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
             if not picked:
                 return
             account = picked[1]
-        kind_name = "故事表演" if develop == DEVELOP_PERFORM else "说话动作"
+        kind_name = develop_label(develop)
         start_at = normalize_start(start_var.get())
         if scope == "episode":
             rows = scenes_from_here()
@@ -1213,15 +1362,15 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
                 messagebox.showinfo("找帧", "本集从当前场景起没有场景。", parent=dlg)
                 return
             if start_at == START_LAST:
-                make = "尽量从尾帧接着做。两节只找 Frame 1，三节找 Frame 1 和 Frame 2。只有一节的场退回从首帧，只找尾帧。"
+                make = "尽量从尾帧接着做。故事表演两节只找 Frame 1，三节找 Frame 1 和 Frame 2。其他情况找 Frame 1 和 Frame 2。"
             elif start_at == START_FRAME1:
-                make = "尽量从 Frame 1 接着做，三节只找 Frame 2。只有两节的场退回从尾帧，只找 Frame 1。只有一节的场再退回从首帧，只找尾帧。"
+                make = "尽量从 Frame 1 接着做，找 Frame 2。故事表演只有两节的场退回从尾帧，只找 Frame 1。"
             else:
-                make = "每一场按自己的节数找图。一节只找尾帧，两节再找 Frame 1，三节再找 Frame 2。"
+                make = "故事表演两节找尾帧和 Frame 1，三节再找 Frame 2。故事只有一节，或不是故事表演，尾帧、Frame 1、Frame 2 都找。"
             if not messagebox.askokcancel(
                 "找帧",
                 f"从当前场景到本集结束，共 {len(rows)} 场（{kind_name}）。后面不再弹窗。"
-                f"{make}没有起始图或没有讲话的场跳过。接着做时，前面那张图必须已经有。起始图不改。",
+                f"{make}没有起始图的场跳过。接着做时，前面那张图必须已经有。起始图不改。",
                 parent=dlg,
             ):
                 return
@@ -1231,7 +1380,7 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
             if not isinstance(scene, dict):
                 messagebox.showwarning("找帧", "没有当前场景。", parent=dlg)
                 return
-            if sections_ready["n"] not in (1, 2, 3):
+            if sections_ready["n"] not in (2, 3):
                 messagebox.showinfo("找帧", "先把这一场的故事分好。", parent=dlg)
                 return
             scenes = [scene]
@@ -1266,10 +1415,22 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
             start_status.set("没有当前场景。")
             return
         speech = " ".join(str(scene.get("speak_action") or "").split())
-        if not speech:
-            start_status.set("这一场没有讲话，没法分节。")
-            return
+        marked_n = len(parse_marked_story(str(scene.get("story") or "")))
         develop = normalize_develop(develop_var.get())
+        if not follows_story_frames(develop):
+            sections_ready["natural"] = True
+            show_starts(3)
+            return
+        if not speech and marked_n not in (1, 2, 3):
+            sections_ready["natural"] = True
+            show_starts(3)
+            return
+        sections_ready["natural"] = False
+        if marked_n in (1, 2, 3) and not speech:
+            frames = frame_section_count(develop, marked_n)
+            sections_ready["natural"] = frames == 3 and marked_n == 1
+            show_starts(frames)
+            return
         start_status.set("正在把讲话分成节…")
         for btn in go_buttons:
             btn.state(["disabled"])
@@ -1303,7 +1464,9 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
                 target["story_parts"] = 1
                 for i, bit in enumerate(got, 1):
                     print(f"找帧：第{i}节 {bit}")
-                show_starts(len(got))
+                frames = frame_section_count(develop_var.get(), len(got))
+                sections_ready["natural"] = frames == 3 and len(got) == 1
+                show_starts(frames)
 
             dlg.after(0, apply)
 
@@ -1311,10 +1474,23 @@ def open_beat_frames_dialog(parent, anchor, *, get_scene, batch_scenes=None, run
         threading.Thread(target=work, daemon=True).start()
 
     ttk.Button(start_box, text="重新分节", command=split_current).pack(anchor=tk.W, pady=(6, 0))
+    def refresh_for_develop(*_args) -> None:
+        split_current()
+
+    develop_var.trace_add("write", refresh_for_develop)
     _opened = get_scene() if callable(get_scene) else None
     _opened_n = len(parse_marked_story(str((_opened or {}).get("story") or ""))) if isinstance(_opened, dict) else 0
-    if _opened_n in (1, 2, 3):
+    if not follows_story_frames(develop_var.get()):
+        sections_ready["natural"] = True
+        show_starts(3)
+    elif _opened_n in (2, 3):
         show_starts(_opened_n)
+    elif _opened_n == 1:
+        sections_ready["natural"] = True
+        show_starts(3)
+    elif isinstance(_opened, dict) and not " ".join(str(_opened.get("speak_action") or "").split()):
+        sections_ready["natural"] = True
+        show_starts(3)
     else:
         dlg.after(200, split_current)
     dlg.bind("<Escape>", lambda _e: dlg.destroy())
