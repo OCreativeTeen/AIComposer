@@ -1072,9 +1072,15 @@ TEMP_PATH_BASE = PROJECT_DATA_PATH  # 旧注释；临时文件在 program/<chann
 
 
 def publish_final_video_path(pid: str) -> str:
-    """成片路径：``{PUBLISH_PATH}/{pid}_final.mp4``（与 finalize / 发布 / 播放一致）。"""
+    """日常成片路径：``{PUBLISH_PATH}/{pid}_final.mp4``。这是压小后的版本，播放和发布用它。"""
     pid = (pid or "").strip()
     return os.path.join(PUBLISH_PATH, f"{pid}_final.mp4")
+
+
+def publish_final_original_path(pid: str) -> str:
+    """原画质成片路径：``{PUBLISH_PATH}/{pid}_final_original.mp4``。从临时成片拷过来，不再压缩。"""
+    pid = (pid or "").strip()
+    return os.path.join(PUBLISH_PATH, f"{pid}_final_original.mp4")
 
 
 YT_TEXT_DOWNLOAD_JSON = os.path.join(BASE_PROGRAM_PATH, "YT_text_download.json")

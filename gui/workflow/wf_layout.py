@@ -434,6 +434,7 @@ class LayoutMixin:
             width=8,
             command=self._edit_current_scene_clip,
         ).pack(side=tk.LEFT, padx=1)
+        ttk.Button(video_control_frame, text="↻", command=self.track_redo, width=3).pack(side=tk.RIGHT, padx=(2, 2))
         ttk.Button(video_control_frame, text="⏱", command=self.track_recover, width=3).pack(side=tk.RIGHT, padx=(8, 2))
 
         #ttk.Button(video_control_frame, text="背起", command=self.zero_start, width=5).pack(side=tk.LEFT, padx=1)

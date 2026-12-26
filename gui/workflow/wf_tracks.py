@@ -30,6 +30,12 @@ class TracksMixin:
             print(f"清理合并备份失败: {exc}")
         # 新的备份先当成只改这一场；如果是一次动作改了几场，动作结束后由 _link_back_group 重新连起来。
         scene.pop("back_with", None)
+        # 又改了主轨，刚才撤销留下的重做作废。
+        self._clear_clip_forward(scene)
+        try:
+            self.workflow.clear_merge_redo()
+        except Exception as exc:  # noqa: BLE001
+            print(f"清理合并重做失败: {exc}")
         raw_audio = scene.get("clip_audio")
         audio_path = raw_audio.strip() if isinstance(raw_audio, str) else ""
         if not audio_path or not os.path.isfile(audio_path):
@@ -49,25 +55,115 @@ class TracksMixin:
             scene.pop("back_image_last", None)
         return True
 
+    def _clear_clip_forward(self, scene) -> None:
+        for key in ("fwd", "fwd_audio", "fwd_image_last", "fwd_with"):
+            scene.pop(key, None)
+
+    def _clip_file(self, scene, field: str) -> str:
+        raw = scene.get(field) if isinstance(scene, dict) else ""
+        path = raw.strip() if isinstance(raw, str) else ""
+        if path and os.path.isfile(path):
+            return path
+        return get_file_path(scene, field) or ""
+
+    def _capture_clip_state(self, scene) -> dict | None:
+        """记下这一场现在的主轨视频、声音和结束图。没有视频就返回 None。"""
+        clip = self._clip_file(scene, "clip")
+        if not clip or not os.path.isfile(clip):
+            return None
+        audio = self._clip_file(scene, "clip_audio")
+        last = self._clip_file(scene, "clip_image_last")
+        return {
+            "clip": clip,
+            "audio": audio if audio and os.path.isfile(audio) else "",
+            "last": last if last and os.path.isfile(last) else "",
+        }
+
+    def _store_clip_state(self, scene, prefix: str, state: dict | None, linked) -> None:
+        key = "back" if prefix == "back" else "fwd"
+        audio_key = "back_audio" if prefix == "back" else "fwd_audio"
+        last_key = "back_image_last" if prefix == "back" else "fwd_image_last"
+        with_key = "back_with" if prefix == "back" else "fwd_with"
+        if not state or not state.get("clip"):
+            scene.pop(key, None)
+            scene.pop(audio_key, None)
+            scene.pop(last_key, None)
+            scene.pop(with_key, None)
+            return
+        scene[key] = state["clip"]
+        if state.get("audio"):
+            scene[audio_key] = state["audio"]
+        else:
+            scene.pop(audio_key, None)
+        if state.get("last"):
+            scene[last_key] = state["last"]
+        else:
+            scene.pop(last_key, None)
+        if linked:
+            scene[with_key] = list(linked)
+        else:
+            scene.pop(with_key, None)
+
+    def _read_clip_state(self, scene, prefix: str) -> dict | None:
+        key = "back" if prefix == "back" else "fwd"
+        audio_key = "back_audio" if prefix == "back" else "fwd_audio"
+        last_key = "back_image_last" if prefix == "back" else "fwd_image_last"
+        raw = scene.get(key) or ""
+        if not isinstance(raw, str):
+            raw = ""
+        clip = ""
+        for part in raw.split(","):
+            part = part.strip()
+            if part and os.path.isfile(part):
+                clip = part
+                break
+        if not clip:
+            return None
+        audio = scene.get(audio_key) or ""
+        audio = audio.strip() if isinstance(audio, str) else ""
+        if audio and not os.path.isfile(audio):
+            audio = ""
+        last = scene.get(last_key) or ""
+        last = last.strip() if isinstance(last, str) else ""
+        if last and not os.path.isfile(last):
+            last = ""
+        return {"clip": clip, "audio": audio, "last": last}
+
+    def _apply_clip_state(self, scene, state: dict) -> bool:
+        if not state or not state.get("clip") or not os.path.isfile(state["clip"]):
+            return False
+        refresh_scene_media(scene, "clip", ".mp4", state["clip"], True)
+        if state.get("audio"):
+            refresh_scene_media(scene, "clip_audio", ".wav", state["audio"], True)
+        if state.get("last"):
+            refresh_scene_media(
+                scene, "clip_image_last", os.path.splitext(state["last"])[1] or ".webp", state["last"], True
+            )
+        return True
+
+    def _linked_scenes(self, scene, with_key: str) -> list:
+        linked = []
+        own_id = self._scene_id_of(scene)
+        for other_id in scene.get(with_key) or []:
+            for other in self.workflow.scenes or []:
+                if (
+                    isinstance(other, dict)
+                    and other is not scene
+                    and self._scene_id_of(other) == other_id
+                    and own_id in (other.get(with_key) or [])
+                ):
+                    linked.append(other)
+                    break
+        return linked
+
     def track_recover(self):
-        """把主轨退回上一次改写之前。只退一步，退完就没有更早的版本。"""
+        """把主轨退回上一次改写之前。只退一步。退掉的这一步可以用重做拿回来。"""
         current_scene = self.workflow.get_scene_by_index(self.current_scene_index)
         if not current_scene:
             messagebox.showwarning("警告", "没有当前场景")
             return
         # 一次动作改了几场（比如把一段挪到旁边那场），这几场要一起恢复。
-        linked = []
-        own_id = self._scene_id_of(current_scene)
-        for other_id in current_scene.get("back_with") or []:
-            for other in self.workflow.scenes or []:
-                if (
-                    isinstance(other, dict)
-                    and other is not current_scene
-                    and self._scene_id_of(other) == other_id
-                    and own_id in (other.get("back_with") or [])
-                ):
-                    linked.append(other)
-                    break
+        linked = self._linked_scenes(current_scene, "back_with")
         if not self._restore_scene_back(current_scene):
             if self._restore_merge(current_scene):
                 return
@@ -84,6 +180,29 @@ class TracksMixin:
         else:
             show_auto_close_popup(self.root, "恢复", "已恢复到导入之前的视频和声音。")
 
+    def track_redo(self):
+        """把刚才用时钟撤销的那一步重做回来。只重做最近撤销的这一步。"""
+        current_scene = self.workflow.get_scene_by_index(self.current_scene_index)
+        if not current_scene:
+            messagebox.showwarning("警告", "没有当前场景")
+            return
+        linked = self._linked_scenes(current_scene, "fwd_with")
+        if not self._redo_scene_forward(current_scene):
+            if self._redo_merge(current_scene):
+                return
+            messagebox.showwarning("警告", "没有可重做的上一步")
+            return
+        redone = 1
+        for other in linked:
+            if self._redo_scene_forward(other):
+                redone += 1
+        self.workflow.save_scenes_to_json()
+        self.refresh_gui_scenes()
+        if redone > 1:
+            show_auto_close_popup(self.root, "重做", f"已把刚才撤销的 {redone} 场重做回来。")
+        else:
+            show_auto_close_popup(self.root, "重做", "已重做到撤销之前的视频和声音。")
+
     def _restore_merge(self, scene) -> bool:
         """这一场是最近一次合并留下的，就把它换回合并前的两场。"""
         info = self.workflow.merge_backup_info()
@@ -93,8 +212,13 @@ class TracksMixin:
             "恢复合并", "把这一场拆回合并之前的两场？", parent=self.root
         ):
             return True
+        try:
+            self.workflow.save_merge_redo(scene)
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 合并重做没有记下，拆开之后不能重做：{exc}")
         index = self.workflow.restore_merge_backup(scene)
         if index is None:
+            self.workflow.clear_merge_redo()
             messagebox.showwarning("恢复合并", "合并前的备份已经对不上了，没法恢复。", parent=self.root)
             return True
         self._cancel_scene_debounce_timer()
@@ -106,38 +230,54 @@ class TracksMixin:
 
     def _restore_scene_back(self, scene) -> bool:
         """把一场的主轨退回备份：画面、声音和结束图。没有可恢复的备份返回 False。"""
-        back = scene.get("back") or ""
-        if not isinstance(back, str):
-            back = ""
-        back_path = ""
-        for part in back.split(","):
-            part = part.strip()
-            if part and os.path.isfile(part):
-                back_path = part
-                break
-        if not back_path:
+        state = self._read_clip_state(scene, "back")
+        if not state:
             return False
-
-        audio_path = scene.get("back_audio") or ""
-        if not isinstance(audio_path, str):
-            audio_path = ""
-        audio_path = audio_path.strip()
-        if audio_path and not os.path.isfile(audio_path):
-            audio_path = ""
-
-        refresh_scene_media(scene, "clip", ".mp4", back_path)
-        if audio_path:
-            refresh_scene_media(scene, "clip_audio", ".wav", audio_path, True)
-        last_path = scene.get("back_image_last") or ""
-        if isinstance(last_path, str) and last_path.strip() and os.path.isfile(last_path.strip()):
-            last_path = last_path.strip()
-            refresh_scene_media(
-                scene, "clip_image_last", os.path.splitext(last_path)[1] or ".webp", last_path, True
-            )
+        current = self._capture_clip_state(scene)
+        linked = list(scene.get("back_with") or [])
+        if not self._apply_clip_state(scene, state):
+            return False
         scene.pop("back", None)
         scene.pop("back_audio", None)
         scene.pop("back_image_last", None)
         scene.pop("back_with", None)
+        self._store_clip_state(scene, "fwd", current, linked)
+        return True
+
+    def _redo_scene_forward(self, scene) -> bool:
+        """把一场重做到刚才撤销之前：画面、声音和结束图。没有可重做的记录返回 False。"""
+        state = self._read_clip_state(scene, "fwd")
+        if not state:
+            return False
+        current = self._capture_clip_state(scene)
+        linked = list(scene.get("fwd_with") or [])
+        if not self._apply_clip_state(scene, state):
+            return False
+        self._clear_clip_forward(scene)
+        self._store_clip_state(scene, "back", current, linked)
+        return True
+
+    def _redo_merge(self, scene) -> bool:
+        """刚才把合并拆开了，就把这两场再换回合并后的那一场。"""
+        info = self.workflow.merge_redo_info()
+        if not info:
+            return False
+        own = scene.get("id")
+        if own not in (info.get("kept_id"), info.get("removed_id")):
+            return False
+        if not messagebox.askyesno(
+            "重做合并", "把刚才拆开的两场再合成一场？", parent=self.root
+        ):
+            return True
+        index = self.workflow.restore_merge_redo()
+        if index is None:
+            messagebox.showwarning("重做合并", "合并后的备份已经对不上了，没法重做。", parent=self.root)
+            return True
+        self._cancel_scene_debounce_timer()
+        self.current_scene_index = index
+        self.workflow.save_scenes_to_json()
+        self._refresh_gui_scenes_impl()
+        show_auto_close_popup(self.root, "重做合并", "已重做回合并之后的那一场。")
         return True
 
     def reset_track_offset(self):
@@ -423,6 +563,10 @@ class TracksMixin:
                 prior_back = prior_back.strip() if isinstance(prior_back, str) else ""
                 prior_audio = scene.get("back_audio")
                 prior_audio = prior_audio.strip() if isinstance(prior_audio, str) else ""
+                prior_fwd = {
+                    key: scene.get(key)
+                    for key in ("fwd", "fwd_audio", "fwd_image_last", "fwd_with")
+                }
                 self._backup_clip_to_scene_back(scene)
                 oldv_ref, newv = refresh_scene_media(scene, "clip", ".mp4")
                 temp_out = config.get_temp_file(self.workflow.pid, "mp4")
@@ -439,6 +583,11 @@ class TracksMixin:
                             scene["back_audio"] = prior_audio
                         else:
                             scene.pop("back_audio", None)
+                        for key, value in prior_fwd.items():
+                            if value is None:
+                                scene.pop(key, None)
+                            else:
+                                scene[key] = value
                         failed.append(f"场景 id={scene.get('id', '?')}: {failure_verb}")
                         continue
                     os.replace(temp_out, newv)
@@ -455,6 +604,11 @@ class TracksMixin:
                         scene["back_audio"] = prior_audio
                     else:
                         scene.pop("back_audio", None)
+                    for key, value in prior_fwd.items():
+                        if value is None:
+                            scene.pop(key, None)
+                        else:
+                            scene[key] = value
                     failed.append(f"场景 id={scene.get('id', '?')}: {e}")
                 finally:
                     if not moved and os.path.isfile(temp_out):

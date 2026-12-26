@@ -2,7 +2,7 @@
 
 - 每个讲员 / 人物是一枚小卡片（chip），按住左右拖可以换顺序。
 - 双击卡片：预览 / 修改（讲员从音色表里选；人物填 性别/年龄段/民族/名字），可贴图作为形象。
-- 双击空白处：加一个讲员或人物。
+- 双击空白处，或在预览窗按「增加人物」：加一个讲员或人物。新人物加在名单最后，并写进每一场 actor 的最后。
 - 卡片获得焦点后按 Ctrl+V：把剪贴板里的图存成这一位的形象图。Delete：删掉这一位（点一下卡片选中，再按 Delete；编辑窗里没有删除按钮）。
 - t280: 单击 = 只选这一枚；Ctrl+单击 = 加选 / 取消选（选中的卡片蓝底）。Delete 删掉所有选中的（先问一次）；讲员也可以删。
   「人物合并」（在「动态生成人物」下面）：选了 2 个以上人物才能按；讲员不参加合并。
@@ -76,6 +76,96 @@ def person_text_px(total_px: int, host_px: int = 0) -> int:
     return max(30, int((max(total_px, 200) - host_px - ROW_MARGIN_PX) / CHIPS_PER_ROW) - CHIP_EXTRA_PX)
 
 
+def _scene_person_key(row: dict) -> tuple:
+    if (row or {}).get("role") == "host":
+        return ("host", "")
+    base = project_manager.split_actor_motion(((row or {}).get("body") or "").strip())[0]
+    return ("person", base.strip().lower())
+
+
+def reorder_scene_actor(actor_text: str, cast_rows: list) -> tuple[str, dict]:
+    """按人物栏顺序重排这一场的 actor。返回新文字，以及旧位置到新位置的说话人对照。"""
+    import re
+
+    tail_re = re.compile(r"\s*[（(][^（()）]*[）)]\s*$")
+    segs = []
+    for seg in [part.strip() for part in str(actor_text or "").split("|") if part.strip()]:
+        parsed = project_manager.actor_entries(
+            seg, project_manager.CAST_MAX_PRESENT, project_manager.CAST_MAX_PEOPLE
+        )
+        if not parsed:
+            continue
+        match = tail_re.search(seg)
+        segs.append({"text": seg, "row": parsed[0], "tail": match.group(0) if match else ""})
+    if not segs:
+        return actor_text or "", {}
+    rank = {_scene_person_key(row): index for index, row in enumerate(cast_rows or [])}
+    order = sorted(range(len(segs)), key=lambda n: (rank.get(_scene_person_key(segs[n]["row"]), 100), n))
+    mapping = {old + 1: new + 1 for new, old in enumerate(order)}
+    if order == list(range(len(segs))):
+        return " | ".join(item["text"] for item in segs), mapping
+    moved = []
+    for index in order:
+        item = segs[index]
+        row = item["row"]
+        body = project_manager.split_actor_motion(row.get("body") or "")[0]
+        moved.append(("H " if row.get("role") == "host" else "") + body + item["tail"])
+    return " | ".join(moved), mapping
+
+
+def apply_cast_order_to_scenes(scenes: list, cast_text: str) -> int:
+    """每一场的 actor 都改成人物栏的顺序。说话人编号跟着原来那个人走。返回改了几场。"""
+    cast = cast_rows(cast_text)
+    if not cast or not isinstance(scenes, list):
+        return 0
+    changed = 0
+    for scene in scenes:
+        if not isinstance(scene, dict):
+            continue
+        before = str(scene.get("actor") or "")
+        after, mapping = reorder_scene_actor(before, cast)
+        speaking = str(scene.get("speak_action") or "")
+        new_speaking = speaking
+        if speaking.strip() and mapping and after != before:
+            new_speaking = project_manager.remap_speaker_marks(speaking, mapping)
+        if after == before and new_speaking == speaking:
+            continue
+        scene["actor"] = after
+        if new_speaking != speaking:
+            scene["speak_action"] = new_speaking
+            scene.pop("speaking_timing", None)
+        changed += 1
+    return changed
+
+
+def append_actor_to_scene(actor_text: str, body: str, *, host: bool = False) -> str:
+    """把一位新人物加在这一场 actor 的最后。讲员放在最前。已经有这一位就原样返回。"""
+    body = project_manager.split_actor_motion((body or "").strip())[0]
+    if not body:
+        return actor_text or ""
+    segs = [part.strip() for part in str(actor_text or "").split("|") if part.strip()]
+    want_role = "host" if host else "person"
+    for seg in segs:
+        parsed = project_manager.actor_entries(
+            seg, project_manager.CAST_MAX_PRESENT, project_manager.CAST_MAX_PEOPLE
+        )
+        if not parsed:
+            continue
+        got = project_manager.split_actor_motion(parsed[0].get("body") or "")[0]
+        if parsed[0].get("role") == want_role and (host or got == body):
+            return " | ".join(segs)
+    piece = ("H " if host else "") + body
+    if host:
+        segs.insert(0, piece)
+    else:
+        segs.append(piece)
+    return " | ".join(segs)
+
+
+def format_cast_rows(rows: list) -> str:
+    return project_manager.format_actor_entries(rows or [])
+
+
 def cast_rows(actor_text: str, max_present: int = project_manager.CAST_MAX_PRESENT) -> list:
     """名单文字 → ``[{role, label, body}]``，去掉「不出现」的讲员。t279: 最多 10 个人物 + 1 个讲员。"""
     rows = []
@@ -99,7 +189,7 @@ class StoryActorPanel(ttk.Frame):
     max_present = project_manager.CAST_MAX_PRESENT
 
     def __init__(self, master, *, text: str = "", on_change=None, person_dir=None, style=None,
-                 on_row_edit=None, on_row_delete=None, on_reorder=None, channel_path=None, max_present=None,
+                 on_row_edit=None, on_row_delete=None, on_row_add=None, on_reorder=None, channel_path=None, max_present=None,
                  on_merge=None, portrait_context=None):
         super().__init__(master)
         # t280: 人物合并：on_merge(选中的行（第一个选中的在前）, 新的 性别/年龄/族裔/名字) 改所有场景；
@@ -113,6 +203,7 @@ class StoryActorPanel(ttk.Frame):
         # 改 / 删一个演员时通知外面（STORY 预览：同步改所有场景的 actor / speaking）
         self._on_row_edit = on_row_edit
         self._on_row_delete = on_row_delete
+        self._on_row_add = on_row_add
         self._on_reorder = on_reorder
         self._text = self._normalize(text)
         self._on_change = on_change
@@ -520,6 +611,15 @@ class StoryActorPanel(ttk.Frame):
         return "break"
 
     def _notify_row(self, what: str, old_row: dict, new_row: dict | None = None) -> None:
+        if what == "add":
+            cb = self._on_row_add
+            if not callable(cb):
+                return
+            try:
+                cb(dict(old_row))
+            except Exception as exc:  # noqa: BLE001
+                print(f"演员栏：同步场景失败 {exc}")
+            return
         cb = self._on_row_edit if what == "edit" else self._on_row_delete
         if not callable(cb):
             return
@@ -687,10 +787,17 @@ class StoryActorPanel(ttk.Frame):
                 self._notify_row("delete", rows[index])
                 rows.pop(index)
         elif index is None:
+            new_base, _ = project_manager.split_actor_motion(new_row.get("body") or "")
+            for old in rows:
+                old_base, _ = project_manager.split_actor_motion(old.get("body") or "")
+                same_role = old.get("role") == new_row.get("role")
+                if same_role and (new_row.get("role") == "host" or old_base == new_base):
+                    messagebox.showinfo("人物", "这一位已经在名单里。", parent=self)
+                    return
             if new_row.get("role") == "host":
                 rows.insert(0, new_row)  # 讲员默认放在第 1 位（主持 / 讲述人）
             else:
-                rows.append(new_row)
+                rows.append(new_row)  # 新人物加在名单最后
         else:
             old_row = rows[index]
             old_base, _ = project_manager.split_actor_motion(old_row["body"])
@@ -710,6 +817,13 @@ class StoryActorPanel(ttk.Frame):
             rows = kept
             messagebox.showinfo(
                 "人物", f"人物栏最多 {cap} 个人物（讲员另算），多出来的没有加。一场的画面里还是最多 4 个人。", parent=self)
+        if index is None and new_row is not None and any(
+            project_manager.split_actor_motion(r.get("body") or "")[0]
+            == project_manager.split_actor_motion(new_row.get("body") or "")[0]
+            and r.get("role") == new_row.get("role")
+            for r in rows
+        ):
+            self._notify_row("add", new_row)
         self.set_text(project_manager.format_actor_entries(rows))
 
 
@@ -855,6 +969,7 @@ class ActorEditDialog(tk.Toplevel):
         ttk.Button(self.btns, text="用这张", command=self._use_picked).pack(side=tk.LEFT, padx=(0, 6))
         self.gen_btn = ttk.Button(self.btns, text="生成肖像", command=self._gen_portrait)  # t280
         self.gen_btn.pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(self.btns, text="增加人物", command=self._add_person).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(self.btns, text="确认", command=self._ok).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(self.btns, text="取消", command=self.destroy).pack(side=tk.LEFT)
 
@@ -878,6 +993,21 @@ class ActorEditDialog(tk.Toplevel):
         self._sync()
         self.grab_set()
         self.focus_set()
+
+    def _add_person(self) -> None:
+        """预览这一位时也可以再加一个新人物。新人物进名单最后，并写进每一场 actor 的最后。"""
+        try:
+            self.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            self.panel._add_actor()
+        finally:
+            if self.winfo_exists():
+                try:
+                    self.grab_set()
+                except tk.TclError:
+                    pass
 
     def _step(self, delta: int, library: bool = False) -> str:
         choices = self.panel.library_portrait_choices if library else self.panel.portrait_choices

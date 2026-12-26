@@ -149,7 +149,7 @@ class TwoFrameGradualTest(unittest.TestCase):
         self.assertIn("RETURN TO THE LAST FRAME", p)
         self.assertIn("People and background both arrive there smoothly", p)
         self.assertIn("KEEP THE PERSON AND THE SHOT SIZE", p)
-        self.assertIn("The last 5 seconds are a gradual arrival, not a jump.", p)
+        self.assertIn("The last 1 second is a gradual arrival, not a jump.", p)
         one = _h3()
         self.assertNotIn("<Picture 2>", one)
         self.assertIn("from the first frame to the last: the same place", _rule(one))

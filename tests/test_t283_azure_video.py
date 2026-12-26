@@ -101,7 +101,7 @@ class TwoFrameEvolutionTest(unittest.TestCase):
             self.assertIn("The dialog chose no transition", line)
             self.assertNotIn("no-transition does not apply", line)
             self.assertIn("come back gradually and exactly to <Picture 2>", line)
-            self.assertIn("In the last 5 seconds", line)
+            self.assertIn("In the last 1 second", line)
             self.assertIn("KEEP THE PERSON AND THE SHOT SIZE", line)
             self.assertIn("Leave <Picture 1> gradually", line)
             self.assertNotIn("transition back so the ending matches the last frame", line)
@@ -127,7 +127,8 @@ class TwoFrameEvolutionTest(unittest.TestCase):
         self.assertIn("FIRST-TO-LAST", again.split("\n", 1)[0])
         locked = h3(frames="two")
         self.assertIn("The last frame matches <Picture 2>", locked)
-        self.assertIn("already partway to <Picture 2>", locked)
+        self.assertIn("Do not reach <Picture 2> early and then hold still.", locked)
+        self.assertNotIn("already partway to <Picture 2>", locked)
 
 
 class CameraTest(unittest.TestCase):

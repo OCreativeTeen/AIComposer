@@ -198,8 +198,7 @@ HOP_ARRIVAL = (
     "The last frame of this segment matches Picture 2: the same person, the same place in the frame, "
     "the same pose, the same size, and the same background as Picture 2. "
     "Across the whole shot, the person and the background move continuously from Picture 1 toward Picture 2. "
-    "By the middle, the picture is already partway to Picture 2. "
-    "In the second half, the gap keeps closing. The last stretch already looks like Picture 2. "
+    "Keep changing through most of the shot. Do not reach Picture 2 early and then hold still. "
     "Do not keep developing away from Picture 2 and then jump to it. "
     "Do not end on a picture that is still the opening still. "
     "The camera stays locked and static. It does not move. "
@@ -217,12 +216,11 @@ HOP_ARRIVAL = (
     "The person stays in the important place in the shot. "
     "The person and the background themselves change from Picture 1 into Picture 2. "
     "Start on Picture 1. Leave Picture 1 gradually and develop. "
-    "In the last 5 seconds, every frame moves closer to Picture 2. "
-    "By 5 seconds before the end, the picture is already close to Picture 2. "
-    "In the last 5 seconds, come back gradually and exactly to Picture 2. "
-    "The picture settles gradually and naturally into Picture 2. "
-    "The last frame matches Picture 2 exactly. "
-    "The last 0.5 seconds hold Picture 2."
+    "In the last 1 second, every frame moves closer to Picture 2. "
+    "In the last 1 second, come back gradually and exactly to Picture 2. "
+    "The picture settles gradually and naturally into Picture 2 only in that last second. "
+    "Do not arrive at Picture 2 and then stay frozen until the shot ends. "
+    "The last frame matches Picture 2 exactly."
 )
 HOP_NO_TRANSITION = (
     " The dialog chose no transition. Stay in the place shown by Picture 1 and Picture 2. "
@@ -234,7 +232,7 @@ HOP_ONE_TRANSITION = (
     "That one transition goes to the scene and the situation that Picture 2 needs. "
     "Do not transition to a place, a room, or a situation that leaves the ending unable to match Picture 2. "
     "After the transition, the picture is already closer to Picture 2. "
-    "In the last 5 seconds, come back gradually and exactly to Picture 2."
+    "In the last 1 second, come back gradually and exactly to Picture 2."
 )
 
 
@@ -248,10 +246,8 @@ def hop_arrival(cut: str = "still") -> str:
 
 
 def finish_hop_video(path, images=None, again=None) -> str:
-    """生成出来的这一条直接留下。画面再差也不重做。然后把尾帧停住 0.5 秒。"""
-    from utility.hop_arrive import hold_hop_end
-
-    return hold_hop_end(str(path or ""))
+    """生成出来的这一条直接留下。画面再差也不重做。尾帧不再另外停住。"""
+    return str(path or "")
 
 
 def picture_segment_prompt(base: str, index: int, hops: int, start_label: str, end_label: str,
@@ -279,7 +275,7 @@ def picture_segment_prompt(base: str, index: int, hops: int, start_label: str, e
             "The whole head stays inside the picture. "
             "Do not push in to the hand, the chest, or the face. "
             "That movement stays on the way from Picture 1 to Picture 2. "
-            "In the last 5 seconds, the hands, feet, body and pose come back gradually and settle into Picture 2."
+            "In the last 1 second, the hands, feet, body and pose come back gradually and settle into Picture 2."
         )
     else:
         head += " Mouths stay closed. No lip sync. Action only."

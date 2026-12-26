@@ -365,6 +365,14 @@ def apply_scene_content_from_editor_text(
     return True, f"parsed {len(parsed)} scene(s)", parsed
 
 
+def empty_scene_save_is_ok(video_detail, message: str) -> bool:
+    """这一条本来就没有场景时，空的 scene_content 不算保存失败。生成节目可以只用 PDF 材料。"""
+    if (message or "").strip() != "scene_content 为空":
+        return False
+    scenes = video_detail.get("scene_content") if isinstance(video_detail, dict) else None
+    return not scenes
+
+
 def _normalize_scene_dict_entry(item: dict) -> dict | None:
     """单条 scene JSON：保留 LLM 返回的全部字段。"""
     if not isinstance(item, dict):

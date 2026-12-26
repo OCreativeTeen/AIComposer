@@ -1770,10 +1770,74 @@ class ChannelVideosDialogImpl:
                         {"pid": item.get("pid"), "title": item.get("video_title") or "未命名项目"}
                         for item in row_project_profiles(video_detail)
                     ]
-                choices = [("story", f"故事预览：{story_name}")]
-                for project in projects:
-                    choices.append((project["pid"], f"项目：{project.get('title') or '未命名项目'}"))
-                picked = askchoice("打开", choices, parent=dialog)
+                def _open_choices(found):
+                    rows = [("story", f"故事预览：{story_name}")]
+                    for project in found:
+                        rows.append((project["pid"], f"项目：{project.get('title') or '未命名项目'}"))
+                    return rows
+
+                def _forget_deleted_project(pid):
+                    for row in self.downloader.channel_videos:
+                        if not isinstance(row, dict):
+                            continue
+                        older = row.get("projects")
+                        if isinstance(older, list):
+                            row["projects"] = [
+                                item for item in older
+                                if not (isinstance(item, dict) and item.get("pid") == pid)
+                            ]
+                        if (row.get(project_manager.PROJECT_PROFILE_KEY) or {}).get("pid") == pid:
+                            for key in ("project_profile", "project_id", "project_pid", "pid"):
+                                row.pop(key, None)
+                    if (video_detail.get(project_manager.PROJECT_PROFILE_KEY) or {}).get("pid") == pid:
+                        for key in ("project_profile", "project_id", "project_pid", "pid"):
+                            video_detail.pop(key, None)
+                    older = video_detail.get("projects")
+                    if isinstance(older, list):
+                        video_detail["projects"] = [
+                            item for item in older
+                            if not (isinstance(item, dict) and item.get("pid") == pid)
+                        ]
+
+                def _delete_focused_open_choice(value, label, open_dialog):
+                    # 故事预览不能删。只有项目才问要不要删。
+                    if value == "story" or not str(value or "").strip():
+                        return None
+                    project = next((item for item in projects if item.get("pid") == value), None)
+                    title = (project or {}).get("title") or label
+                    if not messagebox.askyesno(
+                        "删除项目",
+                        f"确定删除项目「{title}」及其场景、媒体文件？",
+                        parent=open_dialog,
+                    ):
+                        return None
+                    from utility.story_projects import delete_story_project
+                    from utility.story_resources import bind_story
+
+                    channel = self.channel_path
+                    try:
+                        identity = bind_story(video_detail, channel)
+                        delete_story_project(channel, identity, value)
+                    except Exception as exc:
+                        messagebox.showerror("删除项目失败", str(exc), parent=open_dialog)
+                        return None
+                    _forget_deleted_project(value)
+                    try:
+                        projects[:] = projects_for_story(channel, video_detail)
+                    except (OSError, json.JSONDecodeError):
+                        projects[:] = [item for item in projects if item.get("pid") != value]
+                    populate_tree()
+                    return _open_choices(projects)
+
+                choices = _open_choices(projects)
+                picked = askchoice(
+                    "打开",
+                    choices,
+                    parent=dialog,
+                    on_delete=_delete_focused_open_choice,
+                    click_opens=False,
+                    hint="单击选中 · 双击或回车打开 · 项目可按 Del 删除",
+                )
                 if not picked:
                     return
                 if picked[1] != "story":
@@ -1936,6 +2000,11 @@ class ChannelVideosDialogImpl:
                     save_scene = drop_ctx.get("save_scene_content")
                 if callable(save_scene):
                     ok, msg = save_scene()
+                    if not ok:
+                        from gui.downloader import empty_scene_save_is_ok
+
+                        if empty_scene_save_is_ok(video_detail, msg):
+                            ok = True
                     if not ok:
                         if quiet:
                             messagebox.showerror(

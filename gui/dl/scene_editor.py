@@ -4325,8 +4325,14 @@ class SceneEditorImpl:
                         # t213: 先按「保存」写回 STORY 所有字段(含手改的场景 JSON);JSON 无效就报错中止
                         if not _presave_story_before_action(on_save_story, on_persist_keep_open, dlg):
                             return
-                        if not (_story_analysis_text(video_detail, scene_ui) or _story_scene_list(video_detail, scene_ui)):
-                            messagebox.showwarning("生成节目", "还没有分析报告。", parent=dlg)
+                        material_pdf = (_find_gen_video_slide_for_row(video_detail) or "").strip()
+                        has_pdf = bool(material_pdf) and material_pdf.lower().endswith(".pdf") and os.path.isfile(material_pdf)
+                        if not (
+                            _story_analysis_text(video_detail, scene_ui)
+                            or _story_scene_list(video_detail, scene_ui)
+                            or has_pdf
+                        ):
+                            messagebox.showwarning("生成节目", "还没有分析报告，也没有 PDF 材料。", parent=dlg)
                             return
                         _open_story_program_dialog(self, dlg, program_btn, video_detail, scene_ui)
 
@@ -4828,7 +4834,11 @@ class SceneEditorImpl:
                         """所有场景 actor 里出现过的人（去掉括号里的表现），讲员在前；t279: 最多 10 个人物 + 1 个讲员。"""
                         host, people, seen = None, [], set()
                         for sc in _story_scene_list(video_detail, scene_ui):
-                            for row in project_manager.actor_entries(str(sc.get("actor") or "")):
+                            for row in project_manager.actor_entries(
+                                str(sc.get("actor") or ""),
+                                project_manager.CAST_MAX_PRESENT,
+                                project_manager.CAST_MAX_PEOPLE,
+                            ):
                                 base = _cast_base(row.get("body"))  # t278: 动态人物 = 括号全去掉
                                 if not base or project_manager.actor_is_absent(base):
                                     continue
@@ -4865,7 +4875,11 @@ class SceneEditorImpl:
                         any_mark = False
                         present, spoken = {}, set()
                         for sc in scenes:
-                            rows = project_manager.actor_entries(str(sc.get("actor") or ""))
+                            rows = project_manager.actor_entries(
+                                str(sc.get("actor") or ""),
+                                project_manager.CAST_MAX_PRESENT,
+                                project_manager.CAST_MAX_PEOPLE,
+                            )
                             for r in rows:
                                 present.setdefault(_cast_key(r), r)
                             speaking = str(sc.get("speak_action") or "")
@@ -4880,6 +4894,16 @@ class SceneEditorImpl:
                             return
                         for key, row in present.items():
                             if key not in spoken:
+                                # 刚加进每一场的人还没说话，先留着。
+                                if sum(
+                                    1 for sc in scenes
+                                    if any(_cast_key(r) == key for r in project_manager.actor_entries(
+                                        str(sc.get("actor") or ""),
+                                        project_manager.CAST_MAX_PRESENT,
+                                        project_manager.CAST_MAX_PEOPLE,
+                                    ))
+                                ) == len(scenes):
+                                    continue
                                 print(f"演员栏：{row.get('label')} {row.get('body')} 在所有场景里都没说话，自动删掉")
                                 _cast_rewrite_scenes("delete", row, None)
 
@@ -4915,12 +4939,29 @@ class SceneEditorImpl:
                         """演员栏改 / 删一个人：同步改每一场的 actor（括号里的表现不动）和 speaking，再保存。"""
                         scenes = _story_scene_list(video_detail, scene_ui)
                         if not scenes:
+                            print("演员栏：没有读到场景，顺序没有写进场景")
                             return
                         key = _cast_key(old_row) if old_row else None
                         rank = {}
                         if what == "order":
-                            rank = {_cast_key(r): n for n, r in enumerate(new_row or [])}
+                            from gui.dl.story_actor_panel import apply_cast_order_to_scenes, format_cast_rows
+
+                            changed = apply_cast_order_to_scenes(scenes, format_cast_rows(new_row or []))
+                            if changed:
+                                video_detail["scene_content"] = scenes
+                                try:
+                                    tx_box = scene_ui.get("tx")
+                                    if tx_box is not None:
+                                        tx_box.delete("1.0", tk.END)
+                                        tx_box.insert("1.0", json.dumps(scenes, ensure_ascii=False, indent=2))
+                                except tk.TclError:
+                                    pass
+                                self._persist_video_detail_story(video_detail, parent=dlg)
+                            print(f"演员栏：重排，同步了 {changed} 场")
+                            return
                         old_base = project_manager.split_actor_motion((old_row.get("body") or "").strip())[0]
+                        if what == "add":
+                            new_base = project_manager.split_actor_motion((old_row.get("body") or "").strip())[0]
                         new_base = (
                             project_manager.split_actor_motion((new_row.get("body") or "").strip())[0]
                             if isinstance(new_row, dict) else ""
@@ -4933,7 +4974,11 @@ class SceneEditorImpl:
                             # 按原文逐段处理，括号里的表现原样保留
                             segs = []
                             for seg in [x.strip() for x in str(sc.get("actor") or "").split("|") if x.strip()]:
-                                parsed = project_manager.actor_entries(seg)
+                                parsed = project_manager.actor_entries(
+                                    seg,
+                                    project_manager.CAST_MAX_PRESENT,
+                                    project_manager.CAST_MAX_PEOPLE,
+                                )
                                 if not parsed:
                                     continue
                                 m = tail_re.search(seg)
@@ -4957,9 +5002,23 @@ class SceneEditorImpl:
                                 hit = -1
                             else:
                                 hit = next((n for n, g in enumerate(segs) if _cast_key(g["row"]) == key), None)
-                            if hit is None:
+                            if what == "add":
+                                from gui.dl.story_actor_panel import append_actor_to_scene
+
+                                before = str(sc.get("actor") or "")
+                                after = append_actor_to_scene(
+                                    before, new_base, host=old_row.get("role") == "host"
+                                )
+                                if after == before or after == " | ".join(
+                                    part.strip() for part in before.split("|") if part.strip()
+                                ):
+                                    continue
+                                sc["actor"] = after
+                                changed += 1
                                 continue
-                            if what == "order":
+                            elif hit is None:
+                                continue
+                            if what in ("order", "add"):
                                 pass
                             elif what == "edit":
                                 segs[hit]["row"] = dict(segs[hit]["row"], role=new_row.get("role") or "person", body=new_base)
@@ -4989,8 +5048,12 @@ class SceneEditorImpl:
                         except tk.TclError:
                             pass
                         self._persist_video_detail_story(video_detail, parent=dlg)
-                        verb = {"edit": "改", "delete": "删除", "order": "重排"}.get(what, what)
+                        verb = {"edit": "改", "delete": "删除", "order": "重排", "add": "增加"}.get(what, what)
                         print(f"演员栏：{verb} {old_base or '讲员'}，同步了 {changed} 场")
+
+                    def _cast_add_to_scenes(new_row: dict) -> None:
+                        """新人物加在每一场 actor 的最后。讲员若还没有，放在该场最前。已经有的场不重复加。"""
+                        _cast_rewrite_scenes("add", new_row, new_row)
 
                     def _cast_merge_scenes(rows: list, body: str) -> None:
                         """t280: 人物合并：每一场里这些人并成 body（第一个出现的位置留下、括号说明保留；
@@ -5079,6 +5142,7 @@ class SceneEditorImpl:
                         style=lambda: (visual_style_var.get() or ""),
                         on_row_edit=lambda old, new: _cast_rewrite_scenes("edit", old, new),
                         on_row_delete=lambda old: _cast_rewrite_scenes("delete", old, None),
+                        on_row_add=_cast_add_to_scenes,
                         on_reorder=lambda rows: _cast_rewrite_scenes("order", {}, rows),
                         max_present=project_manager.CAST_MAX_PRESENT,  # t279: 10 个人物 + 1 个讲员
                         on_merge=_cast_merge_scenes,  # t280: 人物合并
@@ -5107,6 +5171,23 @@ class SceneEditorImpl:
                         if not ready and tries < 40:
                             dlg.after(250, lambda: _sync_cast_when_ready(tries + 1))
                             return
+                        from gui.dl.story_actor_panel import apply_cast_order_to_scenes
+
+                        panel_now = scene_ui.get("actor_panel")
+                        cast_now = panel_now.get_text() if panel_now is not None else str(video_detail.get("story_actors") or "")
+                        scenes_now = _story_scene_list(video_detail, scene_ui)
+                        ordered = apply_cast_order_to_scenes(scenes_now, cast_now)
+                        if ordered:
+                            video_detail["scene_content"] = scenes_now
+                            try:
+                                box_now = scene_ui.get("tx")
+                                if box_now is not None:
+                                    box_now.delete("1.0", tk.END)
+                                    box_now.insert("1.0", json.dumps(scenes_now, ensure_ascii=False, indent=2))
+                            except tk.TclError:
+                                pass
+                            self._persist_video_detail_story(video_detail, parent=dlg)
+                            print(f"演员栏：打开时按人物栏顺序重排了 {ordered} 场")
                         _sync_cast_from_scenes()
 
                     dlg.after(300, _sync_cast_when_ready)  # 打开时：按场景里的人重排演员栏

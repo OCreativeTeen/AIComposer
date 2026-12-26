@@ -500,16 +500,22 @@ def open_slide_prompt_dialog(
     if initial_source == "material" and material_ok:
         material_var.set(True)
         on_material_toggle()
-    elif initial_source == "scenes" and has_scenes:
-        pass
-    elif initial_source != "analysis" and story_mode and has_scenes:
-        pass  # 没记过来源（或记的来源现在不可用）：有场景就优先用场景
+    elif story_mode and has_scenes:
+        pass  # 没选 PDF：默认用 scene_content
     elif analysis_ok:
         analysis_var.set(True)
         on_analysis_toggle()
+    elif story_mode and material_ok and not has_scenes:
+        # 没有分析报告、也没有场景时，有 PDF 就直接用这份材料。
+        material_var.set(True)
+        on_material_toggle()
     elif story_mode and not has_scenes:
         for v in scene_vars:
             v.set(False)
+    if story_mode and has_scenes and not analysis_var.get() and not material_var.get():
+        if not any(bool(v.get()) for v in scene_vars):
+            visual_var.set(True)
+            speaking_var.set(True)
     analysis_var.trace_add("write", on_analysis_toggle)
     material_var.trace_add("write", on_material_toggle)
     for v in scene_vars:

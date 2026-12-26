@@ -16,11 +16,11 @@ class KeepGeneratedTakeTest(unittest.TestCase):
 
     def test_finish_hop_keeps_the_generated_take(self):
         again = mock.Mock(return_value="second.mp4")
-        with mock.patch("utility.hop_arrive.hold_hop_end", side_effect=lambda path: path) as hold:
+        with mock.patch("utility.hop_arrive.hold_hop_end") as hold:
             out = finish_hop_video("first.mp4", ["a.png", "b.png"], again)
         self.assertEqual(out, "first.mp4")
         again.assert_not_called()
-        hold.assert_called_once_with("first.mp4")
+        hold.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -302,9 +302,11 @@ def _remove_pid_from_topic_category_lists(channel_path: str, pid: str) -> None:
 
 _STORY_COPY_PROJECT_KEYS = (
     "project_profile",
+    "projects",
     "project_id",
     "project_pid",
     "pid",
+    "project_path",
     "video_title",
     "gen_video_stem",
     "cloned_from_id",
@@ -333,7 +335,7 @@ def _fresh_story_row_id(existing: set) -> str:
 
 
 def _copy_story_list_row(src: dict, new_id: str) -> dict:
-    """复制故事材料。新 ``id``；去掉项目信息。幻灯片 PDF 仍指向原来的文件。"""
+    """复制故事材料。新 ``id``，自己的 ``story_id``；去掉项目。幻灯片 PDF 仍指向原来的文件。"""
     row = copy.deepcopy(src)
     from utility.program_media import coerce_program_media_list
 
@@ -341,6 +343,8 @@ def _copy_story_list_row(src: dict, new_id: str) -> dict:
     for key in _STORY_COPY_PROJECT_KEYS:
         row.pop(key, None)
     row["id"] = new_id
+    # 新故事自己一份身份。沿用原来的 story_id 会把原故事的项目再找回来。
+    row["story_id"] = new_id
     row["view_count"] = 0
     slides = coerce_program_media_list(src.get(GEN_VIDEO_SLIDE_KEY))
     if slides:

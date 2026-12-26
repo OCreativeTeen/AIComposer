@@ -253,6 +253,16 @@ class MagicWorkflow(EpisodeOpsMixin):
             if isinstance(back_image_last, str) and back_image_last.strip() and os.path.exists(back_image_last.strip()):
                 valid_media_files.append(back_image_last.strip())
 
+            fwd_raw = scene.get("fwd") or ""
+            if isinstance(fwd_raw, str) and fwd_raw.strip() and os.path.exists(fwd_raw.strip()):
+                valid_media_files.append(fwd_raw.strip())
+            fwd_audio = scene.get("fwd_audio") or ""
+            if isinstance(fwd_audio, str) and fwd_audio.strip() and os.path.exists(fwd_audio.strip()):
+                valid_media_files.append(fwd_audio.strip())
+            fwd_image_last = scene.get("fwd_image_last") or ""
+            if isinstance(fwd_image_last, str) and fwd_image_last.strip() and os.path.exists(fwd_image_last.strip()):
+                valid_media_files.append(fwd_image_last.strip())
+
             speaker_audio = get_file_path(scene, "speaker_audio")
             if speaker_audio:
                 valid_media_files.append(speaker_audio)
@@ -495,6 +505,88 @@ class MagicWorkflow(EpisodeOpsMixin):
     def clear_merge_backup(self) -> None:
         shutil.rmtree(self._merge_backup_dir(), ignore_errors=True)
 
+    def _merge_redo_dir(self) -> str:
+        return os.path.join(config.get_project_path(self.pid), "merge_redo")
+
+    def clear_merge_redo(self) -> None:
+        shutil.rmtree(self._merge_redo_dir(), ignore_errors=True)
+
+    def save_merge_redo(self, kept_scene) -> None:
+        """拆开合并之前，记下合并后的这一场，之后可以重做回这一场。"""
+        record = self.merge_backup_info()
+        if not record or kept_scene.get("id") != record.get("kept_id"):
+            return
+        folder = self._merge_redo_dir()
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder, exist_ok=True)
+        snap = copy.deepcopy(kept_scene)
+        for field in ("clip", "clip_audio", "clip_image_last"):
+            src = get_file_path(kept_scene, field)
+            if src and os.path.isfile(src):
+                dst = os.path.join(folder, f"merged_{field}{os.path.splitext(src)[1] or '.bin'}")
+                shutil.copy2(src, dst)
+                snap[field] = dst
+            else:
+                snap.pop(field, None)
+        payload = {
+            "kept_id": record.get("kept_id"),
+            "removed_id": record.get("removed_id"),
+            "first_index": record.get("first_index"),
+            "scene": snap,
+        }
+        with open(os.path.join(folder, "merge_redo.json"), "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+
+    def merge_redo_info(self) -> dict | None:
+        path = os.path.join(self._merge_redo_dir(), "merge_redo.json")
+        if not os.path.isfile(path):
+            return None
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                record = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(record, dict) or not isinstance(record.get("scene"), dict):
+            return None
+        return record
+
+    def restore_merge_redo(self) -> int | None:
+        """把刚才拆开的两场换回合并后的那一场。成功返回这一场的位置。"""
+        record = self.merge_redo_info()
+        if not record:
+            return None
+        kept_id = record.get("kept_id")
+        removed_id = record.get("removed_id")
+        kept = removed = None
+        kept_index = removed_index = None
+        for i, scene in enumerate(self.scenes or []):
+            if not isinstance(scene, dict):
+                continue
+            if scene.get("id") == kept_id:
+                kept, kept_index = scene, i
+            elif scene.get("id") == removed_id:
+                removed, removed_index = scene, i
+        if kept is None or removed is None or abs(kept_index - removed_index) != 1:
+            return None
+        first_index = min(kept_index, removed_index)
+        first = self.scenes[first_index]
+        second = self.scenes[first_index + 1]
+        try:
+            self.save_merge_backup(kept, removed, kept_index < removed_index, first_index)
+        except Exception as exc:  # noqa: BLE001
+            print(f"⚠️ 重做合并前的备份没有做成，这次重做之后不能再拆开：{exc}")
+        snap = copy.deepcopy(record["scene"])
+        merged = copy.deepcopy(snap)
+        for field in ("clip", "clip_audio", "clip_image_last"):
+            src = snap.get(field)
+            merged.pop(field, None)
+            if src and os.path.isfile(src):
+                refresh_scene_media(merged, field, os.path.splitext(src)[1] or ".mp4", src, True)
+        self.scenes = self.scenes[:first_index] + [merged] + self.scenes[first_index + 2:]
+        self.clear_merge_redo()
+        self.save_scenes_to_json()
+        return first_index
+
     def restore_merge_backup(self, kept_scene) -> int | None:
         """把合并后的这一场换回合并前的两场。成功返回前一场的位置，否则返回 None。"""
         record = self.merge_backup_info()
@@ -539,8 +631,10 @@ class MagicWorkflow(EpisodeOpsMixin):
         except Exception as exc:  # noqa: BLE001 备份失败不挡住合并，只是以后恢复不了
             print(f"⚠️ 合并前的备份没有做成，这次合并之后不能恢复：{exc}")
         # 合并以后，保留下来这一场之前的单场备份作废，⏱ 只认合并前的备份。
-        for key in ("back", "back_audio", "back_image_last", "back_with"):
+        for key in ("back", "back_audio", "back_image_last", "back_with",
+                    "fwd", "fwd_audio", "fwd_image_last", "fwd_with"):
             from_scene.pop(key, None)
+        self.clear_merge_redo()
 
         speaking = from_scene.get("speak_action", "")
         caption = from_scene.get("caption", "")
@@ -3160,9 +3254,11 @@ class MagicWorkflow(EpisodeOpsMixin):
             if full_story_audio:
                 video_temp = self.ffmpeg_processor.add_audio_to_video(video_temp, full_story_audio)
 
-        final_video_path = config.publish_final_video_path(self.pid)
-        os.replace(video_temp, final_video_path)
+        # 原画质拷到 _final_original。日常用的 _final 再压到大约五分之一。临时成片随后删掉。
+        nvenc = bool(self.ffmpeg_processor._check_nvenc_availability())
+        from utility.final_publish import publish_original_and_small
 
+        original_path, final_video_path = publish_original_and_small(video_temp, self.pid, nvenc=nvenc)
         config.clear_temp_files()
 
         # prepare final srt file
@@ -3171,7 +3267,8 @@ class MagicWorkflow(EpisodeOpsMixin):
  
         # add subtitle to the final video
         # self.ffmpeg_processor.add_subtitle(final_video_path, mp4_path, final_srt_path)
-        print(f"✅ Final video with audio created: {final_video_path}")
+        print(f"✅ 原画质成片已拷到: {original_path}")
+        print(f"✅ 日常成片已压小: {final_video_path}")
 
 
 
