@@ -1155,7 +1155,22 @@ class MagicWorkflow(EpisodeOpsMixin):
         self._apply_top_pdf_pages_to_scenes()
         # t409u: 场景上记了 ref_images（PDF / 视频配的图）→ 第一张作这一场的图；音频来源接着用它合成 clip
         self._apply_ref_images_to_scenes(kind)
-        if kind in (project_manager.SCENE_SOURCE_AUDIO, project_manager.SCENE_SOURCE_VIDEO):
+        scenes_now = [s for s in self.scenes if isinstance(s, dict)]
+        chosen = self._project_scene_media_path()
+        if chosen:
+            from utility.scene_media_match import media_kind, scenes_have_complete_times
+
+            chosen_kind = media_kind(chosen)
+            if chosen_kind:
+                self._scene_source_kind = chosen_kind
+                self._scene_source_path = chosen
+            cfg = project_manager.PROJECT_CONFIG if isinstance(project_manager.PROJECT_CONFIG, dict) else {}
+            need_split = bool(cfg.get("scene_media_equal_split")) or not scenes_have_complete_times(scenes_now)
+            if scenes_now and need_split:
+                self._assign_equal_scene_times_from_media(scenes_now)
+            self._apply_item_media_as_shared_zero()
+            self._apply_item_media_as_scene_clips()
+        elif kind in (project_manager.SCENE_SOURCE_AUDIO, project_manager.SCENE_SOURCE_VIDEO):
             self._apply_item_media_as_shared_zero()
             self._apply_item_media_as_scene_clips()
         self._copy_item_transcript_to_project()
@@ -1196,11 +1211,25 @@ class MagicWorkflow(EpisodeOpsMixin):
             path = ""
         return kind, path
 
+    def _project_scene_media_path(self) -> str:
+        """新建项目时对上或用户选中的那份音频/视频。没有就返回空字符串。"""
+        cfg = project_manager.PROJECT_CONFIG
+        if not isinstance(cfg, dict):
+            return ""
+        path = str(cfg.get("scene_media_path") or "").strip()
+        if path and os.path.isfile(path):
+            return os.path.abspath(path)
+        return ""
+
     def _row_media_path(self) -> str:
         """这条列表行上写着的媒体文件。没有文件时返回空字符串。
 
+        新建项目记下了要用的音频或视频时，用那一份。
         场景来源是音频或视频时，用生成场景时记下的那份文件。
         """
+        chosen = self._project_scene_media_path()
+        if chosen:
+            return chosen
         kind = getattr(self, "_scene_source_kind", "")
         path = getattr(self, "_scene_source_path", "") or ""
         if kind in (project_manager.SCENE_SOURCE_AUDIO, project_manager.SCENE_SOURCE_VIDEO) and path and os.path.isfile(path):
@@ -1402,6 +1431,42 @@ class MagicWorkflow(EpisodeOpsMixin):
             return round(float(value), 2)
         except (TypeError, ValueError):
             return None
+
+    def _scenes_have_no_media_times(self, scenes) -> bool:
+        """每一场都没有 start、也没有 end。"""
+        for scene in scenes or []:
+            if not isinstance(scene, dict):
+                continue
+            if self._scene_time_seconds(scene.get("start")) is not None:
+                return False
+            if self._scene_time_seconds(scene.get("end")) is not None:
+                return False
+        return True
+
+    def _assign_equal_scene_times_from_media(self, scenes) -> bool:
+        """场景没有时间时，按媒体时长和场数等分，写入 start / end。"""
+        media = self._original_media_path()
+        if not media or not scenes:
+            return False
+        duration = float(
+            self.ffmpeg_processor.get_duration(media)
+            or self.ffmpeg_audio_processor.get_duration(media)
+            or 0.0
+        )
+        if duration <= 0.05:
+            print("CLIP: media has no duration, skip equal scene times")
+            return False
+        count = len(scenes)
+        last_end = round(duration, 2)
+        for index, scene in enumerate(scenes):
+            start = round(index * duration / count, 2)
+            end = last_end if index == count - 1 else round((index + 1) * duration / count, 2)
+            if end <= start:
+                end = round(min(duration, start + 0.01), 2)
+            scene["start"] = start
+            scene["end"] = end
+        print(f"CLIP: equal split {count} scenes across {last_end:.2f}s")
+        return True
 
     def _apply_item_media_as_scene_clips(self) -> None:
         """场景上有 start 时，按原媒体的起止把每一场切成自己的 clip。

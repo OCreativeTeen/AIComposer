@@ -1279,6 +1279,8 @@ PROJECT_PROFILE_STORAGE_KEYS = frozenset({
     "final_video_speed",
     "source_media",
     "source_transcript",
+    "scene_media_path",
+    "scene_media_equal_split",
     "slide_prompt",
     "picture_prompt",
     "video_prompt",

@@ -1318,6 +1318,31 @@ class ChannelVideosDialogImpl:
                         show_auto_close_popup(parent, "整理场景", _msg, duration_ms=2600)
                 except Exception as exc:  # noqa: BLE001
                     print(f"⚠️ 整理场景没有做，用原来的场景：{exc}")
+                from utility.scene_media_match import choose_media_for_scenes, story_media_files
+                from gui.dl.scene_media_pick_dialog import ask_scene_media
+                from gui.dl.scene_prep_runner import scene_list_of as _scene_list_for_media
+
+                media_files = story_media_files(vd)
+                media_choice = None
+                media_equal_split = False
+                if media_files:
+                    scenes_for_media = _scene_list_for_media(scene_content)
+                    media_choice = choose_media_for_scenes(scenes_for_media, media_files)
+                    if media_choice:
+                        print(
+                            f"场景媒体：最后一场结束时间和 {media_choice['name']} "
+                            f"的长度一致（{media_choice['duration']:.2f} 秒）"
+                        )
+                    else:
+                        media_choice = ask_scene_media(
+                            parent,
+                            media_files,
+                            "场景里没有完整的 start / end，或者最后一场的结束时间和现有音频、视频的长度对不上。\n"
+                            "请选一份。新建项目时会按场景数目等分；音频会配上默认画面，做成每一场的视频。",
+                        )
+                        if not media_choice:
+                            return
+                        media_equal_split = True
                 # t235u: 没显式传入时优先用这一条 / profile 上的全场内容，避免落回全局 LAST_*
                 if narrator is None or visual_style is None or dialogue_mode is None:
                     _lv, _lt, _ln = _project_look_from_row(vd)
@@ -1356,6 +1381,9 @@ class ChannelVideosDialogImpl:
                 )
                 if result == "new" and selected_config and (vd.get(project_manager.PENDING_PROJECT_TITLE_KEY) or "").strip():
                     vd.pop(project_manager.PENDING_PROJECT_TITLE_KEY, None)
+                if result == "new" and selected_config and media_choice:
+                    selected_config["scene_media_path"] = media_choice["path"]
+                    selected_config["scene_media_equal_split"] = bool(media_equal_split)
                 if result == "new" and selected_config:
                     _after_new_project_created(
                         selected_config,
