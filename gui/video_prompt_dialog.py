@@ -666,7 +666,7 @@ def open_video_prompt_dialog(
                 # 单场的每一段进一张表。连得上的机器一起领，谁先做完谁领下一段。
                 # 段都齐了才按表的顺序拼，再导入。tela 只查 tela，不再误查 ComfyUI。
                 from utility import minimax_dual as _mmd_link
-                from utility.story_link import LinkTable, link_parts, start_link_workers
+                from utility.story_link import LinkTable, link_parts, run_story_link, start_link_workers
 
                 _bk = str(extra.get("video_backend") or "")
                 _keys = _mmd_link.dual_servers(_bk)
@@ -688,11 +688,20 @@ def open_video_prompt_dialog(
                 def _gen(p, imgs, ex, server, status) -> str:
                     return episode["generate"](p, imgs, ex, server, status)
 
-                _crew = start_link_workers(_table, _up, _gen, _on_scene, st)
-                _table.add_scene(0, "这一场", scene, link_parts(prompt, images, extra))
-                st(_table.text())
-                _table.close()
-                _crew.join()
+                if extra.get("talk_continue"):
+                    def _gen_one(p, imgs, ex, status) -> str:
+                        return episode["generate"](p, imgs, ex, _up[0], status)
+
+                    path = run_story_link(prompt, images, extra, _gen_one, st)
+                    _box["path"] = path
+                    _box["error"] = ""
+                    _ev.set()
+                else:
+                    _crew = start_link_workers(_table, _up, _gen, _on_scene, st)
+                    _table.add_scene(0, "这一场", scene, link_parts(prompt, images, extra))
+                    st(_table.text())
+                    _table.close()
+                    _crew.join()
                 if not _ev.wait(5):
                     raise RuntimeError("这一场没有交回结果")
                 if _box.get("error") or not _box.get("path"):
@@ -901,6 +910,9 @@ def open_video_prompt_dialog(
                     _new = _hd_link.ensure_slot_hd(_sc0, _item["slot"])
                     if _new and _os_link.path.isfile(_new):
                         _item["path"] = _new
+                _saved_last = str(_sc0.get("clip_image_last") or "")
+                if _link_chain and not (_saved_last and _os_link.path.isfile(_saved_last)):
+                    _link_chain[-1]["path"] = _link_chain[0]["path"]
             _cap_link = _sdp_link.TELA_MAX_SECONDS if _is_tela else _sdp_link.MINIMAX_MAX_SECONDS
             if str(_dur) in ("5s", "10s", "15s"):
                 _cap_link = _sdp_link.minimax_named_seconds(_dur, tela=_is_tela)
@@ -922,7 +934,7 @@ def open_video_prompt_dialog(
                 )
             )
         elif (_kind == "talk" or _kind in config_prompt.VIDEO_BG_KINDS) and _cfg_mm.is_minimax(backend) and _clip_audio_seconds > 0:
-            from utility.story_link import existing_link_images, picture_frames_error, plan_link
+            from utility.story_link import existing_link_images, picture_frames_error, plan_link, plan_talk
             from utility import image_hd as _hd_pic
             from utility import sd_image_processor as _sdp_pic
 
@@ -943,26 +955,38 @@ def open_video_prompt_dialog(
                 _new = _hd_pic.ensure_slot_hd(_sc_pic, _item["slot"])
                 if _new and _os_pic.path.isfile(_new):
                     _item["path"] = _new
+            _saved_last_pic = str(_sc_pic.get("clip_image_last") or "")
+            if _pic_chain and not (_saved_last_pic and _os_pic.path.isfile(_saved_last_pic)):
+                _pic_chain[-1]["path"] = _pic_chain[0]["path"]
             _cap_pic = _sdp_pic.TELA_MAX_SECONDS if _is_tela else _sdp_pic.MINIMAX_MAX_SECONDS
             _names_pic = "、".join(item["label"] for item in _pic_chain) or "首帧"
             if len(_pic_chain) >= 2:
-                _link_plan = plan_link(_clip_audio_seconds, len(_pic_chain), _cap_pic)
+                if _kind == "talk":
+                    _link_plan = plan_talk(_clip_audio_seconds, len(_pic_chain), _cap_pic)
+                else:
+                    _link_plan = plan_link(_clip_audio_seconds, len(_pic_chain), _cap_pic)
                 _dur = f"{_link_plan['gen_seconds']:.10g}s"
-                _hop_speed_up = _kind == "talk" and bool(_link_plan["capped"])
+                _hop_speed_up = False
                 _no_audio_split = True
-                if int(_link_plan["hops"]) >= 2:
+                if int(_link_plan["hops"]) >= 2 or _link_plan.get("talk_continue"):
                     _picture_hops = True
                     _link_chain = _pic_chain
-                print(
-                    f"{'配说话唱歌' if _kind == 'talk' else '配背景'}：{_names_pic}，"
-                    f"共 {len(_pic_chain)} 张图，{_link_plan['hops']} 段，"
-                    f"音频等分 {_link_plan['share_seconds']:.2f} 秒，每段生成 {_link_plan['gen_seconds']:.2f} 秒"
-                    + (
-                        "。这一段超过最长，配说话唱歌先加快，回来再放慢。"
-                        if _hop_speed_up else
-                        ("。这一段超过最长，按最长生成，回来再缩回这一段的音频。" if _link_plan["capped"] else "")
+                if _link_plan.get("talk_continue"):
+                    print(
+                        f"配说话唱歌：{_names_pic}，共 {len(_pic_chain)} 张图，"
+                        f"音频 {_link_plan['audio_seconds']:.2f} 秒，按最长 {_cap_pic:.2f} 秒切段。"
+                        f"先按图生成 {_link_plan['hops']} 段，再续生 {len(_link_plan.get('continue_spans') or [])} 段。"
                     )
-                )
+                else:
+                    print(
+                        f"{'配说话唱歌' if _kind == 'talk' else '配背景'}：{_names_pic}，"
+                        f"共 {len(_pic_chain)} 张图，{_link_plan['hops']} 段，"
+                        f"音频等分 {_link_plan['share_seconds']:.2f} 秒，每段生成 {_link_plan['gen_seconds']:.2f} 秒"
+                        + (
+                            "。这一段超过最长，按最长生成，回来再缩回这一段的音频。"
+                            if _link_plan["capped"] else ""
+                        )
+                    )
             elif _clip_audio_seconds > _cap_pic + 0.05:
                 _dur = f"{_cap_pic:.10g}s"
                 _no_audio_split = True
@@ -1291,11 +1315,15 @@ def open_video_prompt_dialog(
         # 尾帧不手选。预览里有本场 Clip Last 就用它。
         _last_token = "current:clip_image_last" if _frame_path("current:clip_image_last") else "none"
         _last_path = _frame_path(_last_token)
+        if not _last_path and _frame_path("current:clip_image"):
+            _last_token = "current:clip_image"
+            _last_path = _frame_path(_last_token)
+            print("生场视频：没有尾帧，尾帧用首帧，首帧和尾帧相同。")
         frames = "two" if _last_path else ("one" if performance else "one")
         if (_kind == "story_link" or _picture_hops) and len(_link_chain) >= 2:
             frames = "two"  # 每一段都是从这一张走到下一张
-        elif _kind == "story_chain" and _frame_path("current:clip_image") and _frame_path("current:clip_image_last"):
-            frames = "two"  # 分节后每一场自己的首帧和尾帧，不看对话框里的尾帧选项
+        elif _kind == "story_chain" and _frame_path("current:clip_image"):
+            frames = "two"  # 分节后每一场自己的首帧和尾帧；没有尾帧就用首帧
         target_style = ", ".join(filter(None, (style, config_prompt.scene_style_short(_look.get("scene_style")))))
         _ev = config_prompt.normalize_video_evolve(selected(evolve_var))
         try:
@@ -1383,7 +1411,7 @@ def open_video_prompt_dialog(
                 end = _link_chain[1]["path"]
             elif _kind == "story_chain":
                 _hop_a = _frame_path("current:clip_image")
-                _hop_b = _frame_path("current:clip_image_last")
+                _hop_b = _frame_path("current:clip_image_last") or _hop_a
                 if _hop_a and _hop_b:
                     start, end = _hop_a, _hop_b
                     frames = "two"
@@ -1698,6 +1726,15 @@ def open_video_prompt_dialog(
             if _picture_hops:
                 extra["picture_hops"] = True
                 extra["hop_speed_up"] = bool(_hop_speed_up)
+                extra["no_audio_split"] = True
+            if _link_plan and _link_plan.get("talk_continue"):
+                extra["talk_continue"] = True
+                extra["talk_hop_spans"] = list(_link_plan.get("hop_spans") or [])
+                extra["talk_continue_spans"] = list(_link_plan.get("continue_spans") or [])
+                extra["talk_total_hops"] = int(_link_plan.get("hops") or 0) + len(extra["talk_continue_spans"])
+                extra["last_frame_enhance"] = selected(enhance_var)
+                extra["visual_style"] = style
+                extra["picture_hops"] = True
                 extra["no_audio_split"] = True
             if _link_stories and len(_link_stories) == int(_link_plan["hops"]):
                 extra["story_link_stories"] = list(_link_stories)
@@ -2032,7 +2069,7 @@ def open_video_prompt_dialog(
     ):
         _seen.append(_label + ("有" if _frame_path("current:" + _slot) else "无"))
     ttk.Label(
-        actions, text="预览里的图\n" + " · ".join(_seen) + "\n有 Clip Last 就用它当尾帧。",
+        actions, text="预览里的图\n" + " · ".join(_seen) + "\n有 Clip Last 就用它当尾帧。没有尾帧时，尾帧用首帧。",
         justify=tk.LEFT,
     ).pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
 
@@ -3739,10 +3776,10 @@ def open_video_prompt_dialog(
         "说话动作、故事表演选死 15 秒、10 秒或 5 秒，没有自动。"
         "配说话唱歌只用自动。配背景在这一场有音频时也跟音频。没有音频时，配背景选死 15 秒、10 秒或 5 秒。"
         "配说话唱歌时嘴巴跟着说话或唱歌的人声。配背景时嘴巴不动，没有对口型，只有动作。音乐也是背景声音。"
-        "图不手选。程序看预览：Clip 一定有，再看 Frame 1、Frame 2、Clip Last。有 Clip Last 就用它。"
-        "配说话唱歌、配背景、故事表演分成几段只看有几张图。首帧和尾帧是一段。有 Frame 1 就是两段。再有 Frame 2 就是三段。有 Frame 2 却没有 Frame 1，就把 Frame 2 当作 Frame 1。有中间图却没有 Clip Last，不生成。"
-        "音频按段数等分。一段最长 tela 15.08 秒、ComfyUI 11.54 秒。等分后仍超过最长，就按最长生成，回来再把每一段缩回这一段原来的音频。几段接起来，长度跟原来的音频一样。"
-        "配说话唱歌的一段超过最长时，先把这一段的声音加快，回来再放慢，好对上口型。"
+        "图不手选。程序看预览：Clip 一定有，再看 Frame 1、Frame 2、Clip Last。有 Clip Last 就用它。没有尾帧时，尾帧用首帧，首帧和尾帧相同。"
+        "配背景、故事表演分成几段只看有几张图，音频按段数等分，不往后续生。首帧和尾帧是一段。有 Frame 1 就是两段。再有 Frame 2 就是三段。有 Frame 2 却没有 Frame 1，就把 Frame 2 当作 Frame 1。"
+        "配说话唱歌按音频长度切段。一段最长 tela 15.08 秒、ComfyUI 11.54 秒。图能盖住这段音频时，按图分段。图盖不住时，先按图生成，再取出上一段尾帧，用 SeedVR2 增强后当作下一段的首帧继续生成，直到盖住音频。"
+        "配背景一段最长 tela 15.08 秒、ComfyUI 11.54 秒。等分后仍超过最长，就按最长生成，回来再把每一段缩回这一段原来的音频。几段接起来，长度跟原来的音频一样。"
         "故事表演每一段演对应的那一节。生成时画面只在这一段的两张图之间慢慢变，最后落在尾帧，不切到别的镜头。"
         "有一节没生成成功就不导入，拆开的几场退回原来那一场，原来的视频和音频都还原。"
         "一次不拆场。连接也不拆场，拼好后丢掉生成的声音，再灌回原来的声音。"

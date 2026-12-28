@@ -7,7 +7,7 @@ from unittest import mock
 
 import config_prompt
 from utility.story_link import (
-    existing_link_images, hop_stories, plan_link, run_story_link, segment_prompt, story_frames_error,
+    existing_link_images, hop_stories, plan_link, plan_talk, run_story_link, segment_prompt, story_frames_error,
 )
 
 
@@ -124,7 +124,11 @@ class ExistingImagesTest(unittest.TestCase):
                 [item["label"] for item in existing_link_images(gap)],
                 ["首帧", "Frame 1", "尾帧"],
             )
-            self.assertIn("缺了尾帧", story_frames_error({"clip_image": start}).replace(" ", ""))
+            self.assertEqual(story_frames_error({"clip_image": start}), "")
+            self.assertEqual(
+                [item["path"] for item in existing_link_images({"clip_image": start})],
+                [start, start],
+            )
             three = {
                 "story": "1. 甲。\n2. 乙。\n3. 丙。",
                 "clip_image": start,
@@ -486,6 +490,90 @@ class ParallelChainTest(unittest.TestCase):
         self.assertIn("这一场失败", done[0][2])
         self.assertEqual(done[1][1], "video-good")
         self.assertEqual(done[1][2], "")
+
+
+class PlanTalkTest(unittest.TestCase):
+    def test_pictures_that_cover_the_audio_still_split_evenly(self):
+        plan = plan_talk(30, 3, 15.08)
+        self.assertEqual(plan["hops"], 2)
+        self.assertAlmostEqual(plan["share_seconds"], 15)
+        self.assertFalse(plan["talk_continue"])
+        self.assertEqual(plan["continue_spans"], [])
+
+    def test_one_picture_hop_longer_than_the_cap_continues(self):
+        plan = plan_talk(40, 2, 15.08)
+        self.assertEqual(plan["hops"], 1)
+        self.assertTrue(plan["talk_continue"])
+        self.assertEqual(len(plan["hop_spans"]), 1)
+        self.assertAlmostEqual(plan["hop_spans"][0][1], 15.08)
+        self.assertEqual(len(plan["continue_spans"]), 2)
+        self.assertAlmostEqual(plan["continue_spans"][0][0], 15.08)
+        self.assertAlmostEqual(plan["continue_spans"][-1][1], 40)
+
+    def test_three_hops_cover_forty_seconds_without_continuing(self):
+        plan = plan_talk(40, 4, 15.08)
+        self.assertEqual(plan["hops"], 3)
+        self.assertFalse(plan["talk_continue"])
+        self.assertAlmostEqual(plan["share_seconds"], 40 / 3)
+
+
+class TalkContinueTest(unittest.TestCase):
+    def test_continue_uses_the_enhanced_last_frame_as_the_only_first_frame(self):
+        calls = []
+
+        def generate(prompt, images, extra, status):
+            calls.append((prompt, list(images), dict(extra)))
+            return f"hop{len(calls)}.mp4"
+
+        def fake_last(src, out_png):
+            with open(out_png, "wb") as fh:
+                fh.write(b"png")
+            return out_png
+
+        def fake_enhance(frame_path, *, mode="seedvr2", style="", status=None, account=""):
+            out = frame_path + ".hd.png"
+            with open(out, "wb") as fh:
+                fh.write(b"hd")
+            return out, True, "SeedVR2"
+
+        def fake_fit(src, start, end, gen, speed_up, hop_dir, tag):
+            path = os.path.join(hop_dir, tag + ".wav")
+            with open(path, "wb") as fh:
+                fh.write(b"h")
+            return path, 1.0
+
+        with tempfile.TemporaryDirectory() as folder:
+            audio = os.path.join(folder, "scene.wav")
+            with open(audio, "wb") as fh:
+                fh.write(b"a")
+            extra = {
+                "story_link_chain": ["a.png", "a.png"],
+                "story_link_labels": ["首帧", "尾帧"],
+                "story_link_gen_seconds": 15.08,
+                "story_link_audio_seconds": 20,
+                "picture_hops": True,
+                "audio_mode": "talk",
+                "scene_audio": audio,
+                "hop_audio_dir": folder,
+                "talk_hop_spans": [(0.0, 15.08)],
+                "talk_continue_spans": [(15.08, 20.0)],
+                "talk_total_hops": 2,
+                "last_frame_enhance": "seedvr2",
+            }
+            with mock.patch("utility.video_segments.video_file_usable", return_value=""), \
+                    mock.patch("utility.story_link.join_silent", return_value="joined.mp4"), \
+                    mock.patch("utility.story_link.fit_hop_audio", side_effect=fake_fit), \
+                    mock.patch("utility.minimax_segments.last_frame", side_effect=fake_last), \
+                    mock.patch("utility.video_segments.enhance_segment_last_frame", side_effect=fake_enhance):
+                out = run_story_link("talk prompt", ["a.png", "a.png"], extra, generate)
+        self.assertEqual(out, "joined.mp4")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][2]["frames"], "two")
+        self.assertEqual(calls[1][2]["frames"], "one")
+        self.assertEqual(len(calls[1][1]), 1)
+        self.assertTrue(calls[1][1][0].endswith(".hd.png"))
+        self.assertIn("There is no closing still", calls[1][0])
+        self.assertIn("Mouths follow the given voice", calls[1][0])
 
 
 if __name__ == "__main__":

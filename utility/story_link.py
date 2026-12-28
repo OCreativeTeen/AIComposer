@@ -36,28 +36,7 @@ _NEED_SLOTS = {
 def story_frames_error(scene) -> str:
     """生视频按已有的图分节：首帧和尾帧是一节，有 Frame 1 是两节，再有 Frame 2 是三节。
 
-    有 Frame 2、没有 Frame 1 时，Frame 2 当作 Frame 1。缺了首帧或尾帧就返回原因，调用方不生成。
-    """
-    if not isinstance(scene, dict):
-        return "没有这一场，没法生视频。"
-    labels = dict(LINK_SLOTS)
-    have = []
-    for slot, _label in LINK_SLOTS:
-        path = str(scene.get(slot) or "")
-        if path and os.path.isfile(path):
-            have.append(slot)
-    if "clip_image" not in have or "clip_image_last" not in have:
-        missing = [labels[slot] for slot in ("clip_image", "clip_image_last") if slot not in have]
-        return "缺了" + "、".join(missing) + "。没有首帧和尾帧，不生成。"
-    if len(have) < 2:
-        return "首帧和尾帧不齐，不生成。"
-    return ""
-
-
-def picture_frames_error(scene) -> str:
-    """生视频自己看预览里的图。首帧要有。有 Frame 2 却没有 Frame 1 时，Frame 2 当作 Frame 1。
-
-    只有首帧、没有尾帧，也可以生成。有中间图却没有尾帧，返回原因。
+    有 Frame 2、没有 Frame 1 时，Frame 2 当作 Frame 1。缺了首帧就返回原因，调用方不生成。没有尾帧时，尾帧用首帧。
     """
     if not isinstance(scene, dict):
         return "没有这一场，没法生视频。"
@@ -68,9 +47,24 @@ def picture_frames_error(scene) -> str:
         if path and os.path.isfile(path):
             have.append(slot)
     if "clip_image" not in have:
+        return "缺了首帧。没有首帧，不生成。"
+    return ""
+
+
+def picture_frames_error(scene) -> str:
+    """生视频自己看预览里的图。首帧要有。有 Frame 2 却没有 Frame 1 时，Frame 2 当作 Frame 1。
+
+    只有首帧、没有尾帧，也可以生成。没有尾帧时，尾帧就用首帧。
+    """
+    if not isinstance(scene, dict):
+        return "没有这一场，没法生视频。"
+    have = []
+    for slot, _label in LINK_SLOTS:
+        path = str(scene.get(slot) or "")
+        if path and os.path.isfile(path):
+            have.append(slot)
+    if "clip_image" not in have:
         return "缺了首帧。不生成。"
-    if ("narration_image" in have or "narration_image_last" in have) and "clip_image_last" not in have:
-        return "有中间的图，但缺了" + labels["clip_image_last"] + "。不生成。"
     return ""
 
 
@@ -93,6 +87,13 @@ def existing_link_images(scene) -> list:
             out.append({"slot": "narration_image_last", "label": "Frame 1", "path": frame2})
             continue
         if slot == "narration_image_last" and not frame1_ok:
+            continue
+        if slot == "clip_image_last" and not (path and os.path.isfile(path)):
+            first = str(scene.get("clip_image") or "")
+            if first and os.path.isfile(first):
+                out.append({"slot": "clip_image_last", "label": "尾帧", "path": first})
+            if len(out) >= MAX_LINK_HOPS + 1:
+                break
             continue
         if path and os.path.isfile(path):
             out.append({"slot": slot, "label": label, "path": path})
@@ -139,6 +140,51 @@ def hop_stories(parts, images) -> list:
         chosen = [bits[i] for i in range(ranks[0], ranks[-1]) if ranks and i < 3 and bits[i]]
         return [" ".join(chosen)] if chosen else [full]
     return []
+
+
+def audio_chunks(audio_seconds: float, cap_seconds: float) -> list:
+    """把音频按最长一段切开。最后一段可以短于最长。"""
+    cap = float(cap_seconds or 0) or 15.08
+    audio = max(0.0, float(audio_seconds or 0))
+    chunks = []
+    start = 0.0
+    while audio > 0.05 and start < audio - 0.02:
+        end = min(audio, start + cap)
+        if end <= start + 0.02:
+            break
+        chunks.append((start, end))
+        start = end
+        if len(chunks) > 40:
+            break
+    return chunks
+
+
+def plan_talk(audio_seconds: float, image_count: int, cap_seconds: float) -> dict:
+    """配说话唱歌：图能盖住音频时按图等分。盖不住时先按最长切段，再用增强尾帧续生。"""
+    hops = int(image_count) - 1
+    if hops < 1:
+        raise ValueError("配说话唱歌至少要有首帧。")
+    cap = float(cap_seconds or 0) or 15.08
+    audio = max(0.0, float(audio_seconds or 0))
+    if audio <= 0.05 or audio <= hops * cap + 0.05:
+        plan = plan_link(audio, image_count, cap)
+        plan["talk_continue"] = False
+        plan["hop_spans"] = []
+        plan["continue_spans"] = []
+        return plan
+    chunks = audio_chunks(audio, cap)
+    hop_spans = chunks[:hops]
+    continue_spans = chunks[hops:]
+    return {
+        "hops": hops,
+        "share_seconds": cap,
+        "gen_seconds": cap,
+        "audio_seconds": audio,
+        "capped": True,
+        "talk_continue": bool(continue_spans),
+        "hop_spans": hop_spans,
+        "continue_spans": continue_spans,
+    }
 
 
 def plan_link(audio_seconds: float, image_count: int, cap_seconds: float) -> dict:
@@ -410,6 +456,7 @@ def link_parts(prompt, images, extra) -> list:
     audio_src = str(extra.get("scene_audio") or "")
     audio_seconds = float(extra.get("story_link_audio_seconds") or 0)
     share = (audio_seconds / hops) if hops and audio_seconds > 0.05 else 0.0
+    hop_spans = list(extra.get("talk_hop_spans") or [])
     speed_up = bool(extra.get("hop_speed_up"))
     hop_dir = str(extra.get("hop_audio_dir") or "")
     if picture and audio_src and os.path.isfile(audio_src) and not hop_dir:
@@ -421,8 +468,11 @@ def link_parts(prompt, images, extra) -> list:
     parts = []
     for i in range(hops):
         piece = stories[i] if i < len(stories) and len(stories) == hops else ""
+        hop_gen = gen_seconds
+        if hop_spans and i < len(hop_spans):
+            hop_gen = max(0.5, float(hop_spans[i][1]) - float(hop_spans[i][0]))
         hop_extra = {
-            "duration": f"{gen_seconds:.10g}s",
+            "duration": f"{hop_gen:.10g}s",
             "frames": "two",
             "portrait_refs": len(portraits),
             "h3_workflow": extra.get("h3_workflow") or "r2v_fast8",
@@ -437,12 +487,15 @@ def link_parts(prompt, images, extra) -> list:
         }
         if picture:
             hop_prompt = picture_segment_prompt(
-                prompt, i + 1, hops, labels[i], labels[i + 1], gen_seconds, lip_sync, cut)
-            if audio_src and os.path.isfile(audio_src) and share > 0:
-                start_at = share * i
-                end_at = audio_seconds if i == hops - 1 else share * (i + 1)
+                prompt, i + 1, hops, labels[i], labels[i + 1], hop_gen, lip_sync, cut)
+            if audio_src and os.path.isfile(audio_src) and (share > 0 or hop_spans):
+                if hop_spans and i < len(hop_spans):
+                    start_at, end_at = float(hop_spans[i][0]), float(hop_spans[i][1])
+                else:
+                    start_at = share * i
+                    end_at = audio_seconds if i == hops - 1 else share * (i + 1)
                 hop_audio, hop_speed = fit_hop_audio(
-                    audio_src, start_at, end_at, gen_seconds, speed_up, hop_dir, f"hop{i + 1}")
+                    audio_src, start_at, end_at, hop_gen, speed_up, hop_dir, f"hop{i + 1}")
                 hop_extra["scene_audio"] = hop_audio
                 hop_extra["audio_mode"] = extra.get("audio_mode") or ("talk" if lip_sync else "music")
                 if extra.get("speaker_timeline"):
@@ -462,9 +515,101 @@ def link_parts(prompt, images, extra) -> list:
     return parts
 
 
+def talk_continue_prompt(base: str, index: int, hops: int, seconds: float) -> str:
+    """续生的一段：只有首帧，嘴巴跟着这一段的声音。"""
+    head = (
+        f"Segment {int(index)} of {int(hops)}. "
+        f"This shot is about {float(seconds):.2f} seconds. "
+        "Picture 1 is the opening still, taken from the last frame of the previous segment. "
+        "There is no closing still. Continue from Picture 1. "
+        "Mouths follow the given voice for the whole segment. "
+        "The face stays visible. The whole head stays inside the picture. "
+        "The camera stays locked and static. Do not push in. Do not zoom. "
+        "Do not cut to another shot. Do not switch to another scene."
+    )
+    return head + "\n\n" + (base or "").strip()
+
+
+def _continue_talk(made, images, extra, generate, status) -> list:
+    """配说话唱歌：图盖不住音频时，用上一段增强后的尾帧当首帧，接着生成。"""
+    extra = extra if isinstance(extra, dict) else {}
+    spans = list(extra.get("talk_continue_spans") or [])
+    if not spans or not made:
+        return made
+    from utility.minimax_segments import last_frame
+    from utility.video_segments import enhance_segment_last_frame, video_file_usable
+
+    portraits = []
+    for raw in list(images or [])[2:]:
+        path = str(raw or "")
+        if path and os.path.isfile(path):
+            portraits.append(path)
+    portraits = portraits[:8]
+    audio_src = str(extra.get("scene_audio") or "")
+    hop_dir = str(extra.get("hop_audio_dir") or "")
+    if audio_src and os.path.isfile(audio_src) and not hop_dir:
+        import config
+
+        hop_dir = os.path.dirname(config.get_temp_file("picture_hop", "wav"))
+    mode = extra.get("last_frame_enhance") or "seedvr2"
+    style = str(extra.get("visual_style") or "")
+    total = int(extra.get("talk_total_hops") or (len(made) + len(spans)))
+    base_prompt = str(extra.get("talk_base_prompt") or "")
+    out = list(made)
+    for offset, span in enumerate(spans):
+        index = len(made) + offset + 1
+        start_at, end_at = float(span[0]), float(span[1])
+        seconds = max(0.5, end_at - start_at)
+        msg = f"配说话唱歌续生 {index}/{total}：上一段尾帧增强后当首帧"
+        print("🎬 " + msg)
+        if callable(status):
+            try:
+                status(msg)
+            except Exception:
+                pass
+        frame_out = os.path.join(hop_dir or os.path.dirname(out[-1]), f"talk_cont_{index}_last.png")
+        os.makedirs(os.path.dirname(frame_out) or ".", exist_ok=True)
+        raw_frame = last_frame(out[-1], frame_out)
+        enhanced, _ok, note = enhance_segment_last_frame(raw_frame, mode=mode, style=style, status=status)
+        if not enhanced or not os.path.isfile(str(enhanced)):
+            enhanced = raw_frame
+        if note:
+            print(f"🎬 续生首帧：{note}")
+        hop_extra = {
+            "duration": f"{seconds:.10g}s",
+            "frames": "one",
+            "portrait_refs": len(portraits),
+            "h3_workflow": extra.get("h3_workflow") or "r2v_fast8",
+            "orientation": extra.get("orientation") or "landscape",
+            "video_size": extra.get("video_size") or "",
+            "video_backend": extra.get("video_backend") or "",
+            "speech_speed": 1.0,
+            "minimax_server": extra.get("minimax_server") or "",
+            "resolution": extra.get("resolution") or "720p",
+            "chrome_account": extra.get("chrome_account") or "",
+            "no_audio_split": True,
+            "audio_mode": "talk",
+        }
+        if audio_src and os.path.isfile(audio_src):
+            hop_audio, hop_speed = fit_hop_audio(
+                audio_src, start_at, end_at, seconds, False, hop_dir, f"talk{index}")
+            hop_extra["scene_audio"] = hop_audio
+            if extra.get("speaker_timeline"):
+                hop_extra["speaker_timeline"] = hop_timeline(
+                    extra.get("speaker_timeline"), start_at, end_at, hop_speed)
+        prompt = talk_continue_prompt(base_prompt, index, total, seconds)
+        path = generate(prompt, [enhanced, *portraits], hop_extra, status)
+        why = video_file_usable(str(path or ""))
+        if why:
+            raise RuntimeError(f"第 {index} 段{why}")
+        out.append(str(path))
+    return out
+
+
 def run_story_link(prompt, images, extra, generate, status=None) -> str:
     """一台机器按顺序做完每一段，再无声拼起来。"""
     extra = extra if isinstance(extra, dict) else {}
+    extra.setdefault("talk_base_prompt", prompt)
     audio_seconds = float(extra.get("story_link_audio_seconds") or 0)
     parts = link_parts(prompt, images, extra)
     made = []
@@ -487,6 +632,7 @@ def run_story_link(prompt, images, extra, generate, status=None) -> str:
             lambda part=part: generate(part["prompt"], part["images"], part["extra"], status),
         )
         made.append(str(path))
+    made = _continue_talk(made, images, extra, generate, status)
     joined = join_silent(made)
     if audio_seconds > 0.05:
         print(

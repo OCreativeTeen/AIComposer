@@ -53,13 +53,19 @@ class PictureFrameTest(unittest.TestCase):
             self.assertEqual([item["label"] for item in got], ["首帧", "Frame 1", "尾帧"])
             self.assertEqual(got[1]["path"], frame2)
 
-    def test_middle_frame_without_last_is_an_error(self):
+    def test_middle_frame_without_last_uses_the_first_frame_as_last(self):
+        from utility.story_link import existing_link_images
+
         with tempfile.TemporaryDirectory() as folder:
+            clip = _touch(folder, "clip.png")
             scene = {
-                "clip_image": _touch(folder, "clip.png"),
+                "clip_image": clip,
                 "narration_image": _touch(folder, "f1.png"),
             }
-            self.assertIn("尾帧", picture_frames_error(scene))
+            self.assertEqual(picture_frames_error(scene), "")
+            got = existing_link_images(scene)
+            self.assertEqual([item["label"] for item in got], ["首帧", "Frame 1", "尾帧"])
+            self.assertEqual(got[-1]["path"], clip)
 
 
 class HopAudioTest(unittest.TestCase):
@@ -169,6 +175,9 @@ class DialogContractTest(unittest.TestCase):
         self.assertNotIn("_first_box", src)
         self.assertNotIn("_last_box", src)
         self.assertIn("有 Clip Last 就用它当尾帧", src)
+        self.assertIn("没有尾帧时，尾帧用首帧", src)
+        self.assertIn("plan_talk", src)
+        self.assertIn("talk_continue", src)
         self.assertIn("说话动作只生成一节，不拆开", src)
         self.assertIn("picture_hops", src)
         self.assertIn("no_audio_split", src)
