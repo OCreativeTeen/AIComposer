@@ -56,6 +56,14 @@ def _story_analysis_text(video_detail: dict, scene_ui: dict) -> str:
     return (text or "").strip()
 
 
+def _commit_analyzed_draft(video_detail: dict, scene_ui: dict) -> str:
+    """场景生成前把分析报告草稿写回这一条。窗口里已经有字时，不能再只看磁盘上的 analyzed_content。"""
+    text = _story_analysis_text(video_detail, scene_ui)
+    if text and isinstance(video_detail, dict):
+        video_detail["analyzed_content"] = text
+    return text
+
+
 def _story_scene_list(video_detail: dict, scene_ui: dict) -> list:
     """STORY 窗的场景：先取 scene_content JSON 编辑框（含没保存的改动），解析不出再用这一条保存的 scene_content。"""
     tx = scene_ui.get("tx") if isinstance(scene_ui, dict) else None
@@ -2914,6 +2922,7 @@ class SceneEditorImpl:
                 instr = (instruction_tx.get("1.0", tk.END) or "").strip()
                 kind = _selected_material_kind()
                 override = None
+                _commit_analyzed_draft(video_detail, scene_ui)
                 if config_channel.is_step_image_label(sel) or config_channel.is_scene_summary_image_label(sel):
                     _, prompt = self._combined_prompt_text_for_label(
                         video_detail, sel, prompt_params=_scene_prompt_params()
@@ -3890,6 +3899,11 @@ class SceneEditorImpl:
                         return res["v"], span_pick["v"], split_pick["v"]
 
                     def on_smart_generate():
+                        _commit_analyzed_draft(video_detail, scene_ui)
+                        try:
+                            persist(video_detail, parent=dlg)
+                        except Exception:
+                            pass
                         label = (prompt_combo_var.get() or "").strip()
                         user_instr = (instruction_tx.get("1.0", tk.END) or "").strip()
                         _pdf_raw_instr = user_instr  # t272: 用户自己写的说明（还没加 PDF 页数 / 材料说明）
@@ -4692,15 +4706,24 @@ class SceneEditorImpl:
                             button = scene_ui.get("open_project_btn")
                             if button is None:
                                 return
-                            button.state(["!disabled"])
+                            try:
+                                if not dlg.winfo_exists() or not button.winfo_exists():
+                                    return
+                                button.state(["!disabled"])
+                            except tk.TclError:
+                                return
 
                         scene_ui["refresh_project_button"] = refresh_project_button
                         _size_ctx = getattr(dlg, "_summary_drop_ctx", None)
                         if isinstance(_size_ctx, dict):
                             _size_ctx["refresh_project_button"] = refresh_project_button
                         refresh_project_button()
-                        dlg.bind("<FocusIn>", lambda event: refresh_project_button()
-                                 if event.widget is dlg else None, add="+")
+                        dlg.bind(
+                            "<FocusIn>",
+                            lambda event: refresh_project_button()
+                            if event.widget is dlg else None,
+                            add="+",
+                        )
                         scene_ui["save_story_btn"] = ttk.Button(_row2, text="保存", width=5, command=on_save_story)
                         scene_ui["save_story_btn"].pack(side=tk.RIGHT, padx=(6, 4))
                         _te = scene_ui.get("title_entry")
