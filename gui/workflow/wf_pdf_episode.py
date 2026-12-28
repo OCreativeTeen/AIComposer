@@ -914,6 +914,10 @@ class PdfEpisodeMixin:
                     f"（{os.path.basename(path)}）    {_scene_label()}"
                 )
             )
+            try:
+                copy_btn.state(["!disabled"] if pages else ["disabled"])
+            except (NameError, tk.TclError):
+                pass
 
         def _step(delta: int):
             pages[:] = _fresh_pages()
@@ -1035,12 +1039,28 @@ class PdfEpisodeMixin:
         ttk.Button(bar, text="页面顺延", command=lambda: _shift_clip_images(True)).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(bar, text="页面上行", command=lambda: _shift_clip_images(False)).pack(side=tk.LEFT, padx=(0, 6))
 
+        def _copy_current_image():
+            """把当前正在看的这张图拷到剪贴板。"""
+            if not pages:
+                messagebox.showwarning("拷贝到剪贴板", "现在没有图片。", parent=dlg)
+                return
+            path = pages[idx[0]]
+            if not path or not os.path.isfile(path):
+                messagebox.showwarning("拷贝到剪贴板", "这张图片文件不在了。", parent=dlg)
+                return
+            if self.copy_image_to_clipboard(path, silent=False):
+                show_auto_close_popup(dlg, "拷贝到剪贴板", f"已拷贝 {os.path.basename(path)}")
+
+        copy_btn = ttk.Button(bar, text="拷贝到剪贴板", command=_copy_current_image)
+        copy_btn.pack(side=tk.LEFT, padx=(0, 6))
+
         def _sync_buttons():
             st = state["staging"]
             can_open = bool(st and st.get("pdf") and os.path.isfile(st["pdf"]))
             ext_btn.state(["!disabled"] if can_open else ["disabled"])
             ok = not state["missing"]
             assign_btn.state(["!disabled"] if ok else ["disabled"])
+            copy_btn.state(["!disabled"] if pages else ["disabled"])
 
         def _labels() -> list[str]:
             return [MEDIA_LABEL] + [self._pdf_import_label(e) for e in history]

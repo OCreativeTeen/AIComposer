@@ -24,8 +24,11 @@ class CascadePaths(unittest.TestCase):
         assign = body.index('text="当前页 → 当前场景"')
         forward = body.index('text="页面顺延"')
         upward = body.index('text="页面上行"')
+        copy = body.index('text="拷贝到剪贴板"')
         self.assertLess(assign, forward)
         self.assertLess(forward, upward)
+        self.assertLess(upward, copy)
+        self.assertIn("copy_image_to_clipboard(path", body)
 
 
 if __name__ == "__main__":
