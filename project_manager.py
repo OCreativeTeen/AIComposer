@@ -3335,6 +3335,79 @@ def remap_speaker_marks(text: str, mapping: dict) -> str:
     return format_speaking_turns(merged)
 
 
+def same_actor_person(old_body: str, candidate_body: str) -> bool:
+    """同一个人：有名字就按名字认；没有名字就按原来的性别/年龄/民族认。括号里的本场表现不算。"""
+    from utility.actor_edit_fields import parse_actor_edit_fields
+
+    old_base, _old_note = split_actor_motion(old_body or "")
+    got_base, _got_note = split_actor_motion(candidate_body or "")
+    if not old_base or not got_base or actor_is_absent(old_base) or actor_is_absent(got_base):
+        return False
+    old_name = (parse_actor_edit_fields(old_base).get("name") or "").strip()
+    got_name = (parse_actor_edit_fields(got_base).get("name") or "").strip()
+    if old_name:
+        return got_name == old_name
+    return old_base == got_base
+
+
+def apply_person_identity(scene: dict, old_body: str, new_identity: str) -> bool:
+    """把这一场里的同一个人改成新的性别/年龄/民族/名字。本场表现留着。改过返回 True。"""
+    if not isinstance(scene, dict):
+        return False
+    new_base, _new_note = split_actor_motion(new_identity or "")
+    new_base = (_person_body(new_base) or new_base).strip()
+    if not new_base or actor_is_absent(new_base):
+        return False
+    text = str(scene.get("actor") or "")
+    rows = actor_entries(text)
+    hit = []
+    already = []
+    for i, row in enumerate(rows):
+        if row.get("role") != "person":
+            continue
+        body = row.get("body") or ""
+        base, _note = split_actor_motion(body)
+        if same_actor_person(old_body, body) or same_actor_person(new_base, body):
+            hit.append(i)
+        if base == new_base:
+            already.append(i)
+    if not hit:
+        return _rewrite_actor_refs(scene, old_body, new_base)
+    if already and set(already) != set(hit):
+        return False
+    changed = False
+    for i in hit:
+        _old, note = split_actor_motion(rows[i].get("body") or "")
+        body = _with_actor_motion(new_base, note)
+        if body != (rows[i].get("body") or ""):
+            rows[i]["body"] = body
+            changed = True
+    if changed:
+        scene["actor"] = normalize_actor_text(format_actor_entries(rows))
+    if _rewrite_actor_refs(scene, old_body, new_base):
+        changed = True
+    return changed
+
+
+def _rewrite_actor_refs(scene: dict, old_body: str, new_base: str) -> bool:
+    refs = scene.get("actor_refs")
+    if not isinstance(refs, list):
+        return False
+    changed = False
+    for ref in refs:
+        if not isinstance(ref, dict) or ref.get("role") == "host":
+            continue
+        body = ref.get("body") or ""
+        if not (same_actor_person(old_body, body) or same_actor_person(new_base, body)):
+            continue
+        _old, note = split_actor_motion(ref.get("body") or "")
+        body = _with_actor_motion(new_base, note)
+        if body != (ref.get("body") or ""):
+            ref["body"] = body
+            changed = True
+    return changed
+
+
 def apply_actor_delete(scene: dict, actor_text: str, deleted_index: int) -> bool:
     """从 ``scene`` 的名单（``actor_text``）里删掉第 ``deleted_index`` 位，并改 speaking 的 <N>。
 

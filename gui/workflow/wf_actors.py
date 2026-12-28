@@ -1351,6 +1351,8 @@ class ActorsMixin:
                 return
             if actor_entry:
                 self._replace_opened_actor(actor_entry, role, body)
+                if role == "person" and not review and opened_id and new_id and new_id != opened_id:
+                    self._spread_person_identity(opened_id, new_id)
                 return
             if on_confirm is not None and role == "host":
                 on_confirm(bare)
@@ -1730,6 +1732,27 @@ class ActorsMixin:
             return False
         self._set_actor_text(project_manager.format_actor_entries(people), save_scene=True)
         return True
+
+    def _spread_person_identity(self, old_body: str, new_body: str) -> int:
+        """确认后：本集其他场景里的同一个人，也改成新的性别 / 年龄 / 民族 / 名字。本场表现不动。"""
+        workflow = getattr(self, "workflow", None)
+        cur = self._current_scene()
+        if workflow is None or not isinstance(cur, dict):
+            return 0
+        scenes = workflow.scenes_in_story(cur) or [
+            scene for scene in (getattr(workflow, "scenes", None) or []) if isinstance(scene, dict)
+        ]
+        changed = 0
+        project_manager.apply_person_identity(cur, old_body, new_body)
+        for scene in scenes:
+            if scene is cur or not isinstance(scene, dict):
+                continue
+            if project_manager.apply_person_identity(scene, old_body, new_body):
+                changed += 1
+        if changed:
+            workflow.save_scenes_to_json()
+            print(f"人物：同一人的身份已同步到本集另外 {changed} 场。")
+        return changed
 
     def _replace_opened_actor(self, entry: dict | None, role: str, body: str) -> None:
         """把打开预览时的那一格换成现在这个人，位置不动。换成讲员时，原来的讲员让开。"""

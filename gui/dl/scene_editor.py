@@ -5024,7 +5024,20 @@ class SceneEditorImpl:
                                         sc.pop("speaking_timing", None)
                                 hit = -1
                             else:
-                                hit = next((n for n, g in enumerate(segs) if _cast_key(g["row"]) == key), None)
+                                hit = next(
+                                    (
+                                        n for n, g in enumerate(segs)
+                                        if (
+                                            g["row"].get("role") == "host"
+                                            if (old_row or {}).get("role") == "host"
+                                            else g["row"].get("role") != "host"
+                                            and project_manager.same_actor_person(
+                                                old_base, g["row"].get("body") or ""
+                                            )
+                                        )
+                                    ),
+                                    None,
+                                )
                             if what == "add":
                                 from gui.dl.story_actor_panel import append_actor_to_scene
 
