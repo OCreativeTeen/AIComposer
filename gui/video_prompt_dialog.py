@@ -248,7 +248,29 @@ def minimax_fixed_length_mode(is_minimax: bool, speaking: bool, story: bool, aud
     return True
 
 
-AUTO10_MAX_SECONDS = 243 / 24  # t283: 自动10秒 的上限：243 帧 = 10.125 秒（和手选「10秒」同一格）
+AUTO10_MAX_SECONDS = 243 / 24  # t283/t504u: 最长10秒 的上限：243 帧 = 10.125 秒（合法 17*14+5 帧格）
+MINIMAX_CAP_CHOICES = (("15s", "最长15秒"), ("10s", "最长10秒"))
+
+
+def normalize_minimax_cap_choice(value, *, is_talk: bool = False) -> str:
+    """t504u: 配说话唱歌固定 'auto'（LTX-2.5 30秒上限）；其余类型收成 '15s'（最长15秒）或 '10s'（最长10秒）。
+    旧存档：auto / auto15 / 15s / 12s / 13s → 15s；auto10 / 10s / 9s / 5s / 6s / 7s → 10s。"""
+    if is_talk:
+        return "auto"
+    raw = str(value or "").strip().lower()
+    if raw in ("10s", "10", "auto10", "自动10秒", "最长10秒", "9s", "5s", "5", "6s", "7s"):
+        return "10s"
+    return "15s"
+
+
+def minimax_cap_seconds(choice, *, tela: bool = False) -> float:
+    """t504u: '15s' → tela 15.0833s (362帧) / ComfyUI 11.5417s (277帧)；'10s' → 10.125s (243帧)。"""
+    from utility import sd_image_processor as _sdp
+
+    backend_max = _sdp.TELA_MAX_SECONDS if tela else _sdp.MINIMAX_MAX_SECONDS
+    if normalize_minimax_cap_choice(choice, is_talk=False) == "10s":
+        return min(backend_max, AUTO10_MAX_SECONDS)
+    return backend_max
 
 
 def open_video_prompt_dialog(
@@ -496,7 +518,9 @@ def open_video_prompt_dialog(
                 else "none"
             ),
             "strata_polish": bool(polish_var.get()),  # t166u
-            "h3_workflow": h3_wf_var.get(),  # t216u/t395u: MiniMax 工作流 r2v_fast8 / r2v_pika6
+            "h3_workflow": "r2v_fast8",  # t509u: MiniMax 固定 FastH3
+            "video_model": video_model_var.get(),  # t509u: minimax / ltx / longcat
+            "video_model_by_kind": dict(_model_by_kind),  # t509u: 按视频类型记住模型选择
             "last_frame_enhance": enhance_var.get(),  # t376u: 分节尾帧增强 none / seedvr2 / grok（2026-12-08：旧 moss / qn = seedvr2）
         }
 
@@ -590,7 +614,10 @@ def open_video_prompt_dialog(
             mode = (sc or {}).get("story_style") if isinstance(sc, dict) else ""
             if config_prompt.normalize_story_style(mode) == "story_act":
                 return 1
-            if config_prompt.normalize_video_kind(selected(video_kind_var)) != "speak":
+            _vk_seg = config_prompt.normalize_video_kind(selected(video_kind_var))
+            if _cfg_mm.is_minimax(selected(backend_var)) and _cfg_mm.normalize_video_model(selected(video_model_var), video_kind=_vk_seg) in ("ltx", "longcat", "infinitetalk", "infinitetalk_4"):
+                return 1  # LTX / LongCat 不走 MiniMax 分节
+            if _vk_seg != "speak":
                 return 1  # 配说话 / 配唱歌 / 表演故事按长度分节，不按 <s> 再拆一场
             if _cfg_mm.is_minimax(selected(backend_var)) and (selected(story_var) or not selected(speaking_var)):
                 return 1
@@ -865,9 +892,17 @@ def open_video_prompt_dialog(
                 _clip_audio_seconds = float(_sdp_a.h3_audio_seconds(_apath) or 0)
         except Exception as exc:  # noqa: BLE001
             print(f"⚠️ 场景音频长度没读出来：{exc}")
-        if (_kind == "talk" or _kind in config_prompt.VIDEO_BG_KINDS) and _cfg_mm.is_minimax(backend) and _clip_audio_seconds > 0:
-            _dur = "auto"
-            _auto10 = False
+        _mm_cap_choice = ""
+        _mm_cap_seconds = 0.0
+        if _cfg_mm.is_minimax(backend):
+            if _kind == "talk":
+                _dur = "auto"
+                _auto10 = False
+            else:
+                _mm_cap_choice = normalize_minimax_cap_choice("auto10" if _auto10 else _dur, is_talk=False)
+                _mm_cap_seconds = minimax_cap_seconds(_mm_cap_choice, tela=_is_tela)
+                _auto10 = (_mm_cap_choice == "10s")
+                _dur = "auto"
         _link_chain = []
         _link_plan = None
         _link_stories = []
@@ -876,11 +911,52 @@ def open_video_prompt_dialog(
         _hop_audio = ""
         _no_audio_split = False
         _hop_speed_up = False
-        if story_on and _dur == "auto":
+        _selected_model = _cfg_mm.normalize_video_model(selected(video_model_var), video_kind=_kind)
+        _use_ltx25 = bool(_cfg_mm.is_minimax(backend) and _selected_model == "ltx")
+        _use_longcat = bool(_cfg_mm.is_minimax(backend) and _selected_model == "longcat")
+        _use_infinitetalk = bool(_cfg_mm.is_minimax(backend) and _selected_model in ("infinitetalk", "infinitetalk_4"))
+        _it_steps = 4 if _selected_model == "infinitetalk_4" else 6
+        _use_asus_model = _use_ltx25 or _use_longcat or _use_infinitetalk
+        if story_on and _dur == "auto" and not _cfg_mm.is_minimax(backend):
             _dur = "15s"
             _auto10 = False
-            print("⏱ 表演故事不按声音自动定长，按 15 秒生成。分成几段只看有几张图，音频再等分，画面缩放到每一段。")
-        if _kind == "story_link":
+        if _use_asus_model:
+            _m_label = "LTX-2.5" if _use_ltx25 else f"InfiniteTalk {_it_steps}步" if _use_infinitetalk else "LongCat"
+            if _clip_audio_seconds <= 0:
+                _msg_no_aud = f"{_m_label} 需要场景音频，这一场没有音频，无法用 {_m_label} 生成。请改选 MiniMax 或先添加场景音频。"
+                if quiet:
+                    raise RuntimeError(_msg_no_aud)
+                messagebox.showwarning("生场视频", _msg_no_aud, parent=dlg)
+                return
+            _no_audio_split = True
+            # t509u: 整段音频都用，不截断。上限只决定 LTX 每段最长（talk 固定 30 秒）。
+            _eff_sec = _clip_audio_seconds
+            _dur = f"{_eff_sec:.10g}s"
+            if _use_ltx25:
+                from utility.ltx25_video import LTX25_MAX_SECONDS, plan_ltx25_segments
+
+                _ltx_seg_max = float(LTX25_MAX_SECONDS)
+                if _kind != "talk" and _mm_cap_seconds > 0:
+                    _ltx_seg_max = min(_ltx_seg_max, _mm_cap_seconds)
+                _ltx_plan = plan_ltx25_segments(_eff_sec, max_seconds=_ltx_seg_max)
+                print(
+                    f"LTX-2.5 @ 192.168.1.185（{_kind}）：音频 {_eff_sec:.2f} 秒（原长，不截断），"
+                    + (f"单段 1080p 生成（每段 ≤ {_ltx_seg_max:.2f} 秒）" if _ltx_plan["parts"] == 1
+                       else f"每段最长 {_ltx_seg_max:.2f} 秒，等分为 {_ltx_plan['parts']} 段衔接并混回原音频")
+                )
+            elif _use_infinitetalk:
+                from utility.infinitetalk_video import plan_infinitetalk_windows
+
+                _it_plan = plan_infinitetalk_windows(_eff_sec)
+                print(
+                    f"InfiniteTalk @ 192.168.1.185（{_kind}）：音频 {_eff_sec:.2f} 秒（原长，不截断），"
+                    f"{_it_plan['windows']} 个窗口（首窗 81 帧 + 续接 {_it_plan['extend_windows']} 窗），"
+                    f"832×480 {_it_steps} 步 + SageAttention，RTX VSR 1080p 生成。"
+                )
+            else:
+                print(f"LongCat @ 192.168.1.185（{_kind}）：音频 {_eff_sec:.2f} 秒（原长，不截断），"
+                      "流式分段 25fps + RTX VSR 1080p 生成。")
+        elif _kind == "story_link":
             if not _cfg_mm.is_minimax(backend):
                 _msg = "表演故事 · 连接只用于 MiniMax。"
                 if quiet:
@@ -913,9 +989,7 @@ def open_video_prompt_dialog(
                 _saved_last = str(_sc0.get("clip_image_last") or "")
                 if _link_chain and not (_saved_last and _os_link.path.isfile(_saved_last)):
                     _link_chain[-1]["path"] = _link_chain[0]["path"]
-            _cap_link = _sdp_link.TELA_MAX_SECONDS if _is_tela else _sdp_link.MINIMAX_MAX_SECONDS
-            if str(_dur) in ("5s", "10s", "15s"):
-                _cap_link = _sdp_link.minimax_named_seconds(_dur, tela=_is_tela)
+            _cap_link = _mm_cap_seconds or (_sdp_link.TELA_MAX_SECONDS if _is_tela else _sdp_link.MINIMAX_MAX_SECONDS)
             try:
                 _link_plan = plan_link(_clip_audio_seconds, len(_link_chain), _cap_link)
             except ValueError as exc:
@@ -958,7 +1032,7 @@ def open_video_prompt_dialog(
             _saved_last_pic = str(_sc_pic.get("clip_image_last") or "")
             if _pic_chain and not (_saved_last_pic and _os_pic.path.isfile(_saved_last_pic)):
                 _pic_chain[-1]["path"] = _pic_chain[0]["path"]
-            _cap_pic = _sdp_pic.TELA_MAX_SECONDS if _is_tela else _sdp_pic.MINIMAX_MAX_SECONDS
+            _cap_pic = _mm_cap_seconds or (_sdp_pic.TELA_MAX_SECONDS if _is_tela else _sdp_pic.MINIMAX_MAX_SECONDS)
             _names_pic = "、".join(item["label"] for item in _pic_chain) or "首帧"
             if len(_pic_chain) >= 2:
                 if _kind == "talk":
@@ -1066,43 +1140,31 @@ def open_video_prompt_dialog(
             if story_on:  # t416u: 没人说话，不说快
                 _speech_speed = 1.0
             _cap = str(scenes[0].get("caption") or scenes[0].get("title") or "").strip()
-            print(f"⏱ 自动长度：{_cap[:20] or '这一场'} {_why}")
-        if _cfg_mm.is_minimax(backend) and str(_dur) in ("5s", "10s", "15s"):
-            from utility import sd_image_processor as _sdp_n
-
-            _named = _sdp_n.minimax_named_seconds(_dur, tela=_is_tela)
-            _segment_cap = _named
-            _dur = f"{_named:.10g}s"
-            print(f"⏱ 长度改成选定的 {_named:.2f} 秒")
-        if _cfg_mm.is_minimax(backend) and (_kind == "talk" or _kind in config_prompt.VIDEO_BG_KINDS or _kind == "story_chain"):
+            if _kind == "speak" and _cfg_mm.is_minimax(backend):
+                print(f"⏱ 说话动作只生成一节，不拆开：{_cap[:20] or '这一场'} {_why}")
+            else:
+                print(f"⏱ 自动长度：{_cap[:20] or '这一场'} {_why}")
+        if _cfg_mm.is_minimax(backend) and _mm_cap_seconds > 0:
+            _segment_cap = _mm_cap_seconds
+        elif _cfg_mm.is_minimax(backend) and (_kind == "talk" or _kind in config_prompt.VIDEO_BG_KINDS or _kind == "story_chain"):
             from utility import sd_image_processor as _sdp_c
 
             _backend_max = _sdp_c.TELA_MAX_SECONDS if _is_tela else _sdp_c.MINIMAX_MAX_SECONDS
             if _auto10:
                 _backend_max = min(_backend_max, AUTO10_MAX_SECONDS)
-            if _segment_cap <= 0:
-                _segment_cap = _backend_max
-            elif _auto10:
-                _segment_cap = min(_segment_cap, AUTO10_MAX_SECONDS)
-        if _kind == "story_chain" and _clip_audio_seconds > _segment_cap + 0.05:
+            _segment_cap = min(_segment_cap, _backend_max) if _segment_cap > 0 else _backend_max
+        if not _use_asus_model and _kind == "story_chain" and _clip_audio_seconds > _segment_cap + 0.05:
             _chain_seconds = _clip_audio_seconds
             if _segment_cap > 0:
                 _dur = f"{_segment_cap:.10g}s"
         elif _kind == "story_chain" and 0 < _clip_audio_seconds <= _segment_cap + 0.05:
             _dur = f"{_clip_audio_seconds:.10g}s"
-        if _kind == "story_fit" and _clip_audio_seconds > 0:
+        if not _use_asus_model and _kind == "story_fit" and _clip_audio_seconds > 0:
             _fit_audio = True
-        if _kind == "speak" and _cfg_mm.is_minimax(backend) and use_sp and not story_on:
-            _tl_sp = config_prompt.h3_speaker_timeline(scenes[0]) if len(scenes) == 1 else []
-            _norm_sp = _tl_sp[-1][1] if _tl_sp else (_clip_audio_seconds or None)
-            _stretch_sp, _pace_sp, _why_sp = config_prompt.fixed_length_speech_plan(
-                " ".join(str(s.get("speak_action") or "") for s in scenes), _dur, _norm_sp)
-            if _why_sp:
-                print(f"⏱ 说话动作只生成一节，不拆开：{_why_sp}")
-            if _pace_sp < 0.999:
-                _speech_speed = _pace_sp
-                _speech_normal = float(_stretch_sp or 0)
-        if story_on and isinstance(live_scene, dict):
+        if story_on and isinstance(live_scene, dict) and _use_asus_model:
+            # t509u: LTX / LongCat 用一张起始图 + 整段音频一次生成，不走 MiniMax 的按图分段 / 拆场 / 图数检查
+            print(f"{'LTX-2.5' if _use_ltx25 else f'InfiniteTalk {_it_steps}步' if _use_infinitetalk else 'LongCat'}：{_kind} 不按图分段、不拆场，用起始图和整段音频生成")
+        elif story_on and isinstance(live_scene, dict):
             if isinstance(episode, dict) and callable(episode.get("sync")):
                 try:
                     episode["sync"]()
@@ -1505,7 +1567,7 @@ def open_video_prompt_dialog(
         portrait_refs = []
         # t216u: MiniMax 选了「参考图工作流」时也附肖像（最多 8 张；场景图 + 8 = R2V 的 9 张上限）
         # t395u: MiniMax 只剩两个参考图工作流（8 步快速 / Pika 6 步），都附肖像（t392u：只给场景图里没有的人）
-        _mm_r2v = _cfg_mm.is_minimax(backend) and _sdp_wf.normalize_h3_workflow(selected(h3_wf_var)) in ("r2v_fast8", "r2v_pika6")
+        _mm_r2v = _cfg_mm.is_minimax(backend) and not _use_asus_model
         _head = 2 if frames == "two" else 1  # 有尾帧时人物从第 3 张起，没有时从第 2 张起
         _link_portraits = _kind in ("story_link", "story_chain") or _picture_hops  # 每一段都带人物肖像，只用来认人
         if (backend == "grok" or _mm_r2v or (performance and backend == "gemini")) and images and callable(get_actor_portraits) \
@@ -1692,15 +1754,31 @@ def open_video_prompt_dialog(
             "duration": _dur,
             "resolution": "720p",
             "video_backend": backend,
-            "minimax_server": _hold_server["key"],  # 空 = 这一场还没钉住机器
+            "minimax_server": (
+                _cfg_mm.LTX25_SERVER_KEY if _use_ltx25
+                else (_cfg_mm.INFINITETALK_4_SERVER_KEY if _it_steps == 4 else _cfg_mm.INFINITETALK_SERVER_KEY) if _use_infinitetalk
+                else _cfg_mm.LONGCAT_SERVER_KEY if _use_longcat
+                else _hold_server["key"]
+            ),  # 空 = 这一场还没钉住机器
             "chrome_account": account or "",  # t133u: LLM 窗口的 CLI自动 / 重试 都用这个账户
             "portrait_refs": len(portrait_refs),
-            "h3_workflow": selected(h3_wf_var) if _cfg_mm.is_minimax(backend) else "i2v",  # t216u
+            "h3_workflow": "r2v_fast8" if _cfg_mm.is_minimax(backend) else "i2v",  # t509u: MiniMax 固定 FastH3
+            "video_model": _selected_model if _cfg_mm.is_minimax(backend) else "",  # t509u: minimax / ltx / longcat
             "orientation": "portrait" if _size == "1080x1920" else "landscape",
             "video_size": _size,  # t491u: Grok Imagine 的宽高比按它选
             "frames": frames,  # t155u: MiniMax 用：two 时第二张图是结束图
             "cut": selected(cut_var),  # 分段提示词跟对话框的转场选择走
         }
+        extra["video_kind"] = str(_kind)
+        if _use_ltx25:
+            extra["use_ltx25"] = True
+        if _use_longcat:
+            extra["use_longcat"] = True
+        if _use_infinitetalk:
+            extra["use_infinitetalk"] = True
+            extra["infinitetalk_steps"] = _it_steps
+        if _use_asus_model and _kind != "talk" and _mm_cap_seconds > 0:
+            extra["video_cap_seconds"] = _mm_cap_seconds
         if _cfg_mm.is_minimax(backend):
             try:
                 from utility import sd_image_processor as _sdp_ex
@@ -1751,14 +1829,19 @@ def open_video_prompt_dialog(
                 "speed": _eff_speed, "length": _dur, "normal_seconds": _speech_normal,
                 "backend": backend, "at": round(_time.time(), 1),
                 "video_kind": _kind,
-                # 只有说话动作留下新视频的声音。其余类型用这一场原来的音频换掉它，画面伸缩到这段音频。
+                "ltx25": bool(_use_ltx25),
+                "longcat": bool(_use_longcat), "infinitetalk": bool(_use_infinitetalk),
+                # 说话动作与 LTX-2.5 / LongCat（已混入原音频）留下新视频自己的声音，导入不再二次变速。
                 config_prompt.NO_SPEECH_RECORD_KEY: (
                     False if _kind in config_prompt.VIDEO_OWN_SOUND_KINDS
+                    else False if _use_asus_model
                     else config_prompt.video_dub_scene_audio(_kind, _clip_audio_seconds > 0)
                     or config_prompt.video_no_speech_mode(False, use_sp, _amode)),
                 config_prompt.STRETCH_TARGET_KEY: _stretch_target,  # t493u: 固定长度导入时拉到这么长（0 = 不拉）
                 "fit_audio": False if config_prompt.video_dub_scene_audio(_kind, _clip_audio_seconds > 0) else _fit_audio,
             }
+            if _use_infinitetalk:
+                _rec["infinitetalk_steps"] = _it_steps
             record_scenes[0]["video_speech_speed"] = _rec
             if isinstance(live_scene, dict) and live_scene is not record_scenes[0]:
                 live_scene["video_speech_speed"] = dict(_rec)
@@ -1770,7 +1853,7 @@ def open_video_prompt_dialog(
                 on_scene_record()
         except Exception as exc:  # noqa: BLE001
             print(f"⚠️ 语速档没记下：{exc}")
-        if _no_audio_split and not _picture_hops and get_image is not None:
+        if _no_audio_split and not _picture_hops and not _use_asus_model and get_image is not None:
             try:
                 _gen_one = float(str(extra.get("duration") or _dur).rstrip("sS") or 0)
             except (TypeError, ValueError):
@@ -1785,7 +1868,7 @@ def open_video_prompt_dialog(
                     _src_audio, 0.0, _clip_audio_seconds, _gen_one, _hop_speed_up, _hop_dir, "one")
                 if _timeline and _hop_spd > 1.001:
                     _timeline = hop_timeline(_timeline, 0.0, _clip_audio_seconds, _hop_spd)
-        if _cfg_mm.is_minimax(backend) and get_image is not None and _amode in ("talk", "sing", "music"):
+        if _cfg_mm.is_minimax(backend) and get_image is not None and (_use_asus_model or _amode in ("talk", "sing", "music")):
             # 配说话唱歌把场景音频送去对口型。配背景也送这段音频，提示词写明嘴巴不动。
             extra["scene_audio"] = _hop_audio or get_image("clip_audio") or ""
             extra["audio_mode"] = _amode
@@ -1858,6 +1941,27 @@ def open_video_prompt_dialog(
                 )
             except Exception as exc:  # noqa: BLE001
                 print(f"⚠️ 纯动作缺音效没查到：{exc}")
+        if _use_ltx25:
+            from utility.ltx25_video import build_locked_ltx25_prompt
+
+            final = build_locked_ltx25_prompt(prompt, video_kind=_kind)
+            _log_prompt(prompt, final, f"LTX-2.5 锁定模板（{_kind}，跳过 Strata）")
+            _deliver(final)
+            return
+        if _use_longcat:
+            from utility.longcat_video import build_longcat_prompt_text
+
+            final = build_longcat_prompt_text(prompt, video_kind=_kind)
+            _log_prompt(prompt, final, f"LongCat 模板（{_kind}，跳过 Strata）")
+            _deliver(final)
+            return
+        if _use_infinitetalk:
+            from utility.infinitetalk_video import build_infinitetalk_prompt_text
+
+            final = build_infinitetalk_prompt_text(prompt, video_kind=_kind)
+            _log_prompt(prompt, final, f"InfiniteTalk {_it_steps} 步模板（{_kind}，跳过 Strata）")
+            _deliver(final)
+            return
         if not _polish_on and not _need_presence and not _need_sounds:
             final = _seal(config_prompt.ensure_video_no_subtitle_first_line(prompt, **_shot_kw))
             _log_prompt(prompt, final, "没用 Strata")
@@ -2068,20 +2172,20 @@ def open_video_prompt_dialog(
         ("clip_image_last", "Clip Last"),
     ):
         _seen.append(_label + ("有" if _frame_path("current:" + _slot) else "无"))
+    preview_col = ttk.Frame(actions)
+    preview_col.pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
     ttk.Label(
-        actions, text="预览里的图\n" + " · ".join(_seen) + "\n有 Clip Last 就用它当尾帧。没有尾帧时，尾帧用首帧。",
+        preview_col, text="预览里的图\n" + " · ".join(_seen) + "\n有 Clip Last 就用它当尾帧。没有尾帧时，尾帧用首帧。",
         justify=tk.LEFT,
-    ).pack(side=tk.LEFT, anchor=tk.N, padx=(0, 8))
+    ).pack(anchor=tk.W)
 
     def image_to_save() -> str:
         return "clip_image"
 
     def chosen_image() -> str:
         return first_choice()
-    gen_col = ttk.Frame(actions)
-    gen_col.pack(side=tk.LEFT, anchor=tk.N, padx=(8, 0))
-    length_box = ttk.LabelFrame(gen_col, text="长度", padding=(8, 4))
-    length_box.pack(side=tk.TOP, anchor=tk.W, fill=tk.X)
+    length_box = ttk.LabelFrame(preview_col, text="长度", padding=(8, 4))
+    length_box.pack(side=tk.TOP, anchor=tk.W, fill=tk.X, pady=(6, 0))
     length_radios = []
     # t200u/t178u: Grok / Gemini 6/10/15 秒；MiniMax 6/9/12 秒（换后端时就地改字和值，6↔6、10↔9；旧 7→6、15↔12）
     _LEN_STD = ("6s", "10s", "15s")
@@ -2111,20 +2215,17 @@ def open_video_prompt_dialog(
         _last_submit = dict(_cfg_prefs.load_yt_tools_prefs().get("video_submit_choice") or {})
     except Exception:  # noqa: BLE001
         _last_submit = {}
-    _mm_single = next(iter(_cfg_prefs.MINIMAX_VARIANTS))
-    # 2026-12-08g: 两个 MiniMax 选项都是双机：「MiniMax H3 ComfyUI 双机」（值还是 minimax_5070ti）、
-    #   「MiniMax H3 tela 双机」（值还是 minimax_tela）。全集提交两台一起做；单场用两台里空着的一台。
-    _backends = ("grok", "gemini", _mm_single, _cfg_prefs.MINIMAX_TELA_KEY)
+    # MiniMax H3 只走 tela。旧的 ComfyUI MiniMax 选择打开窗口时也改成 tela。
+    _backends = ("grok", "gemini", _cfg_prefs.MINIMAX_TELA_KEY)
 
     def _norm_backend(b):
-        """ComfyUI 的哪一台 / 旧的 MiniMax 单机 / 旧的 minimax_dual → ComfyUI 双机；tela 的哪一台 → tela 双机。"""
+        """Grok / Gemini 原样。MiniMax 的旧选择一律收到 tela。"""
         b = str(b or "").strip().lower()
-        key = _cfg_prefs.minimax_variant_key(b) or b
-        if _cfg_prefs.is_tela(key):
+        if b in ("grok", "gemini"):
+            return b
+        if _cfg_prefs.is_minimax(b) or _cfg_prefs.is_tela(b):
             return _cfg_prefs.MINIMAX_TELA_KEY
-        if key in _cfg_prefs.MINIMAX_VARIANTS:
-            return _mm_single
-        return key
+        return b
 
     _saved_backend = _norm_backend(_sv.get("backend"))
     if _saved_backend not in _backends:
@@ -2132,52 +2233,91 @@ def open_video_prompt_dialog(
     backend_var = tk.StringVar(master=dlg, value=_saved_backend if _saved_backend in _backends else "grok")
     _has_audio = bool(get_image("clip_audio")) if get_image is not None else False
     audio_mode_var = tk.StringVar(master=dlg, value=_sv.get("audio_mode") if _sv.get("audio_mode") in ("none", "talk", "sing", "music") else "none")  # t202u: 默认不加；选了记在项目 video_prompt
-    backend_box = ttk.LabelFrame(gen_col, text="生成", padding=(8, 4))
-    backend_box.pack(side=tk.TOP, anchor=tk.W, fill=tk.X, pady=(6, 0))
-    for value, label in (
-        ("grok", "Grok"),
-        ("gemini", "Gemini"),
-        (_mm_single, _cfg_prefs.MINIMAX_COMFY_DUAL_LABEL),  # 2026-12-08g: 原「MiniMax 单机」
-        (_cfg_prefs.MINIMAX_TELA_KEY, _cfg_prefs.MINIMAX_TELA_DUAL_LABEL),  # 2026-12-08g: 原「MiniMax tela」
-    ):
-        ttk.Radiobutton(backend_box, text=label, value=value, variable=backend_var).pack(anchor=tk.W)
-    # t216u/t395u: MiniMax 工作流：参考图·8步快速（FastH3，默认）/ 参考图·Pika 6步（备选），记在项目 video_prompt；
-    # 原工作流和完整参考图工作流太慢已去掉，旧项目记的 i2v / r2v 换成 8 步快速
-    from utility import sd_image_processor as _sdp_wf
-
-    h3_wf_var = tk.StringVar(master=dlg, value=_sdp_wf.normalize_h3_workflow(_sv.get("h3_workflow")))
+    # 视频模型一列：Grok / Gemini / MiniMax H3 / InfiniteTalk / LTX / LongCat。按视频类型记住本地模型。
+    _init_kind0 = config_prompt.normalize_video_kind(video_kind_var.get())
+    _saved_mbk = _sv.get("video_model_by_kind") if isinstance(_sv.get("video_model_by_kind"), dict) else {}
+    _model_by_kind = {
+        str(k): _cfg_prefs.normalize_video_model(v, video_kind=str(k))
+        for k, v in _saved_mbk.items()
+    }
+    _init_model = _model_by_kind.get(_init_kind0) or _cfg_prefs.default_video_model(_init_kind0)
+    video_model_var = tk.StringVar(master=dlg, value=_init_model)
+    _choice0 = backend_var.get() if backend_var.get() in ("grok", "gemini") else _init_model
+    model_choice_var = tk.StringVar(master=dlg, value=_choice0)
+    _last_model_kind = [_init_kind0]
+    _model_quiet = [False]
+    _choice_quiet = [False]
     mm_col = ttk.Frame(actions)
     mm_col.pack(side=tk.LEFT, anchor=tk.N, padx=(8, 0))
-    h3_wf_box = ttk.LabelFrame(mm_col, text="MiniMax 工作流", padding=(8, 4))
-    h3_wf_box.pack(side=tk.TOP, anchor=tk.W, fill=tk.X)
-    h3_wf_radios = []
-    for value, label in _sdp_wf.MINIMAX_H3_WORKFLOW_OPTIONS:  # t395u
-        _rb = ttk.Radiobutton(h3_wf_box, text=label, value=value, variable=h3_wf_var)
+    video_model_box = ttk.LabelFrame(mm_col, text="视频模型", padding=(8, 4))
+    video_model_box.pack(side=tk.TOP, anchor=tk.W, fill=tk.X)
+    video_model_radios = []
+    for value, label in (("grok", "Grok"), ("gemini", "Gemini")) + tuple(_cfg_prefs.VIDEO_MODEL_OPTIONS):
+        _rb = ttk.Radiobutton(video_model_box, text=label, value=value, variable=model_choice_var)
         _rb.pack(anchor=tk.W)
-        h3_wf_radios.append(_rb)
-    # t376u: 尾帧增强：分节时上一节视频的末帧怎么增强后放进下一节的 zero_image_last（起始图）；记在项目 video_prompt
+        video_model_radios.append(_rb)
+    # t166u: 提交前用本机 Strata 精简提示词（默认开，记在项目里）
+    polish_var = tk.BooleanVar(master=dlg, value=bool(_sv.get("strata_polish", True)))
+    # t376u: 尾帧增强改成勾选。没记过的默认不增强；勾上仍用原来的 SeedVR2。
     from utility import video_segments as _vs_enh
 
-    enhance_var = tk.StringVar(master=dlg, value=_vs_enh.normalize_last_frame_enhance(_sv.get("last_frame_enhance")))
+    _saved_enhance = _sv.get("last_frame_enhance")
+    if _saved_enhance in (None, ""):
+        _enh_mode = "none"
+    else:
+        _enh_mode = _vs_enh.normalize_last_frame_enhance(_saved_enhance)
+    enhance_var = tk.StringVar(master=dlg, value=_enh_mode)
+    enhance_on_var = tk.BooleanVar(master=dlg, value=_enh_mode == "seedvr2")
     mm_under = ttk.Frame(mm_col)
     mm_under.pack(side=tk.TOP, anchor=tk.W, fill=tk.X, pady=(6, 0))
     enhance_box = ttk.LabelFrame(mm_under, text="尾帧增强", padding=(8, 4))
     enhance_box.pack(side=tk.LEFT, anchor=tk.N)
     from utility.comfy_image_health import seedvr2_ready as _seedvr2_ready
 
-    for value, label in _vs_enh.LAST_FRAME_ENHANCE_OPTIONS:
-        _rb = ttk.Radiobutton(enhance_box, text=label, value=value, variable=enhance_var)
-        _rb.pack(anchor=tk.W)
-        if value == "seedvr2" and not _seedvr2_ready():
-            _rb.state(["disabled"])
+    enhance_check = ttk.Checkbutton(enhance_box, text="增强", variable=enhance_on_var)
+    enhance_check.pack(anchor=tk.W)
+    # 精简提示和尾帧增强排在同一行，视频模型这一列少占一行高度。
+    ttk.Checkbutton(mm_under, text="精简提示", variable=polish_var).pack(side=tk.LEFT, anchor=tk.N, padx=(10, 0), pady=(8, 0))
     if not _seedvr2_ready():
+        enhance_check.state(["disabled"])
+        enhance_on_var.set(False)
+        enhance_var.set("none")
         ttk.Label(enhance_box, text="自检时 SeedVR2 不可用，生视频前不修复。",
                   foreground="#a30", wraplength=180).pack(anchor=tk.W)
-    # 场景音频的「不加 / 作为说话 / 作为唱歌」收进上面的视频类型。这里不再单列。
 
-    # t166u: 提交前用本机 Strata 精简提示词（默认开，记在项目里）
-    polish_var = tk.BooleanVar(master=dlg, value=bool(_sv.get("strata_polish", True)))
-    ttk.Checkbutton(backend_box, text="Strata 精简提示词", variable=polish_var).pack(anchor=tk.W, pady=(4, 0))
+    def _sync_enhance_choice(*_a) -> None:
+        enhance_var.set("seedvr2" if enhance_on_var.get() else "none")
+
+    enhance_on_var.trace_add("write", _sync_enhance_choice)
+
+    def _apply_model_choice(*_a) -> None:
+        if _choice_quiet[0]:
+            return
+        choice = model_choice_var.get()
+        if choice in ("grok", "gemini"):
+            if backend_var.get() != choice:
+                backend_var.set(choice)
+            return
+        if backend_var.get() != _cfg_prefs.MINIMAX_TELA_KEY:
+            backend_var.set(_cfg_prefs.MINIMAX_TELA_KEY)
+        want = _cfg_prefs.normalize_video_model(choice, video_kind=video_kind_var.get())
+        if video_model_var.get() != want:
+            video_model_var.set(want)
+
+    def _sync_model_choice_radio() -> None:
+        if backend_var.get() in ("grok", "gemini"):
+            want = backend_var.get()
+        else:
+            want = _cfg_prefs.normalize_video_model(video_model_var.get(), video_kind=video_kind_var.get())
+        if model_choice_var.get() != want:
+            _choice_quiet[0] = True
+            try:
+                model_choice_var.set(want)
+            finally:
+                _choice_quiet[0] = False
+
+    model_choice_var.trace_add("write", _apply_model_choice)
+    # 场景音频的「不加 / 作为说话 / 作为唱歌」收进上面的视频类型。这里不再单列。
 
     # t494u: Grok / Gemini 按讲话估算自动选 6 / 10 / 15 秒；手动点了长度就不再自动改，
     # 直到换生成后端或换场景。程序自己改长度时不算手动。
@@ -2198,6 +2338,9 @@ def open_video_prompt_dialog(
     def _on_len_write(*_a) -> None:
         if not _len_quiet[0]:
             _len_manual[0] = True
+            if _cfg_prefs.is_minimax(backend_var.get()):
+                _k = config_prompt.normalize_video_kind(video_kind_var.get())
+                _refresh_auto_info(True, _has_audio and (_k == "talk" or _k in config_prompt.VIDEO_BG_KINDS))
 
     def _len_scene_now() -> tuple:
         scs = [s for s in (get_scenes() or []) if isinstance(s, dict)]
@@ -2247,21 +2390,31 @@ def open_video_prompt_dialog(
         for rb in mm_fixed_radios:
             rb.pack_forget()
         if mm:
+            _kind_sync = config_prompt.normalize_video_kind(video_kind_var.get())
+            if _kind_sync != _last_model_kind[0]:
+                _last_model_kind[0] = _kind_sync
+                _want_m = _model_by_kind.get(_kind_sync, _cfg_prefs.default_video_model(_kind_sync))
+                if video_model_var.get() != _want_m:
+                    _model_quiet[0] = True
+                    try:
+                        video_model_var.set(_want_m)
+                    finally:
+                        _model_quiet[0] = False
+            _vm_sync = _cfg_prefs.normalize_video_model(video_model_var.get(), video_kind=_kind_sync)
             length_radios[3].configure(text="自动")
-            for rb, (v, t) in zip(length_radios[:3], (("15s", "15秒"), ("10s", "10秒"), ("5s", "5秒"))):
+            for rb, (v, t) in zip(length_radios[:2], MINIMAX_CAP_CHOICES):
                 rb.configure(value=v, text=t)
             for rb in length_radios:
                 rb.pack_forget()
-            length_radios[3].pack(anchor=tk.W)
-            length_radios[4].pack_forget()  # 配说话 / 配唱歌只用「自动」；说话动作和表演故事用死秒数
-            for rb in length_radios[:3]:
-                rb.pack(anchor=tk.W)
+            if _kind_sync == "talk" and _vm_sync in ("ltx", "longcat", "infinitetalk", "infinitetalk_4"):
+                length_radios[3].pack(anchor=tk.W)
+                _set_len_quiet("auto")
+            else:
+                for rb in length_radios[:2]:
+                    rb.pack(anchor=tk.W)
+                _set_len_quiet(normalize_minimax_cap_choice(duration_var.get(), is_talk=False))
             auto_info_lbl.pack_forget()
             auto_info_lbl.pack(anchor=tk.W)
-            _cur = {"6s": "5s", "7s": "5s", "9s": "10s", "12s": "15s"}.get(duration_var.get(), duration_var.get())
-            if _cur not in ("auto", "auto10", "5s", "10s", "15s"):
-                _cur = "auto"
-            _set_len_quiet(_cur)
         else:
             length_radios[3].pack_forget()
             length_radios[4].pack_forget()
@@ -2274,8 +2427,7 @@ def open_video_prompt_dialog(
             if _cur not in _LEN_STD:
                 _cur = "10s"
             _set_len_quiet(_cur)
-        for rb in h3_wf_radios:  # t216u: 只有 MiniMax 能选工作流
-            rb.state(["!disabled"] if mm else ["disabled"])
+        _sync_model_choice_radio()
         _kind_now = config_prompt.normalize_video_kind(video_kind_var.get())
         develop_var.set(config_prompt.video_kind_develop(_kind_now))
         audio_mode_var.set(
@@ -2300,46 +2452,88 @@ def open_video_prompt_dialog(
         _refresh_auto_info(mm, with_audio)
 
     def _refresh_auto_info(mm, with_audio) -> None:
-        """长度选项跟着视频类型走。配说话唱歌只用自动。配背景在有场景音频时也跟音频。"""
+        """t504u: 配说话唱歌只用 LTX-2.5 自动（30秒上限）；其余类型只选「最长15秒」/「最长10秒」上限，实际时长仍自动算。"""
         try:
             _kind_len = config_prompt.normalize_video_kind(video_kind_var.get())
-            if not (config_prompt.duration_follows_audio(_kind_len) and (with_audio or _kind_len == "talk")):
-                for rb in length_radios[3:]:
+            _is_tela_now = _cfg_prefs.is_tela(backend_var.get())
+            _vm_len = _cfg_prefs.normalize_video_model(video_model_var.get(), video_kind=_kind_len)
+            if _kind_len == "talk" and _vm_len in ("ltx", "longcat", "infinitetalk", "infinitetalk_4"):
+                for rb in length_radios:
                     rb.state(["disabled"])
-                for rb in length_radios[:3]:
-                    rb.state(["!disabled"])
-                if duration_var.get() in ("auto", "auto10"):
-                    _set_len_quiet("15s")
-                if _kind_len == "speak":
-                    auto_info_lbl.config(text="选死秒数\n讲话更长就说快")
-                elif _kind_len in config_prompt.VIDEO_BG_KINDS:
-                    auto_info_lbl.config(text="选死秒数\n没有场景音频")
+                length_radios[3].state(["!disabled"])
+                if duration_var.get() != "auto":
+                    _set_len_quiet("auto")
+                if _vm_len == "ltx":
+                    auto_info_lbl.config(
+                        text="跟场景音频（LTX-2.5 @ 192.168.1.185）\n一段最长 30 秒\n超过 30 秒自动等分两半衔接（1080p）"
+                    )
+                elif _vm_len in ("infinitetalk", "infinitetalk_4"):
+                    auto_info_lbl.config(
+                        text="跟场景音频（InfiniteTalk @ 192.168.1.185）\n首窗 3.24 秒，之后每窗自动续接 2.88 秒\n按音频原长生成，RTX VSR 放大至 1080p"
+                    )
                 else:
-                    auto_info_lbl.config(text="按故事节数分段\n音频等分后再缩放画面")
+                    auto_info_lbl.config(
+                        text="跟场景音频（LongCat 1.6 @ 192.168.1.185）\n流式分段 25fps，按音频原长生成\nNVIDIA RTX VSR 放大至 1080p"
+                    )
                 return
-            for rb in length_radios:
+            if _vm_len in ("ltx", "longcat", "infinitetalk", "infinitetalk_4"):
+                # t509u: 非配说话唱歌类型：上限是 LTX 每段最长；LongCat 按音频原长生成
+                _cap_ch2 = normalize_minimax_cap_choice(duration_var.get(), is_talk=False)
+                _cap_s2 = minimax_cap_seconds(_cap_ch2, tela=_is_tela_now)
+                if _vm_len == "ltx":
+                    auto_info_lbl.config(
+                        text=f"跟场景音频（LTX-2.5 @ 192.168.1.185）\n每段最长 {_cap_s2:.2f} 秒，超过就等分衔接\n音频原长保留，不截断（1080p）"
+                    )
+                elif _vm_len in ("infinitetalk", "infinitetalk_4"):
+                    auto_info_lbl.config(
+                        text="跟场景音频（InfiniteTalk @ 192.168.1.185）\n按音频原长生成，不按上限截断\n自动续接窗口，RTX VSR 放大至 1080p"
+                    )
+                else:
+                    auto_info_lbl.config(
+                        text="跟场景音频（LongCat 1.6 @ 192.168.1.185）\n按音频原长生成，不按上限截断\n流式分段 25fps，RTX VSR 放大至 1080p"
+                    )
+                return
+            for rb in length_radios[2:]:
                 rb.state(["disabled"])
-            length_radios[3].state(["!disabled"])
-            if duration_var.get() != "auto":
-                _set_len_quiet("auto")
-            if with_audio:
-                auto_info_lbl.config(text="跟场景音频\n一段最长 " + (
-                    "15.08" if _cfg_prefs.is_tela(backend_var.get())
-                    else "11.54") + " 秒\n按图分段，超长按最长生成，再缩回原音频")
-                return
-            scs = [s for s in (get_scenes() or []) if isinstance(s, dict)]
-            sp = " ".join(str(s.get("speak_action") or "") for s in scs)
-            tl = config_prompt.h3_speaker_timeline(scs[0]) if len(scs) == 1 else []
-            L, s, _n, _w = config_prompt.auto_minimax_dynamic_choice(
-                sp, tl[-1][1] if tl else None,
-                tela=_cfg_prefs.is_tela(backend_var.get()))
-            pace = f"说快 {1 / float(s):.2f} 倍" if float(s) < 0.9995 else "原速"
-            auto_info_lbl.config(text=f"{config_prompt.auto_info_text(L, 1.0).replace('自动: ', '')}\n{pace}")
+            for rb in length_radios[:2]:
+                rb.state(["!disabled"])
+            _cap_ch = normalize_minimax_cap_choice(duration_var.get(), is_talk=False)
+            if duration_var.get() != _cap_ch:
+                _set_len_quiet(_cap_ch)
+            _cap_s = minimax_cap_seconds(_cap_ch, tela=_is_tela_now)
+            if _kind_len == "speak":
+                scs = [s for s in (get_scenes() or []) if isinstance(s, dict)]
+                sp = " ".join(str(s.get("speak_action") or "") for s in scs)
+                tl = config_prompt.h3_speaker_timeline(scs[0]) if len(scs) == 1 else []
+                L, s, _n, _w = config_prompt.auto_minimax_dynamic_choice(
+                    sp, tl[-1][1] if tl else None,
+                    tela=_is_tela_now, max_seconds=_cap_s)
+                pace = f"超上限说快 {1 / float(s):.2f} 倍" if float(s) < 0.9995 else "原速"
+                auto_info_lbl.config(
+                    text=f"上限 {_cap_s:.2f} 秒 → {config_prompt.auto_info_text(L, 1.0).replace('自动: ', '')}\n{pace}"
+                )
+            elif _kind_len in config_prompt.VIDEO_BG_KINDS:
+                if with_audio:
+                    auto_info_lbl.config(
+                        text=f"跟场景音频，每段上限 {_cap_s:.2f} 秒\n按图分段，超上限按上限生成再缩回原音频"
+                    )
+                else:
+                    auto_info_lbl.config(text=f"自动算长，上限 {_cap_s:.2f} 秒\n没有场景音频")
+            else:
+                auto_info_lbl.config(text=f"按图分段，每段上限 {_cap_s:.2f} 秒\n不足上限按实际长度生成")
         except Exception as exc:  # noqa: BLE001
             auto_info_lbl.config(text="")
             print(f"⚠️ 自动长度预览失败：{exc}")
 
     backend_var.trace_add("write", _sync_backend)
+    def _on_video_model_change(*_a) -> None:
+        if not _model_quiet[0]:
+            _k_cur = config_prompt.normalize_video_kind(video_kind_var.get())
+            _model_by_kind[_k_cur] = _cfg_prefs.normalize_video_model(video_model_var.get(), video_kind=_k_cur)
+        _sync_backend()
+        _sync_model_choice_radio()
+
+    video_model_var.trace_add("write", _on_video_model_change)
     video_kind_var.trace_add("write", _sync_backend)
     video_kind_var.trace_add("write", refresh_choices)
     story_var.trace_add("write", _sync_backend)  # t416u
@@ -2355,7 +2549,9 @@ def open_video_prompt_dialog(
         from gui.picture_prompt_dialog import ask_llm_and_account
 
         _kind_now = config_prompt.normalize_video_kind(selected(video_kind_var), selected(audio_mode_var))
-        if _kind_now != "story_link" and (_segmented_single() or _kind_now == "story_chain"):
+        _vm_now = _cfg_prefs.normalize_video_model(selected(video_model_var), video_kind=_kind_now)
+        if (_cfg_prefs.is_minimax(selected(backend_var)) and _vm_now not in ("ltx", "longcat", "infinitetalk", "infinitetalk_4")
+                and _kind_now != "story_link" and (_segmented_single() or _kind_now == "story_chain")):
             # 讲话 <s> 分节，或表演故事分节：一节做完自动导入，末帧接下一节，不再弹出导入窗口。
             on_episode_submit(single=True)
             return
@@ -2475,7 +2671,7 @@ def open_video_prompt_dialog(
         controls = (
             style_var, visual_var, speaking_var, story_var, actor_var, duration_var, mm_fixed_var, video_kind_var,
             audio_mode_var, backend_var, bg_include_var, frame_var, evolve_var, override_var,
-            camera_var, cut_var, text_var, bg_var, motion_var, h3_wf_var, polish_var, fyi_include_var, enhance_var,
+            camera_var, cut_var, text_var, bg_var, motion_var, video_model_var, polish_var, fyi_include_var, enhance_var,
             develop_var,
         )
         batch_settings = {str(var): var.get() for var in controls}
@@ -2565,10 +2761,19 @@ def open_video_prompt_dialog(
             cnt = _seg_count(todo[i])
             state["seg"] = {"part": 0, "total": cnt, "multi": cnt > 1, "start": "", "token": None}
             if _cfg_prefs.is_minimax(backend):
-                try:  # 2026-12-08g: 单场只用一台：两台里连得上、空着的那台；这一场的几节都留在这台
+                try:  # 2026-12-08g: 单场只用一台；t503u: 配说话唱歌专走 192.168.1.185 LTX-2.5
                     from utility import minimax_dual as _mmd
 
-                    if not state.get("server"):
+                    _kind_s = config_prompt.normalize_video_kind(selected(video_kind_var), selected(audio_mode_var))
+                    _vm_s = _cfg_prefs.normalize_video_model(selected(video_model_var), video_kind=_kind_s)
+                    if _vm_s == "ltx":
+                        state["server"] = _cfg_prefs.LTX25_SERVER_KEY
+                    elif _vm_s == "longcat":
+                        state["server"] = _cfg_prefs.LONGCAT_SERVER_KEY
+                    elif _vm_s in ("infinitetalk", "infinitetalk_4"):
+                        state["server"] = (_cfg_prefs.INFINITETALK_4_SERVER_KEY if _vm_s == "infinitetalk_4"
+                                           else _cfg_prefs.INFINITETALK_SERVER_KEY)
+                    elif not state.get("server"):
                         state["server"] = _mmd.pick_single_server(backend)
                     _hold_server["key"] = state["server"]
                 except Exception as exc:  # noqa: BLE001
@@ -2811,8 +3016,21 @@ def open_video_prompt_dialog(
 
             from utility import minimax_dual as _mmd
 
-            _servers = _mmd.dual_servers(backend)
-            _kind = "tela" if _cfg_prefs.is_tela(backend) else "ComfyUI"
+            _batch_vkind = config_prompt.normalize_video_kind(selected(video_kind_var), selected(audio_mode_var))
+            _batch_vmodel = _cfg_prefs.normalize_video_model(selected(video_model_var), video_kind=_batch_vkind)
+            if _batch_vmodel == "ltx":
+                _servers = [_cfg_prefs.LTX25_SERVER_KEY]
+                _kind = "LTX-2.5 ComfyUI"
+            elif _batch_vmodel == "longcat":
+                _servers = [_cfg_prefs.LONGCAT_SERVER_KEY]
+                _kind = "LongCat ComfyUI"
+            elif _batch_vmodel in ("infinitetalk", "infinitetalk_4"):
+                _servers = [_cfg_prefs.INFINITETALK_4_SERVER_KEY if _batch_vmodel == "infinitetalk_4"
+                            else _cfg_prefs.INFINITETALK_SERVER_KEY]
+                _kind = f"InfiniteTalk {4 if _batch_vmodel == 'infinitetalk_4' else 6}步 ComfyUI"
+            else:
+                _servers = _mmd.dual_servers(backend)
+                _kind = "tela" if _cfg_prefs.is_tela(backend) else "ComfyUI"
             box = _queue.Queue()
             post = box.put
             lines = []
@@ -3747,13 +3965,17 @@ def open_video_prompt_dialog(
 
             threading.Thread(target=prep, daemon=True).start()
 
-        _link_episode = _dual and config_prompt.normalize_video_kind(
-            selected(video_kind_var), selected(audio_mode_var)) == "story_link"
+        _ep_kind = config_prompt.normalize_video_kind(selected(video_kind_var), selected(audio_mode_var))
+        _ep_asus = bool(
+            _cfg_prefs.is_minimax(backend)
+            and _cfg_prefs.normalize_video_model(selected(video_model_var), video_kind=_ep_kind) in ("ltx", "longcat", "infinitetalk", "infinitetalk_4")
+        )  # t509u: LTX / LongCat 一场一次生成，不走 MiniMax 的连接 / 分节并行
+        _link_episode = _dual and _ep_kind == "story_link" and not _ep_asus
         _chain_parallel = (
             _cfg_prefs.is_minimax(backend)
-            and config_prompt.normalize_video_kind(
-                selected(video_kind_var), selected(audio_mode_var)) == "story_chain"
+            and _ep_kind == "story_chain"
             and callable(episode.get("generate"))
+            and not _ep_asus
         )
         if _link_episode:
             _run_story_link_episode()
@@ -3774,11 +3996,11 @@ def open_video_prompt_dialog(
         text="只有说话动作导入时留下新视频自己的声音。其余类型都不要生成视频里的声音，用这一场原来的音频换掉，并把画面伸缩到这段音频的长度。"
         "说话动作永远只生成一节，不拆开。讲话比所选秒数长，就说快一点，回来再放慢。"
         "说话动作、故事表演选死 15 秒、10 秒或 5 秒，没有自动。"
-        "配说话唱歌只用自动。配背景在这一场有音频时也跟音频。没有音频时，配背景选死 15 秒、10 秒或 5 秒。"
+        "配说话唱歌只用自动（LTX-2.5 最长 30 秒，超 30 秒等分两半）。其余类型统一选「最长15秒」或「最长10秒」作为上限，实际时长仍自动计算（不够上限按实际长度生成）。"
         "配说话唱歌时嘴巴跟着说话或唱歌的人声。配背景时嘴巴不动，没有对口型，只有动作。音乐也是背景声音。"
         "图不手选。程序看预览：Clip 一定有，再看 Frame 1、Frame 2、Clip Last。有 Clip Last 就用它。没有尾帧时，尾帧用首帧，首帧和尾帧相同。"
         "配背景、故事表演分成几段只看有几张图，音频按段数等分，不往后续生。首帧和尾帧是一段。有 Frame 1 就是两段。再有 Frame 2 就是三段。有 Frame 2 却没有 Frame 1，就把 Frame 2 当作 Frame 1。"
-        "配说话唱歌按音频长度切段。一段最长 tela 15.08 秒、ComfyUI 11.54 秒。图能盖住这段音频时，按图分段。图盖不住时，先按图生成，再取出上一段尾帧，用 SeedVR2 增强后当作下一段的首帧继续生成，直到盖住音频。"
+        "配说话唱歌走 asus-ai（192.168.1.185）ComfyUI LTX-2.5 生成 1080p。一段最长 30 秒，超过 30 秒自动等分为两半（超 60 秒按 30 秒上限等分多段），上一段尾帧往前退 2–3 帧挑最清晰的图作下一段首帧，按精确时间点接起并混回原音频。"
         "配背景一段最长 tela 15.08 秒、ComfyUI 11.54 秒。等分后仍超过最长，就按最长生成，回来再把每一段缩回这一段原来的音频。几段接起来，长度跟原来的音频一样。"
         "故事表演每一段演对应的那一节。生成时画面只在这一段的两张图之间慢慢变，最后落在尾帧，不切到别的镜头。"
         "有一节没生成成功就不导入，拆开的几场退回原来那一场，原来的视频和音频都还原。"
@@ -3802,7 +4024,7 @@ def open_video_prompt_dialog(
     # t163u: 每个单选 / 勾选一改就记到项目 video_prompt（下次、换场景打开都保持）
     for _v in (duration_var, mm_fixed_var, text_var, visual_var, speaking_var, story_var, actor_var, override_var, frame_var, bg_var,
                evolve_var, camera_var, cut_var, fyi_include_var, bg_include_var, backend_var, audio_mode_var, polish_var,
-               develop_var):
+               develop_var, model_choice_var, enhance_on_var):
         _v.trace_add("write", lambda *_a: remember())
     # t203u: 注意 / FYI 文字一改就记（原来只在关窗 / 提交时记）。首帧、尾帧不再手选。
     dlg.bind("<KeyRelease>", lambda _e: dlg.after_idle(remember), add="+")

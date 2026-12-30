@@ -62,12 +62,19 @@ def ask_minimax_continue(parent) -> bool:
             ping = "通" if row.get("ping_ok") else "不通"
             if row.get("ping_ok") and row.get("ping_ms") is not None:
                 ping += f"，{row['ping_ms']} 毫秒"
-            text = (
-                f"{row.get('name')}    {row.get('host')}\n"
-                f"ping：{ping}\n"
-                f"tela：{row.get('tela')}\n"
-                f"ComfyUI：{row.get('comfy')}"
-            )
+            if row.get("role") == "ltx25":
+                text = (
+                    f"{row.get('name')}（LTX-2.5 配说话唱歌）    {row.get('host')}\n"
+                    f"ping：{ping}\n"
+                    f"ComfyUI（LTX-2.5）：{row.get('comfy')}"
+                )
+            else:
+                text = (
+                    f"{row.get('name')}    {row.get('host')}\n"
+                    f"ping：{ping}\n"
+                    f"tela：{row.get('tela')}\n"
+                    f"ComfyUI：{row.get('comfy')}"
+                )
             ttk.Label(body, text=text, foreground=color, justify=tk.LEFT).pack(anchor=tk.W, pady=(0, 8))
             print("🔍 " + text.replace("\n", " | "))
         image = report.get("image") if isinstance(report.get("image"), dict) else None

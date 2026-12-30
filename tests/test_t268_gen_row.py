@@ -181,9 +181,13 @@ class RowOrder(_TkCase):
         self.assertIn("from gui.dl import gen_row as gen_row_mod", se)
         self.assertIn("_step_kind_of = gen_row_mod.step_kind", se)
         adds = [m.group(1) for m in re.finditer(r'gen_row(?:"\])?\.add\(\s*[\w_]+,\s*"(\w+)"', se)]
-        self.assertEqual(adds, ["combo", "step", "series", "sep", "review", "prep"])  # program / cast / smart 在 for 循环里登记
-        self.assertIn(  # t274: 「动态生成人物」勾选框搬去第 3 行，这一行只剩三个按钮
-            'for _b, _k in ((program_btn, "program"), (cast_btn, "cast"), (smart_btn, "smart")):', se)
+        self.assertEqual(adds, ["combo", "step", "series", "sep", "program", "review", "prep"])  # cast / smart 在 for 循环里登记
+        self.assertIn(  # t274: 「动态生成人物」勾选框搬去第 3 行
+            'for _b, _k in ((cast_btn, "cast"), (smart_btn, "smart")):', se)
+        self.assertLess(se.index('scene_ui["gen_row"].add(program_btn, "program"'),
+                        se.index('scene_ui["gen_row"].add(scene_ui["suno_story_btn"], "suno"'))
+        self.assertLess(se.index('scene_ui["gen_row"].add(scene_ui["suno_story_btn"], "suno"'),
+                        se.index('for _b, _k in ((cast_btn, "cast"), (smart_btn, "smart")):'))
         self.assertNotIn('"dynamic"), (smart_btn', se)
         self.assertLess(se.index('"review", padx='), se.index('"prep", padx='))
         # 切叙事方式只开关再统一排版，不再各自 pack_forget / pack(after=…)

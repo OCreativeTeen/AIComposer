@@ -2233,6 +2233,148 @@ class FfmpegProcessor:
                 except OSError:
                     pass
 
+    def _scene_join_fit_filter(self):
+        """场间拼接前把画面收成项目宽高、48 帧和 yuv420p。"""
+        w, h = self.width, self.height
+        return (
+            f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={STANDARD_FPS},format=yuv420p,setpts=PTS-STARTPTS"
+        )
+
+    def _count_video_frames(self, filename):
+        """数视频帧。场间接完后用它核对时长，避免转场错位。"""
+        result = self.run_ffmpeg_command([
+            ffprobe_path, "-v", "error", "-select_streams", "v:0",
+            "-count_frames", "-show_entries", "stream=nb_read_frames",
+            "-of", "default=noprint_wrappers=1:nokey=1", filename,
+        ])
+        text = (result.stdout or "").strip()
+        if not text:
+            raise RuntimeError(f"数不出帧数：{filename}")
+        return int(float(text))
+
+    def _count_standardized_frames(self, src, extend_sec=0.0):
+        """按场间标准化滤镜解码一遍，得到接片要用的帧数。这里不另存中间文件。"""
+        w, h = self.width, self.height
+        extend_sec = float(extend_sec or 0)
+        fit = (
+            f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={STANDARD_FPS},format=yuv420p"
+        )
+        vf = f"tpad=stop_duration={extend_sec:.5f}:stop_mode=clone,{fit}" if extend_sec > 0 else fit
+        result = self.run_ffmpeg_command([ffmpeg_path, "-i", src, "-an", "-vf", vf, "-f", "null", "-"])
+        text = (result.stderr or "").replace("\r", "\n")
+        found = None
+        for line in text.splitlines():
+            marker = "frame="
+            at = line.rfind(marker)
+            if at >= 0:
+                digits = line[at + len(marker):].strip().split(" ", 1)[0]
+                if digits.isdigit():
+                    found = int(digits)
+        if not found:
+            raise RuntimeError(f"数不出标准化帧数：{src}")
+        return found
+
+    def _concat_scene_joins_pairwise(self, paths, kinds):
+        """逐场相接。一次接完失败时走这条，接法和逐场重编码都保持原样。"""
+        current = paths[0]
+        for index, right in enumerate(paths[1:]):
+            kind = kinds[index] if index < len(kinds or []) else "cut"
+            current = self._join_pair(current, right, kind)
+            if not current:
+                raise RuntimeError("场与场拼接失败")
+        return current
+
+    def _concat_scene_joins_once(self, paths, kinds):
+        """每场仍做原来的标准化、停顿和转场，但一次接完，只编码成片这一遍。
+
+        末帧停顿加在已经接好的画面末尾，和逐场拼接时的位置相同。
+        不能先把停顿做进单场再接，那样补出来的帧数会和原来不一致。
+        """
+        from utility.scene_join import dip_color, dip_fade_sec, pad_and_fade
+
+        kinds = list(kinds or [])
+        fit = self._scene_join_fit_filter()
+        first_extend, _ = pad_and_fade(kinds[0] if kinds else "cut")
+        counts = [self._count_standardized_frames(paths[0], first_extend)]
+        counts.extend(self._count_standardized_frames(src, 0) for src in paths[1:])
+
+        if first_extend > 0:
+            parts = [f"[0:v]tpad=stop_duration={first_extend:.5f}:stop_mode=clone,{fit}[s0]"]
+        else:
+            parts = [f"[0:v]{fit}[s0]"]
+        for index in range(1, len(paths)):
+            parts.append(f"[{index}:v]{fit}[s{index}]")
+
+        current = "s0"
+        left_frames = counts[0]
+        for index in range(1, len(paths)):
+            kind = kinds[index - 1] if index - 1 < len(kinds) else "cut"
+            color = dip_color(kind)
+            extend_sec, transition_sec = pad_and_fade(kind)
+            left = current
+            join_index = index - 1
+            if join_index > 0 and extend_sec > 0:
+                parts.append(
+                    f"[{current}]tpad=stop_duration={extend_sec:.5f}:stop_mode=clone,{fit}[p{join_index}]"
+                )
+                left = f"p{join_index}"
+                left_frames += int(round(extend_sec * STANDARD_FPS))
+            elif join_index > 0:
+                parts.append(f"[{current}]{fit}[p{join_index}]")
+                left = f"p{join_index}"
+            left_dur = left_frames / float(STANDARD_FPS)
+            joined = f"j{join_index}"
+            right_label = f"s{index}"
+            if color:
+                fade_sec = dip_fade_sec(kind)
+                st = max(0.0, left_dur - fade_sec)
+                fade = f"{fade_sec:.6f}"
+                parts.append(
+                    f"[{left}]fade=t=out:st={st:.6f}:d={fade}:color={color}[vl{join_index}];"
+                    f"[{right_label}]tpad=start_duration={fade}:start_mode=clone,"
+                    f"fade=t=in:st=0:d={fade}:color={color}[vr{join_index}];"
+                    f"[vl{join_index}][vr{join_index}]concat=n=2:v=1:a=0[{joined}]"
+                )
+                left_frames += counts[index] + int(round(fade_sec * STANDARD_FPS))
+                # concat 之后时间戳会断，下一处叠化会丢帧。按帧号重写时间戳，帧数不变。
+                parts.append(f"[{joined}]setpts=N/{STANDARD_FPS}/TB[n{join_index}]")
+                current = f"n{join_index}"
+            elif transition_sec > 0:
+                off = self._align_time_to_frame(max(0.0, left_dur - transition_sec), STANDARD_FPS)
+                parts.append(
+                    f"[{left}][{right_label}]xfade=transition=fade:duration={transition_sec:.6f}:offset={off:.6f}[{joined}]"
+                )
+                left_frames += counts[index] - int(round(transition_sec * STANDARD_FPS))
+                current = joined
+            else:
+                parts.append(f"[{left}][{right_label}]concat=n=2:v=1:a=0[{joined}]")
+                left_frames += counts[index]
+                parts.append(f"[{joined}]setpts=N/{STANDARD_FPS}/TB[n{join_index}]")
+                current = f"n{join_index}"
+
+        video_out_path = config.get_temp_file(self.pid, "mp4")
+        cmd = [ffmpeg_path, "-y"]
+        for path in paths:
+            cmd.extend(["-i", path])
+        cmd.extend(["-filter_complex", ";".join(parts), "-map", f"[{current}]", "-an"])
+        cmd.extend(self._get_video_output_args(keyframe_interval=False))
+        cmd.extend(self._get_output_optimization_args())
+        cmd.append(video_out_path)
+        try:
+            self.run_ffmpeg_command(cmd)
+        except subprocess.CalledProcessError as exc:
+            lines = (exc.stderr or exc.stdout or "").strip().splitlines()
+            tail = "\n".join(lines[-8:])
+            raise RuntimeError(f"场间一次拼接失败\n{tail}") from exc
+        if not os.path.isfile(video_out_path):
+            raise RuntimeError("场间一次拼接没有生成文件")
+        got = self._count_video_frames(video_out_path)
+        if got != left_frames:
+            raise RuntimeError(f"场间一次拼接帧数不符：得到 {got}，预期 {left_frames}")
+        return video_out_path
+
     def concat_by_scene_joins(self, paths, kinds):
         """按每一场自己的接法串成一条没有声音的画面。kinds[i] 是 paths[i] 和下一场的关系。"""
         paths = [p for p in (paths or []) if p]
@@ -2244,13 +2386,12 @@ class FfmpegProcessor:
             return out
         codec = self._get_encoder_config()["codec"]
         print(f"场间接码：{codec}")
-        current = paths[0]
-        for index, right in enumerate(paths[1:]):
-            kind = kinds[index] if index < len(kinds or []) else "cut"
-            current = self._join_pair(current, right, kind)
-            if not current:
-                raise RuntimeError("场与场拼接失败")
-        return current
+        print(f"场间接片：{len(paths)} 场一次接完")
+        try:
+            return self._concat_scene_joins_once(paths, kinds)
+        except Exception as exc:
+            print(f"场间接片一次接完没有完成，改回逐场拼接：{exc}")
+            return self._concat_scene_joins_pairwise(paths, kinds)
 
     def concat_videos_with_transitions(self, video_segments, keep_audio_if_has=False, extend_sec=1.0, transition_sec=0.5):
         """将多段视频先各延长 extend_sec（末帧定格），再经 xfade 的 **fade** 过渡拼接。

@@ -39,16 +39,17 @@ def _run(servers, generate, jobs, timeout=10):
 class ThreeTelaMachinesTest(unittest.TestCase):
     def test_tela_list_has_amd5600_and_comfy_list_unchanged(self):
         self.assertEqual(mmd.dual_servers("minimax_tela"),
-                         ["minimax_tela", "minimax_tela_i12700", "minimax_tela_amd5600"])
+                         ["minimax_tela_i12700", "minimax_tela_amd5600"])
         self.assertEqual(mmd.server_url("minimax_tela_amd5600"), config.TELA_BRIDGE_URL_AMD5600)
         self.assertEqual(mmd.server_label("minimax_tela_amd5600"), "MiniMax tela AMD-5600")
-        self.assertEqual(mmd.dual_servers("minimax_5070ti"), ["minimax_5070ti", "minimax_5060"])
+        self.assertEqual(mmd.dual_servers("minimax_5070ti"), ["minimax_5070ti"])
 
     def test_three_machines_run_three_scenes_at_once(self):
         servers = mmd.dual_servers("minimax_tela")
+        n_srv = len(servers)
         active, peak, used = {}, {"n": 0}, set()
         lock = threading.Lock()
-        gate = threading.Barrier(3, timeout=5)
+        gate = threading.Barrier(n_srv, timeout=5)
 
         def generate(job, key, status):
             with lock:
@@ -56,8 +57,8 @@ class ThreeTelaMachinesTest(unittest.TestCase):
                 self.assertEqual(active[key], 1, "一台同时只能一场")
                 peak["n"] = max(peak["n"], sum(active.values()))
                 used.add(key)
-            if job["i"] < 3:
-                gate.wait()  # 前三场要三台同时在做才能一起过
+            if job["i"] < n_srv:
+                gate.wait()  # 前几场要各台同时在做才能一起过
             time.sleep(0.02)
             with lock:
                 active[key] -= 1
@@ -66,7 +67,7 @@ class ThreeTelaMachinesTest(unittest.TestCase):
         rows, _ = _run(servers, generate, [{"i": i, "label": str(i), "scene": {}, "server": ""} for i in range(9)])
         self.assertEqual([r["i"] for r in rows], list(range(9)))
         self.assertTrue(all(r["ok"] for r in rows), rows)
-        self.assertEqual(peak["n"], 3)
+        self.assertEqual(peak["n"], n_srv)
         self.assertEqual(used, set(servers))
 
     def test_one_down_leaves_the_other_two_working(self):

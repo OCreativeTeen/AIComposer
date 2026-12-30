@@ -1591,6 +1591,23 @@ class SceneEditorImpl:
                     out.append({"kind": "transcript", "path": "", "select": "", "placeholder": True,
                                 "tile": "无文字稿", "title": "（没有文字稿）",
                                 "detail": "双击：现在转录" if media_path else "先加音频或 mp4，才能转录"})
+                from utility import story_suno as _story_suno_mod
+
+                suno_audios = _story_suno_mod.suno_audio_files_of(video_detail)
+                extra_suno = [
+                    sp for sp in suno_audios
+                    if not (media_path and os.path.normcase(os.path.abspath(sp)) == os.path.normcase(os.path.abspath(media_path)))
+                ]
+                for i, spath in enumerate(extra_suno, 1):
+                    slabel = f"SUNO 音频 {i}/{len(extra_suno)}" if len(extra_suno) > 1 else "SUNO 音频"
+                    out.append({
+                        "kind": "audio",
+                        "path": spath,
+                        "select": "media",
+                        "suno_audio": True,
+                        "title": f"{slabel}：{os.path.basename(spath)}",
+                        "detail": "▶ 播放 · SUNO 生成的音频原材料。双击打开",
+                    })
                 for overview_kind, overview_label, overview_slot in (
                     ("audio_overview", "语音概览", "audio"),
                     ("video_overview", "视频概览", "video"),
@@ -1757,6 +1774,13 @@ class SceneEditorImpl:
                 if kind == "image":
                     key = os.path.normcase(os.path.abspath(path))
                     _set_cover_list([p for p in _material_images() if os.path.normcase(os.path.abspath(p)) != key])
+                    return
+                if entry.get("suno_audio"):
+                    from utility import story_suno as _story_suno_mod
+
+                    _story_suno_mod.remove_suno_audio_file(video_detail, path)
+                    persist(video_detail, parent=dlg)
+                    _sync_material_widgets()
                     return
                 program_kind = entry.get("program_kind") or ""
                 if program_kind:
@@ -4491,11 +4515,53 @@ class SceneEditorImpl:
                         else:
                             dynamic_cast_chk.pack_forget()
 
+                    if callable(on_save_story):
+                        def _on_suno_audio_attached() -> None:
+                            sync_m = scene_ui.get("sync_material_widgets")
+                            if callable(sync_m):
+                                try:
+                                    sync_m()
+                                except Exception:
+                                    pass
+                            drop_ctx_s = getattr(dlg, "_summary_drop_ctx", None)
+                            refresh_s = drop_ctx_s.get("refresh_feature_media_row") if isinstance(drop_ctx_s, dict) else None
+                            if callable(refresh_s):
+                                try:
+                                    refresh_s()
+                                except Exception:
+                                    pass
+
+                        def _open_story_suno():
+                            from gui.story_suno_dialog import open_story_suno_dialog
+
+                            try:
+                                _ch_path = (self.channel_path or "").strip()
+                            except NameError:
+                                _ch_path = ""
+                            open_story_suno_dialog(
+                                dlg,
+                                video_detail,
+                                persist_fn=lambda vd: persist(vd, parent=dlg),
+                                analysis_draft=_story_analysis_text(video_detail, scene_ui),
+                                channel_path=_ch_path,
+                                on_audio_attached=_on_suno_audio_attached,
+                            )
+
+                        scene_ui["suno_story_btn"] = ttk.Button(
+                            scene_ui["prompt_combo"].master,
+                            text="SUNO",
+                            command=_open_story_suno,
+                            style=smart_style,
+                        )
+
                     scene_ui["sync_dynamic_chk"] = _sync_dynamic_chk
                     from utility import cast_preset as _cast_dyn0
                     _sync_dynamic_chk(bool(_cast_dyn0.mode_for_label((prompt_combo_var.get() or "").strip())))
                     # t268: 按钮一律登记进 GenRow（下拉 → 步数 → 共 N 集 → 分隔线 → 按钮），不再各自 pack(after=…)
-                    for _b, _k in ((program_btn, "program"), (cast_btn, "cast"), (smart_btn, "smart")):
+                    scene_ui["gen_row"].add(program_btn, "program", padx=gen_row_mod.BUTTON_PADX)
+                    if "suno_story_btn" in scene_ui:
+                        scene_ui["gen_row"].add(scene_ui["suno_story_btn"], "suno", padx=gen_row_mod.BUTTON_PADX)
+                    for _b, _k in ((cast_btn, "cast"), (smart_btn, "smart")):
                         scene_ui["gen_row"].add(_b, _k, padx=gen_row_mod.BUTTON_PADX)
                     scene_ui["gen_row"].relayout()
 

@@ -26,7 +26,62 @@ def dual_servers(backend=None) -> list:
     return list(config.MINIMAX_VARIANTS)
 
 
+def is_ltx25_key(key: str) -> bool:
+    return str(key or "").strip().lower() == str(getattr(config, "LTX25_SERVER_KEY", "ltx25_asus_ai")).lower()
+
+
+def is_longcat_key(key: str) -> bool:
+    return str(key or "").strip().lower() == str(getattr(config, "LONGCAT_SERVER_KEY", "longcat_asus_ai")).lower()
+
+
+def is_infinitetalk_4_key(key: str) -> bool:
+    return str(key or "").strip().lower() == str(getattr(config, "INFINITETALK_4_SERVER_KEY", "infinitetalk_4_asus_ai")).lower()
+
+
+def is_infinitetalk_key(key: str) -> bool:
+    return (str(key or "").strip().lower() == str(getattr(config, "INFINITETALK_SERVER_KEY", "infinitetalk_asus_ai")).lower()
+            or is_infinitetalk_4_key(key))
+
+
+def job_video_model(extra, server_key: str = "") -> str:
+    """t509u: Determine selected video model (minimax / ltx / longcat) from extra / server_key.
+    Explicit extra["video_model"] always wins over video_kind; legacy use_ltx25 / talk without video_model -> ltx."""
+    ex = extra or {}
+    vm = str(ex.get("video_model") or "").strip().lower()
+    if vm in ("minimax", "ltx", "longcat", "infinitetalk", "infinitetalk_4"):
+        return vm
+    if is_infinitetalk_key(server_key) or bool(ex.get("use_infinitetalk")):
+        if is_infinitetalk_4_key(server_key):
+            return "infinitetalk_4"
+        if bool(ex.get("use_infinitetalk")) and str(ex.get("infinitetalk_steps") or "") == "4":
+            return "infinitetalk_4"
+        return "infinitetalk"
+    if is_longcat_key(server_key) or bool(ex.get("use_longcat")):
+        return "longcat"
+    if is_ltx25_key(server_key) or bool(ex.get("use_ltx25")):
+        return "ltx"
+    if str(ex.get("video_kind") or "").strip().lower() == "talk":
+        return "ltx"
+    return "minimax"
+
+
+def is_ltx25_job(extra) -> bool:
+    return job_video_model(extra) == "ltx"
+
+
+def is_longcat_job(extra) -> bool:
+    return job_video_model(extra) == "longcat"
+
+
 def server_label(key: str) -> str:
+    if is_ltx25_key(key):
+        return str(getattr(config, "LTX25_SERVER_LABEL", "LTX-2.5 ComfyUI asus-ai"))
+    if is_longcat_key(key):
+        return str(getattr(config, "LONGCAT_SERVER_LABEL", "LongCat ComfyUI asus-ai"))
+    if is_infinitetalk_4_key(key):
+        return str(getattr(config, "INFINITETALK_4_SERVER_LABEL", "InfiniteTalk 4步 ComfyUI asus-ai"))
+    if is_infinitetalk_key(key):
+        return str(getattr(config, "INFINITETALK_SERVER_LABEL", "InfiniteTalk ComfyUI asus-ai"))
     for table in (config.MINIMAX_VARIANTS, getattr(config, "TELA_VARIANTS", {})):
         if key in table:
             return table[key]["label"]
@@ -34,6 +89,12 @@ def server_label(key: str) -> str:
 
 
 def server_url(key: str) -> str:
+    if is_ltx25_key(key):
+        return str(getattr(config, "LTX25_COMFY_URL", "http://192.168.1.185:8188"))
+    if is_longcat_key(key):
+        return str(getattr(config, "LONGCAT_COMFY_URL", getattr(config, "LTX25_COMFY_URL", "http://192.168.1.185:8188")))
+    if is_infinitetalk_key(key):
+        return str(getattr(config, "INFINITETALK_COMFY_URL", getattr(config, "LTX25_COMFY_URL", "http://192.168.1.185:8188")))
     if config.is_tela(key):
         return config.tela_variant(key)["url"]
     return config.minimax_variant(key)["url"]
@@ -148,7 +209,84 @@ def pick_dual_server(status=None, backend=None) -> str:
 
 
 def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, status=None, server_key=None) -> str:
-    """t190u: 原来 llm_api 里的 MiniMax 分支（单场提交和双机全集共用）。返回 mp4 路径。"""
+    """t190u: 原来 llm_api 里的 MiniMax 分支（单场提交和双机全集共用）。返回 mp4 路径。
+    t503u: 「配说话唱歌」(video_kind == 'talk' 或 extra['use_ltx25']) 走 asus-ai (192.168.1.185) ComfyUI LTX-2.5。"""
+    _vmodel = job_video_model(extra, server_key or "")
+    if _vmodel == "ltx":
+        from utility import ltx25_video as _ltx
+
+        _ex = dict(extra or {})
+        _st = status if callable(status) else (lambda m: print("🎬 " + str(m)))
+        _img = image_path or (image_paths[0] if image_paths else "")
+        _aud = str(_ex.get("scene_audio") or "").strip()
+        if not _img:
+            raise ValueError("LTX-2.5 没有起始图")
+        if not _aud:
+            raise ValueError("LTX-2.5 需要场景音频，当前场景没有音频，请改选 MiniMax 或先添加场景音频。")
+        _dest = dest_dir or config.WORKING_DIR
+        os.makedirs(_dest, exist_ok=True)
+        _out = os.path.join(_dest, time.strftime("ltx25_%Y%m%d_%H%M%S") + "_asus_ai.mp4")
+        return _ltx.generate_ltx25_video(
+            image_path=_img,
+            audio_path=_aud,
+            prompt=str(prompt or ""),
+            output_path=_out,
+            orientation=str(_ex.get("orientation") or "landscape"),
+            comfy_url=str(getattr(config, "LTX25_COMFY_URL", "http://192.168.1.185:8188")),
+            video_kind=str(_ex.get("video_kind") or "talk"),
+            cap_seconds=_ex.get("video_cap_seconds"),
+            status=_st,
+        )
+    if _vmodel == "longcat":
+        from utility import longcat_video as _lc
+
+        _ex = dict(extra or {})
+        _st = status if callable(status) else (lambda m: print("🎬 " + str(m)))
+        _img = image_path or (image_paths[0] if image_paths else "")
+        _aud = str(_ex.get("scene_audio") or "").strip()
+        if not _img:
+            raise ValueError("LongCat 没有起始图")
+        if not _aud:
+            raise ValueError("LongCat 需要场景音频，当前场景没有音频，请改选 MiniMax 或先添加场景音频。")
+        _dest = dest_dir or config.WORKING_DIR
+        os.makedirs(_dest, exist_ok=True)
+        _out = os.path.join(_dest, time.strftime("longcat_%Y%m%d_%H%M%S") + "_asus_ai.mp4")
+        return _lc.generate_longcat_video(
+            image_path=_img,
+            audio_path=_aud,
+            prompt=str(prompt or ""),
+            output_path=_out,
+            orientation=str(_ex.get("orientation") or "landscape"),
+            comfy_url=str(getattr(config, "LONGCAT_COMFY_URL", getattr(config, "LTX25_COMFY_URL", "http://192.168.1.185:8188"))),
+            video_kind=str(_ex.get("video_kind") or "talk"),
+            cap_seconds=_ex.get("video_cap_seconds"),
+            status=_st,
+        )
+    if _vmodel in ("infinitetalk", "infinitetalk_4"):
+        from utility import infinitetalk_video as _it
+
+        _ex = dict(extra or {})
+        _st = status if callable(status) else (lambda m: print("🎬 " + str(m)))
+        _img = image_path or (image_paths[0] if image_paths else "")
+        _aud = str(_ex.get("scene_audio") or "").strip()
+        if not _img:
+            raise ValueError("InfiniteTalk 没有起始图")
+        if not _aud:
+            raise ValueError("InfiniteTalk 需要场景音频，当前场景没有音频，请改选 MiniMax 或先添加场景音频。")
+        _dest = dest_dir or config.WORKING_DIR
+        os.makedirs(_dest, exist_ok=True)
+        _out = os.path.join(_dest, time.strftime("infinitetalk_%Y%m%d_%H%M%S") + "_asus_ai.mp4")
+        return _it.generate_infinitetalk_video(
+            image_path=_img,
+            audio_path=_aud,
+            prompt=str(prompt or ""),
+            output_path=_out,
+            orientation=str(_ex.get("orientation") or "landscape"),
+            comfy_url=str(getattr(config, "INFINITETALK_COMFY_URL", getattr(config, "LTX25_COMFY_URL", "http://192.168.1.185:8188"))),
+            video_kind=str(_ex.get("video_kind") or "talk"),
+            status=_st,
+            steps=4 if _vmodel == "infinitetalk_4" else 6,
+        )
     try:  # t244 / t321u: 提交前保证禁字幕句只有一句，且在第一行（旧的重复句清掉）
         from config_prompt import ensure_h3_monologue_no_lipsync_rules, ensure_video_no_subtitle_first_line
         prompt = ensure_video_no_subtitle_first_line(prompt)

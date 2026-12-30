@@ -72,7 +72,7 @@ class PickDualServerTest(unittest.TestCase):
                 mmd.pick_dual_server(None, "minimax_tela")
             with self.assertRaises(RuntimeError) as c2:
                 mmd.pick_dual_server(None, "minimax_5060")
-        self.assertIn("3 台 tela 都连不上", str(c1.exception))  # 2026-12-23: tela 三台
+        self.assertIn("2 台 tela 都连不上", str(c1.exception))  # t503u: 185 专跑 LTX-2.5，tela 两台
         self.assertIn("MiniMax tela", str(c1.exception))
         self.assertIn("两台 ComfyUI 都连不上", str(c2.exception))
 

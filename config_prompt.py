@@ -11291,6 +11291,8 @@ def import_should_dub(scene) -> bool:
     kind = str(rec.get("video_kind") or "") if isinstance(rec, dict) else ""
     if kind == "speak":
         return False
+    if isinstance(rec, dict) and (rec.get("ltx25") or rec.get("longcat") or rec.get("infinitetalk")):
+        return False
     if isinstance(rec, dict) and rec.get(NO_SPEECH_RECORD_KEY):
         return True
     if kind and video_dub_scene_audio(kind, has_audio):

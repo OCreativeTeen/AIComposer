@@ -471,7 +471,8 @@ class GeminiPdfSubmit(unittest.TestCase):
         self.assertIn("return cli_auto_allows_file(file_kind,", src)
         self.assertIn("if not _auto_files_ok(text_backend_override):", src)
         self.assertIn("or not _auto_files_ok():", src)
-        self.assertIn("if auto_var.get() and _auto_files_ok():", src)
+        self.assertIn("if auto_var.get() and _auto_files_ok() and not _wait_for_model:", src)
+        self.assertIn('_wait_for_model = win_mode == "text" and not str(extra_params.get("text_backend") or "").strip()', src)
         self.assertIn("gemini_cdp.ask_text_with_file(prompt, attachment, status=_cli_set_status)", src)
         self.assertNotIn("or cli_busy[0] or file_kind:", src)  # 旧的「有文件一律不自动」
         self.assertNotIn("if auto_var.get() and not file_kind:", src)

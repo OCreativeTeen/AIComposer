@@ -48,17 +48,18 @@ class MiniMaxWorkflowOptionsTest(unittest.TestCase):
         self.src = src
 
     def test_only_two_options_fast8_first(self):
-        self.assertEqual([k for k, _ in self.sdp.MINIMAX_H3_WORKFLOW_OPTIONS], ["r2v_fast8", "r2v_pika6"])
+        # t509u: MiniMax 固定 FastH3，只剩一个选项
+        self.assertEqual([k for k, _ in self.sdp.MINIMAX_H3_WORKFLOW_OPTIONS], ["r2v_fast8"])
         self.assertEqual(self.sdp.MINIMAX_H3_WORKFLOW_DEFAULT, "r2v_fast8")
 
     def test_old_values_map_to_fast8(self):
         n = self.sdp.normalize_h3_workflow
         for raw in (None, "", "i2v", "r2v", "original", "bogus", "r2v_fast8"):
             self.assertEqual(n(raw), "r2v_fast8")
-        self.assertEqual(n("r2v_pika6"), "r2v_pika6")
+        self.assertEqual(n("r2v_pika6"), "r2v_fast8")  # t509u: 旧的 Pika 6 步也映射到 FastH3
         for raw in (None, "i2v", "r2v"):
             self.assertEqual(self.sdp.minimax_workflow_for(raw), self.sdp.MINIMAX_H3_FAST8_WORKFLOW)
-        self.assertEqual(self.sdp.minimax_workflow_for("r2v_pika6"), self.sdp.MINIMAX_H3_PIKA6_WORKFLOW)
+        self.assertEqual(self.sdp.minimax_workflow_for("r2v_pika6"), self.sdp.MINIMAX_H3_FAST8_WORKFLOW)
         self.assertNotIn("MINIMAX_H3_R2V_WORKFLOW", self.src)
 
     def test_both_workflow_files_are_reference_workflows(self):
@@ -73,10 +74,11 @@ class MiniMaxWorkflowOptionsTest(unittest.TestCase):
         dlg = _src("gui/video_prompt_dialog.py")
         for gone in ("原工作流（无参考图）", "参考图工作流（人物肖像）", '("i2v", "r2v"'):
             self.assertNotIn(gone, dlg)
-        self.assertIn("for value, label in _sdp_wf.MINIMAX_H3_WORKFLOW_OPTIONS:", dlg)
-        self.assertIn('_sdp_wf.normalize_h3_workflow(_sv.get("h3_workflow"))', dlg)
-        # both kept workflows collect portraits, then the t392u presence check filters them
-        self.assertIn('normalize_h3_workflow(h3_wf_var.get()) in ("r2v_fast8", "r2v_pika6")', dlg)
+        # t509u: 窗口里不再有 MiniMax 工作流单选，改为「视频模型」（MiniMax 固定 FastH3 / LTX / LongCat）
+        self.assertIn('text="视频模型"', dlg)
+        self.assertIn("VIDEO_MODEL_OPTIONS", dlg)
+        self.assertNotIn("MINIMAX_H3_WORKFLOW_OPTIONS", dlg)
+        # the FastH3 workflow collects portraits, then the t392u presence check filters them
         self.assertIn("_spres.portraits_for_missing(", dlg)
         self.assertNotIn("原工作流（无参考图）", _src("utility/sd_image_processor.py"))
 

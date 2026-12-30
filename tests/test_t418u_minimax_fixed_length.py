@@ -76,7 +76,7 @@ class DialogWiringTest(unittest.TestCase):
 
     def test_on_go_uses_fixed_length(self):
         go = DLG.split("    def on_go(", 1)[1].split("\n    def ", 1)[0]
-        self.assertIn("minimax_named_seconds", go)
+        self.assertIn("minimax_cap_seconds", go)
         self.assertIn("_secs = float(_sdp.minimax_submit_seconds(_dur))", go)
         self.assertIn('video_kind', go)
 
@@ -86,7 +86,7 @@ class DialogWiringTest(unittest.TestCase):
         self.assertLess(seg.index("return 1"), seg.index('episode.get("segments")'))
 
     def test_length_box_switches(self):
-        self.assertIn('("15s", "15秒"), ("10s", "10秒"), ("5s", "5秒")', DLG)
+        self.assertIn('MINIMAX_CAP_CHOICES = (("15s", "最长15秒"), ("10s", "最长10秒"))', DLG)
         self.assertIn('text="自动", value="auto"', DLG)
         self.assertIn('text="视频类型"', DLG)
         sb = DLG.split("    def _sync_backend(", 1)[1].split("\n    def ", 1)[0]

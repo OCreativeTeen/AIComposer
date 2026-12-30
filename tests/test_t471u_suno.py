@@ -351,6 +351,82 @@ class GenerateTest(unittest.TestCase):
         names, sizes, _c = self._run(page)
         self.assertEqual(sorted(names), ["clip 1.mp3", "clip 2.mp3"])
 
+    def test_empty_save_is_dropped_and_folder_file_is_used(self):
+        page = FakePage([_clip(A)], [[_clip(N1), _clip(A)]])
+        clock = Clock()
+        orig = page.expect_download
+
+        def empty_download(timeout=None):
+            cm = orig(timeout)
+
+            class W:
+                def __enter__(s):
+                    s.h = cm.__enter__()
+                    return s.h
+
+                def __exit__(s, *a):
+                    r = cm.__exit__(*a)
+                    name = s.h.value.suggested_filename
+                    s.h.value = FakeDownload(b"tiny", name)
+                    return r
+            return W()
+
+        page.expect_download = empty_download
+        with tempfile.TemporaryDirectory() as dl:
+            page.dl_dir = dl
+            real = os.path.join(dl, "Clip 1.mp3")
+
+            def drop_real_after_click():
+                if page.downloads and not os.path.isfile(real):
+                    _w(real, MP3)
+
+            orig_sleep = clock.sleep
+
+            def sleep(s):
+                drop_real_after_click()
+                orig_sleep(s)
+
+            path = sc.download_clip(page, _clip(N1), dl, sleep=sleep, now=clock.now)
+            self.assertEqual(os.path.basename(path), "Clip 1.mp3")
+            self.assertGreaterEqual(os.path.getsize(path), sc.MIN_AUDIO_BYTES)
+            self.assertFalse(os.path.isfile(os.path.join(dl, "Clip 1.mp3")) and os.path.getsize(path) < sc.MIN_AUDIO_BYTES)
+
+    def test_chrome_cdp_download_waits_for_downloads_folder(self):
+        page = FakePage([_clip(A)], [[_clip(N1), _clip(A)]], dl_mode="folder")
+        calls = []
+
+        class Session:
+            def send(self, method, params=None):
+                calls.append((method, dict(params or {})))
+                if method == "Target.getTargetInfo":
+                    return {"targetInfo": {"browserContextId": "CTX1"}}
+                return {}
+
+            def detach(self):
+                calls.append(("detach", {}))
+
+        class Browser:
+            def new_browser_cdp_session(self):
+                return Session()
+
+        class Context:
+            browser = Browser()
+
+            def new_cdp_session(self, page):
+                return Session()
+
+        page.context = Context()
+        clock = Clock()
+        with tempfile.TemporaryDirectory() as dl:
+            page.dl_dir = dl
+            path = sc.download_clip(page, _clip(N1), dl, sleep=clock.sleep, now=clock.now)
+            self.assertEqual(os.path.basename(path), "clip 1.mp3")
+            self.assertGreaterEqual(os.path.getsize(path), sc.MIN_AUDIO_BYTES)
+        behaviors = [p.get("behavior") for m, p in calls if m == "Browser.setDownloadBehavior"]
+        self.assertEqual(behaviors[0], "allow")
+        self.assertEqual(behaviors[-1], "default")
+        self.assertTrue(any(m == "Browser.setDownloadBehavior" and p.get("browserContextId") == "CTX1" for m, p in calls))
+
     def test_nothing_downloaded_raises(self):
         page = FakePage([_clip(A)], [[_clip(N1), _clip(N2), _clip(A)]], dl_mode="none")
         with self.assertRaises(RuntimeError) as cm:

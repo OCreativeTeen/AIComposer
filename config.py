@@ -960,33 +960,69 @@ COMFYUI_VIDEO_URL = _env("COMFYUI_VIDEO_URL", "http://192.168.1.36:8188")
 # key 还是原来的 minimax_5070ti / minimax_5060（旧设置照样认），2026-12-08g 只把显示名改成机器名。
 # 地址可用 COMFYUI_VIDEO_URL_5070TI / COMFYUI_VIDEO_URL_5060 覆盖。
 # 两台都用 MiniMax_H3_api_5070.json（Blackwell，nvfp4、exact_low_vram）。
+# t503u: 192.168.1.185 (asus-ai) 不再跑 MiniMax H3 / tela，改专跑 ComfyUI LTX-2.5（配说话唱歌）。
+# MiniMax H3 ComfyUI 仅保留 I12700 (192.168.1.36)；tela 仅保留 I12700 (192.168.1.36) 与 AMD-5600 (192.168.1.102)。
 MINIMAX_VARIANTS = {
     "minimax_5070ti": {"label": "MiniMax ComfyUI I12700", "url": _env("COMFYUI_VIDEO_URL_5070TI", "http://192.168.1.36:8188"),
                        "workflow": "MiniMax_H3_api_5070.json"},
-    "minimax_5060": {"label": "MiniMax ComfyUI asus-ai", "url": _env("COMFYUI_VIDEO_URL_5060", "http://192.168.1.185:8188"),
-                     "workflow": "MiniMax_H3_api_5070.json"},
 }
-# 「MiniMax 双机」（旧 key）：2026-12-08g 起 ComfyUI / tela 两个选项在全集提交时都两台一起做，谁先空出来谁接下一场。
+# 「MiniMax 双机」（旧 key）：2026-12-08g 起 ComfyUI / tela 两个选项在全集提交时都多机一起做，谁先空出来谁接下一场。
 MINIMAX_DUAL_KEY = "minimax_dual"
 MINIMAX_DUAL_LABEL = "MiniMax 双机"
-# 2026-12-08c: 「MiniMax 双机」改成「MiniMax tela」：同样的 H3 参考图生成，在 asus-ai（192.168.1.185，5070 Ti）上用 tela 跑
-#   （D:\tela，FastH3 Omni int8）。AIComposer 通过 asus-ai 上的 tela bridge（D:\tela\bridge，端口 8766，只给局域网）提交。
-#   2026-12-08g: 旧设置里的 minimax_dual 回到 ComfyUI（见 minimax_variant_key）。
 MINIMAX_TELA_KEY = "minimax_tela"
 MINIMAX_TELA_LABEL = "MiniMax tela"
-TELA_BRIDGE_URL = _env("TELA_BRIDGE_URL", "http://192.168.1.185:8766")
 TELA_REF_SIZE = _env("TELA_REF_SIZE", "0.5mp")  # 每张参考图的像素预算（tela --ref path:0.5mp）
-# 2026-12-08g: 两台都有 tela bridge（D:\tela\bridge，端口 8766）。minimax_tela 还是 asus-ai（旧设置不变），
-#   minimax_tela_i12700 是 I12700。全集提交时 tela / ComfyUI 都两台一起做（utility.minimax_dual.DualRunner）。
 TELA_BRIDGE_URL_I12700 = _env("TELA_BRIDGE_URL_I12700", "http://192.168.1.36:8766")
-TELA_VARIANTS = {
-    MINIMAX_TELA_KEY: {"label": "MiniMax tela asus-ai", "url": TELA_BRIDGE_URL},
-    "minimax_tela_i12700": {"label": "MiniMax tela I12700", "url": TELA_BRIDGE_URL_I12700},
-}
-# 2026-12-23: 新机器 AMD-5600（192.168.1.102，5070 Ti）也有 tela bridge（端口 8766）。
-#   只加进 tela：全集 / 表演故事提交时三台 tela 一起做；ComfyUI（8188）的机器列表不变。
 TELA_BRIDGE_URL_AMD5600 = _env("TELA_BRIDGE_URL_AMD5600", "http://192.168.1.102:8766")
-TELA_VARIANTS["minimax_tela_amd5600"] = {"label": "MiniMax tela AMD-5600", "url": TELA_BRIDGE_URL_AMD5600}
+TELA_DEFAULT_VARIANT = "minimax_tela_i12700"
+TELA_VARIANTS = {
+    "minimax_tela_i12700": {"label": "MiniMax tela I12700", "url": TELA_BRIDGE_URL_I12700},
+    "minimax_tela_amd5600": {"label": "MiniMax tela AMD-5600", "url": TELA_BRIDGE_URL_AMD5600},
+}
+# t503u: asus-ai (192.168.1.185) 专用 ComfyUI LTX-2.5（仅用于「配说话唱歌」）
+LTX25_COMFY_URL = _env("LTX25_COMFY_URL", "http://192.168.1.185:8188")
+LTX25_MACHINE_NAME = "asus-ai"
+LTX25_SERVER_KEY = "ltx25_asus_ai"
+LTX25_SERVER_LABEL = "LTX-2.5 ComfyUI asus-ai"
+LTX25_WORKFLOW_FILE = _env("LTX25_WORKFLOW_FILE", "LTX25_16GB_1080p_Audio2Video_Split30s_LowVRAM_Locked_API.json")
+LTX25_MAX_SECONDS = 30.0
+LTX25_FPS = 24
+# t509u: 「视频模型」三选一（MiniMax 固定 FastH3 / LTX / LongCat），用户可对所有视频类型手动选择
+VIDEO_MODEL_OPTIONS = (("minimax", "MiniMax H3"), ("infinitetalk", "InfiniteTalk"), ("ltx", "LTX"), ("longcat", "LongCat"))
+# t511u: InfiniteTalk（asus-ai 192.168.1.185 ComfyUI，832×480，6 步 + SageAttention，RTX VSR 1080p）
+INFINITETALK_COMFY_URL = _env("INFINITETALK_COMFY_URL", LTX25_COMFY_URL)
+INFINITETALK_SERVER_KEY = "infinitetalk_asus_ai"
+INFINITETALK_SERVER_LABEL = "InfiniteTalk ComfyUI asus-ai"
+INFINITETALK_WORKFLOW_FILE = _env("INFINITETALK_WORKFLOW_FILE", "InfiniteTalk_832x480_6step_Sage_RTX_VSR_1080p_API.json")
+INFINITETALK_FPS = 25
+# t516u: 同一个 asus-ai ComfyUI；旧 key "infinitetalk" 保持 6 步，"infinitetalk_4" 为 4 步
+INFINITETALK_4_SERVER_KEY = "infinitetalk_4_asus_ai"
+INFINITETALK_4_SERVER_LABEL = "InfiniteTalk 4步 ComfyUI asus-ai"
+INFINITETALK_4_WORKFLOW_FILE = "InfiniteTalk_832x480_4step_Sage_RTX_VSR_1080p_API.json"
+LONGCAT_COMFY_URL = _env("LONGCAT_COMFY_URL", LTX25_COMFY_URL)
+LONGCAT_SERVER_KEY = "longcat_asus_ai"
+LONGCAT_SERVER_LABEL = "LongCat ComfyUI asus-ai"
+LONGCAT_WORKFLOW_FILE = _env("LONGCAT_WORKFLOW_FILE", "LongCat16_Avatar_INT8_RTX_VSR_1080p_API.json")
+LONGCAT_FPS = 25
+
+
+def default_video_model(video_kind: str = "") -> str:
+    """t509u: 默认保持原有行为——配说话唱歌默认 LTX，其余视频类型默认 MiniMax。"""
+    return "ltx" if str(video_kind or "").strip().lower() == "talk" else "minimax"
+
+
+def normalize_video_model(value, *, video_kind: str = "") -> str:
+    """t509u: 规范化视频模型选择 -> minimax / ltx / longcat；旧值 r2v_fast8 / r2v_pika6 映射为 minimax。"""
+    raw = str(value or "").strip().lower()
+    if raw in ("minimax", "ltx", "longcat", "infinitetalk"):
+        return raw
+    if raw in ("infinite_talk", "infinite-talk", "infinitetalk_asus_ai", "infinitetalk_4", "infinitetalk_4_asus_ai"):
+        return "infinitetalk"
+    if raw in ("ltx25", "ltx-2.5", "ltx_25"):
+        return "ltx"
+    if raw in ("r2v_fast8", "r2v_pika6", "fasth3", "pika", "i2v", "r2v"):
+        return "minimax"
+    return default_video_model(video_kind)
 # 生场视频窗口里的两个 MiniMax 选项（单选的值还是 minimax_5070ti / minimax_tela，旧设置照样认）
 MINIMAX_COMFY_DUAL_LABEL = "MiniMax H3 ComfyUI 双机"
 MINIMAX_TELA_DUAL_LABEL = "MiniMax H3 tela 双机"
@@ -1006,26 +1042,27 @@ def is_minimax(backend) -> bool:
 
 
 def minimax_variant_key(backend) -> str:
-    """tela 两台、ComfyUI 两台原样返回；旧的 minimax_dual（原 ComfyUI 双机）→ ComfyUI（第一台）。
-    不认识的 minimax_* 用 I12700 的 ComfyUI。不是 MiniMax 返回 ''。"""
+    """tela、ComfyUI 的 key 原样返回；minimax_tela 保留为 tela 双机总开关；旧 minimax_5060 / minimax_dual → I12700。
+    不是 MiniMax 返回 ''。"""
     b = str(backend or "").strip().lower()
     if not b.startswith("minimax"):
         return ""
-    if b in TELA_VARIANTS or b in MINIMAX_VARIANTS:
+    if b == MINIMAX_TELA_KEY or b in TELA_VARIANTS or b in MINIMAX_VARIANTS:
         return b
-    return MINIMAX_DEFAULT_VARIANT  # 2026-12-08g: minimax_dual 回到 ComfyUI（现在 ComfyUI 本身就是双机）
+    return MINIMAX_DEFAULT_VARIANT
 
 
 def is_tela(backend) -> bool:
-    """2026-12-08g: minimax_tela / minimax_tela_i12700 → True。"""
-    return str(backend or "").strip().lower() in TELA_VARIANTS
+    """t503u: minimax_tela（双机选项）或 TELA_VARIANTS 里的具体机器 → True。"""
+    b = str(backend or "").strip().lower()
+    return b == MINIMAX_TELA_KEY or b in TELA_VARIANTS
 
 
 def tela_variant(backend) -> dict:
-    """{'key', 'label', 'url', 'workflow': '', 'tela': True}；不是 tela 的 key 用 asus-ai 那台。"""
+    """{'key', 'label', 'url', 'workflow': '', 'tela': True}；不是具体机器 key 时用第一台在线配置的 tela（I12700）。"""
     key = str(backend or "").strip().lower()
     if key not in TELA_VARIANTS:
-        key = MINIMAX_TELA_KEY
+        key = TELA_DEFAULT_VARIANT if TELA_DEFAULT_VARIANT in TELA_VARIANTS else next(iter(TELA_VARIANTS))
     return dict(TELA_VARIANTS[key], key=key, workflow="", tela=True)
 
 

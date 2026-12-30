@@ -1903,6 +1903,13 @@ class ChannelVideosDialogImpl:
                     set_screen_ready(config.SCREEN_STORY_ROOT, False)
                 except Exception:
                     pass
+                _suno_ctx = getattr(summary_window, "_summary_drop_ctx", None)
+                _suno_before = _suno_ctx.get("before_story_switch_suno") if isinstance(_suno_ctx, dict) else None
+                if callable(_suno_before):
+                    try:
+                        _suno_before()
+                    except Exception:
+                        pass
                 for child in summary_window.winfo_children():
                     child.destroy()
             else:

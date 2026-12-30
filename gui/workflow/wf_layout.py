@@ -16,8 +16,6 @@ class LayoutMixin:
         row = ttk.Frame(shared_frame)
         row.pack(fill=tk.X)
 
-        ttk.Button(row, text="SUNO", command=self._open_suno_gui).pack(side=tk.RIGHT, padx=(4, 0))
-
         def _open_yt_download():
             from utility.youtube_download import open_youtube_download_dialog
 

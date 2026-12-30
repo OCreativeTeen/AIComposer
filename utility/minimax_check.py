@@ -12,19 +12,30 @@ from utility.minimax_dual import comfy_queue_load
 
 
 def minimax_machines() -> list:
-    """按 IP 合成两台机器。名字来自配置里的显示名。"""
+    """按 IP 合成视频生成机器：MiniMax（tela/ComfyUI）+ asus-ai LTX-2.5 ComfyUI。"""
     by_host = {}
     for spec in config.TELA_VARIANTS.values():
         host = urlparse(spec["url"]).hostname or ""
-        row = by_host.setdefault(host, {"host": host, "name": "", "tela_url": "", "comfy_url": ""})
+        row = by_host.setdefault(host, {"host": host, "name": "", "role": "minimax", "tela_url": "", "comfy_url": ""})
         row["tela_url"] = spec["url"]
         row["name"] = _machine_name(spec.get("label") or "") or row["name"]
     for spec in config.MINIMAX_VARIANTS.values():
         host = urlparse(spec["url"]).hostname or ""
-        row = by_host.setdefault(host, {"host": host, "name": "", "tela_url": "", "comfy_url": ""})
+        row = by_host.setdefault(host, {"host": host, "name": "", "role": "minimax", "tela_url": "", "comfy_url": ""})
         row["comfy_url"] = spec["url"]
         if not row["name"]:
             row["name"] = _machine_name(spec.get("label") or "")
+    ltx_url = str(getattr(config, "LTX25_COMFY_URL", "") or "").strip()
+    if ltx_url:
+        ltx_host = urlparse(ltx_url).hostname or ""
+        if ltx_host:
+            by_host[ltx_host] = {
+                "host": ltx_host,
+                "name": str(getattr(config, "LTX25_MACHINE_NAME", "asus-ai") or "asus-ai"),
+                "role": "ltx25",
+                "tela_url": "",
+                "comfy_url": ltx_url,
+            }
     rows = [row for row in by_host.values() if row["host"]]
     rows.sort(key=lambda item: _ip_key(item["host"]))
     for row in rows:
@@ -137,7 +148,12 @@ def check_minimax_machines(timeout: float = 3.0) -> dict:
         def do_ping() -> None:
             box["ping"] = ping_host(spec["host"], timeout_ms=1000)
 
+        role = str(spec.get("role") or "minimax")
+
         def do_tela() -> None:
+            if role == "ltx25":
+                box["tela"] = None
+                return
             box["tela"] = tela_health(spec["tela_url"], timeout) if spec.get("tela_url") else None
 
         def do_comfy() -> None:
@@ -152,15 +168,18 @@ def check_minimax_machines(timeout: float = 3.0) -> dict:
         health = box.get("tela")
         comfy = box.get("comfy")
         tela_ok = bool(health and health.get("ok"))
+        comfy_ok = comfy is not None
         row = {
             "name": spec["name"],
             "host": spec["host"],
+            "role": role,
             "ping_ok": ping_ok,
             "ping_ms": ping_ms,
-            "tela": _tela_line(health) if spec.get("tela_url") else "没有配置",
+            "tela": "不用于 tela（专跑 LTX-2.5）" if role == "ltx25" else (_tela_line(health) if spec.get("tela_url") else "没有配置"),
             "tela_ok": tela_ok,
             "comfy": _comfy_line(comfy) if spec.get("comfy_url") else "没有配置",
-            "ok": ping_ok and tela_ok,
+            "comfy_ok": comfy_ok,
+            "ok": (ping_ok and comfy_ok) if role == "ltx25" else (ping_ok and tela_ok),
         }
         with lock:
             out.append(row)
@@ -178,7 +197,11 @@ def check_minimax_machines(timeout: float = 3.0) -> dict:
         ready = False
     elif not bad:
         _cnt = {2: "两台", 3: "三台"}.get(len(out), f"{len(out)} 台")
-        summary = f"{_cnt}都能 ping 通，tela 都在运行。可以继续。"
+        _has_ltx = any(row.get("role") == "ltx25" for row in out)
+        summary = (
+            f"{_cnt}都能 ping 通，MiniMax tela 与 LTX-2.5 ComfyUI 都在运行。可以继续。"
+            if _has_ltx else f"{_cnt}都能 ping 通，tela 都在运行。可以继续。"
+        )
         ready = True
     else:
         summary = "、".join(bad) + " 没有准备好。可以继续进程序，生视频时没准备好的那台不会领任务。要先去看机器，就先不要进。"

@@ -15,7 +15,7 @@ import config  # noqa: E402
 class TelaConfigTest(unittest.TestCase):
     def test_options_and_legacy_dual(self):
         opts = dict(config.minimax_backend_options())
-        self.assertEqual(opts.get("minimax_tela"), "MiniMax tela asus-ai")
+        self.assertNotIn("minimax_tela", opts)
         self.assertEqual(opts.get("minimax_tela_i12700"), "MiniMax tela I12700")
         self.assertNotIn("minimax_dual", opts)
         # 2026-12-08g: 旧的 minimax_dual（原 ComfyUI 双机）回到 ComfyUI
@@ -30,18 +30,18 @@ class TelaConfigTest(unittest.TestCase):
         self.assertEqual(config.minimax_variant_key("minimax_tela_amd5600"), "minimax_tela_amd5600")
         self.assertTrue(config.is_tela("minimax_tela_amd5600"))
         self.assertEqual(config.tela_variant("minimax_tela_amd5600")["url"], "http://192.168.1.102:8766")
-        self.assertEqual(list(config.TELA_VARIANTS), ["minimax_tela", "minimax_tela_i12700", "minimax_tela_amd5600"])
-        self.assertEqual(list(config.MINIMAX_VARIANTS), ["minimax_5070ti", "minimax_5060"])  # ComfyUI 仍是两台
+        self.assertEqual(list(config.TELA_VARIANTS), ["minimax_tela_i12700", "minimax_tela_amd5600"])
+        self.assertEqual(list(config.MINIMAX_VARIANTS), ["minimax_5070ti"])  # t503u: 185 专跑 LTX-2.5
         self.assertTrue(config.TELA_BRIDGE_URL_I12700.startswith("http://192.168.1.36"))
         self.assertEqual(config.minimax_variant_key("minimax_5070ti"), "minimax_5070ti")
         self.assertEqual(config.minimax_variant_key("minimax_xyz"), config.MINIMAX_DEFAULT_VARIANT)
         self.assertTrue(config.is_minimax("minimax_tela"))
-        self.assertTrue(config.TELA_BRIDGE_URL.startswith("http://"))
 
     def test_dialog_radio_label(self):
         src = (ROOT / "gui" / "video_prompt_dialog.py").read_text(encoding="utf-8")
-        self.assertIn("MINIMAX_TELA_DUAL_LABEL", src)
-        self.assertIn("(_mm_single, _cfg_prefs.MINIMAX_COMFY_DUAL_LABEL)", src)
+        self.assertIn('("minimax", "MiniMax H3")', (ROOT / "config.py").read_text(encoding="utf-8"))
+        self.assertIn("MINIMAX_TELA_KEY", src)
+        self.assertNotIn("MINIMAX_COMFY_DUAL_LABEL", src)
         self.assertNotIn('"MiniMax 单机")', src)
         self.assertEqual(config.MINIMAX_COMFY_DUAL_LABEL, "MiniMax H3 ComfyUI 双机")
         self.assertEqual(config.MINIMAX_TELA_DUAL_LABEL, "MiniMax H3 tela 双机")
@@ -107,9 +107,9 @@ class TelaRoutingTest(unittest.TestCase):
         self.assertTrue(seen["v"].get("tela"))
         self.assertEqual(seen["v"]["url"], config.TELA_BRIDGE_URL_I12700)
         self.assertTrue(os.path.basename(out).endswith("_tela_i12700.mp4"))
-        seen, out = self._run("minimax_5070ti", server_key="minimax_5060")
+        seen, out = self._run("minimax_5070ti", server_key="minimax_5070ti")
         self.assertFalse(seen["v"].get("tela"))
-        self.assertEqual(seen["v"]["key"], "minimax_5060")
+        self.assertEqual(seen["v"]["key"], "minimax_5070ti")
 
     def test_pinned_machine_only_same_kind(self):
         seen, _ = self._run("minimax_tela_i12700")
@@ -141,7 +141,7 @@ class TelaRoutingTest(unittest.TestCase):
         for b in ("minimax_tela",):
             seen, out = self._run(b)
             self.assertTrue(seen["v"].get("tela"), b)
-            self.assertEqual(seen["v"]["url"], config.TELA_BRIDGE_URL)
+            self.assertEqual(seen["v"]["url"], config.TELA_BRIDGE_URL_I12700)
             self.assertTrue(os.path.basename(out).endswith("_tela.mp4"))
             self.assertEqual(len(seen["refs"]), 1)
 

@@ -19,7 +19,10 @@ class MachineListTest(unittest.TestCase):
         self.assertEqual([row["name"] for row in rows], ["I12700", "AMD-5600", "asus-ai"])
         self.assertEqual([row["host"] for row in rows], ["192.168.1.36", "192.168.1.102", "192.168.1.185"])
         by_host = {row["host"]: row for row in rows}
-        self.assertTrue(all(by_host[h]["tela_url"] and by_host[h]["comfy_url"] for h in ("192.168.1.36", "192.168.1.185")))
+        self.assertTrue(by_host["192.168.1.36"]["tela_url"] and by_host["192.168.1.36"]["comfy_url"])
+        self.assertEqual(by_host["192.168.1.185"]["role"], "ltx25")
+        self.assertEqual(by_host["192.168.1.185"]["tela_url"], "")
+        self.assertTrue(by_host["192.168.1.185"]["comfy_url"])
         self.assertEqual(by_host["192.168.1.102"]["tela_url"], "http://192.168.1.102:8766")
         self.assertEqual(by_host["192.168.1.102"]["comfy_url"], "")
 

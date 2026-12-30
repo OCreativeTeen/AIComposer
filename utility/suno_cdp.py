@@ -399,6 +399,124 @@ def snapshot_dir(path: str) -> dict:
     return out
 
 
+def _browser_of(page):
+    ctx = getattr(page, "context", None)
+    return getattr(ctx, "browser", None) if ctx is not None else None
+
+
+def arm_chrome_downloads(page, dl_dir: str):
+    """让这个 Chrome 把下载直接存进「下载」文件夹，并返回 CDP 会话。
+
+    Playwright 用 CDP 接上已开着的 Chrome 时，会把下载改存到临时目录。Suno 的 MP3 是 blob 下载，
+    再经 save_as 拷到「下载」时，文件名在、内容却是空的。改回 Chrome 自己存盘后，文件夹里才是完整音频。
+    假页面没有 CDP，返回 None，调用方继续走原来的下载事件。
+    """
+    browser = _browser_of(page)
+    if browser is None or not hasattr(browser, "new_browser_cdp_session"):
+        return None
+    os.makedirs(dl_dir, exist_ok=True)
+    session = None
+    try:
+        session = browser.new_browser_cdp_session()
+        params = {
+            "behavior": "allow",
+            "downloadPath": os.path.abspath(dl_dir),
+            "eventsEnabled": True,
+        }
+        ctx_id = _page_browser_context_id(page)
+        if ctx_id:
+            params["browserContextId"] = ctx_id
+        session.send("Browser.setDownloadBehavior", params)
+        return session
+    except Exception as exc:  # noqa: BLE001
+        print(f"[suno_cdp] 没能让 Chrome 直接存到「下载」：{exc}")
+        if session is not None:
+            try:
+                session.detach()
+            except Exception:  # noqa: BLE001
+                pass
+        return None
+
+
+def _page_browser_context_id(page) -> str:
+    try:
+        session = page.context.new_cdp_session(page)
+    except Exception:  # noqa: BLE001
+        return ""
+    try:
+        info = session.send("Target.getTargetInfo") or {}
+        target = info.get("targetInfo") if isinstance(info, dict) else None
+        if isinstance(target, dict):
+            return str(target.get("browserContextId") or "")
+        return ""
+    except Exception:  # noqa: BLE001
+        return ""
+    finally:
+        try:
+            session.detach()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def restore_chrome_downloads(session) -> None:
+    """下载结束后把 Chrome 的下载方式交还给浏览器自己，避免一直改着用户的下载目录。"""
+    if session is None:
+        return
+    try:
+        session.send("Browser.setDownloadBehavior", {"behavior": "default"})
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        session.detach()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _download_still_writing(before: dict, path: str) -> bool:
+    now = snapshot_dir(path)
+    for name, mt in now.items():
+        low = name.lower()
+        if not (low.endswith(".crdownload") or low.endswith(".tmp") or low.endswith(".mp3")):
+            continue
+        if name not in before or before[name] < mt:
+            full = os.path.join(path, name)
+            try:
+                if low.endswith(".mp3") and os.path.getsize(full) >= MIN_AUDIO_BYTES:
+                    continue
+            except OSError:
+                pass
+            return True
+    return False
+
+
+def wait_new_audio(before: dict, dl_dir: str, *, check: str = "", cid: str = "", title: str = "",
+                   timeout_s: float = DOWNLOAD_TIMEOUT_S, sleep=time.sleep, now=time.monotonic) -> str:
+    """等「下载」里出现这个 clip 的完整音频。文件还在变大、或还留着 .crdownload 时继续等。"""
+    deadline = now() + max(float(timeout_s), 0.0)
+    last_size = {}
+    while True:
+        hits = new_audio_files(before, dl_dir)
+        good = [h for h in hits if not check or title_matches(check, h, cid)]
+        ready = []
+        for path in good:
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                continue
+            if last_size.get(path) == size and size >= MIN_AUDIO_BYTES:
+                ready.append(path)
+            last_size[path] = size
+        if ready and not _download_still_writing(before, dl_dir):
+            return ready[0]
+        if now() >= deadline and not _download_still_writing(before, dl_dir):
+            if hits and not good:
+                raise RuntimeError(
+                    f"「{title or check}」：「下载」里新出现的是 {os.path.basename(hits[0])}，和标题对不上：没有挂到场景"
+                )
+            return ""
+        sleep(1.0)
+
+
 def new_audio_files(before: dict, path: str, exts=(".mp3", ".m4a", ".wav")) -> list:
     """「下载」文件夹里比 before 多出来（或改过）的完整音频（不算 .crdownload / .tmp），最新的在前。"""
     now = snapshot_dir(path)
@@ -704,10 +822,19 @@ def _menu_download_clicks(page, sleep=time.sleep, now=time.monotonic, title: str
     return [got] + _choose_mp3_and_confirm(page, sleep=sleep, now=now, title=title)
 
 
+def _drop_empty_download(path: str) -> None:
+    try:
+        if path and os.path.isfile(path) and os.path.getsize(path) < MIN_AUDIO_BYTES:
+            os.remove(path)
+    except OSError:
+        pass
+
+
 def download_clip(page, clip: dict, dl_dir: str = "", status: Status = None, *,
                   timeout_s: float = DOWNLOAD_TIMEOUT_S, sleep=time.sleep, now=time.monotonic) -> str:
     """一个 clip → Windows「下载」文件夹里的 mp3（Suno 给的名字，例如「Market to Banquet.mp3」），返回路径。
-    ① Playwright 接住下载事件，save_as 到「下载」；② 接不住就等「下载」文件夹里新出现的 mp3。"""
+    能让 Chrome 自己存盘时，等「下载」里出现完整音频。否则：① Playwright 接住下载事件，save_as 到「下载」；
+    ② 接不住就等「下载」文件夹里新出现的 mp3。空文件不算下载成功。"""
     cid = str(clip.get("id") or "").lower()
     title = clip.get("title") or cid[:8]
     check = str(clip.get("title") or "")  # t480u: 有标题才核对
@@ -716,46 +843,68 @@ def download_clip(page, clip: dict, dl_dir: str = "", status: Status = None, *,
     _say(status, f"下载「{title}」（{cid[:8]}）…")
     clicked = []
     wrong = ""
+    session = arm_chrome_downloads(page, dl_dir)
     try:
-        with page.expect_download(timeout=timeout_s * 1000) as info:
-            if not _open_more_menu(page, cid):  # 按 clip id 找那一行的 ⋯，不按标题 / 位置
-                raise RuntimeError("没打开 More options 菜单")
-            sleep(0.6)
-            clicked = _menu_download_clicks(page, sleep=sleep, now=now, title=check)
-            if not clicked:
-                raise RuntimeError("菜单里没有 Download")
-        dl = info.value
-        suggested = getattr(dl, "suggested_filename", "") or f"{title}.mp3"
-        if check and not title_matches(check, suggested, cid):
-            wrong = suggested
-            raise RuntimeError(f"Suno 给的文件是「{suggested}」，不是「{check}」")
-        path = download_target(dl_dir, suggested, cid)
-        dl.save_as(path)
-        if os.path.getsize(path) >= MIN_AUDIO_BYTES:
-            _say(status, f"已下载：{os.path.basename(path)}")
-            return path
-        print(f"[suno_cdp] 下载的文件太小：{path}")
-    except Exception as exc:  # noqa: BLE001
-        print(f"[suno_cdp] 下载事件没接住（点过：{clicked}）：{exc}")
-        if "不是「" in str(exc) and not wrong:
-            raise RuntimeError(f"「{title}」没有下载：{exc}") from exc
+        if session is not None:
+            try:
+                if not _open_more_menu(page, cid):  # 按 clip id 找那一行的 ⋯，不按标题 / 位置
+                    raise RuntimeError("没打开 More options 菜单")
+                sleep(0.6)
+                clicked = _menu_download_clicks(page, sleep=sleep, now=now, title=check)
+                if not clicked:
+                    raise RuntimeError("菜单里没有 Download")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[suno_cdp] 下载没点完（点过：{clicked}）：{exc}")
+                if "不是「" in str(exc):
+                    raise RuntimeError(f"「{title}」没有下载：{exc}") from exc
+            finally:
+                _close_menus(page)
+            got = wait_new_audio(
+                before, dl_dir, check=check, cid=cid, title=title,
+                timeout_s=timeout_s if clicked else 0.0, sleep=sleep, now=now,
+            )
+            if got:
+                _say(status, f"从「下载」文件夹取到 {os.path.basename(got)}")
+                return got
+            raise RuntimeError(f"「{title}」没有下载下来（点过：{'、'.join(clicked) or '无'}）")
+        try:
+            with page.expect_download(timeout=timeout_s * 1000) as info:
+                if not _open_more_menu(page, cid):  # 按 clip id 找那一行的 ⋯，不按标题 / 位置
+                    raise RuntimeError("没打开 More options 菜单")
+                sleep(0.6)
+                clicked = _menu_download_clicks(page, sleep=sleep, now=now, title=check)
+                if not clicked:
+                    raise RuntimeError("菜单里没有 Download")
+            dl = info.value
+            suggested = getattr(dl, "suggested_filename", "") or f"{title}.mp3"
+            if check and not title_matches(check, suggested, cid):
+                wrong = suggested
+                raise RuntimeError(f"Suno 给的文件是「{suggested}」，不是「{check}」")
+            path = download_target(dl_dir, suggested, cid)
+            dl.save_as(path)
+            if os.path.getsize(path) >= MIN_AUDIO_BYTES:
+                _say(status, f"已下载：{os.path.basename(path)}")
+                return path
+            print(f"[suno_cdp] 下载的文件太小：{path}")
+            _drop_empty_download(path)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[suno_cdp] 下载事件没接住（点过：{clicked}）：{exc}")
+            if "不是「" in str(exc) and not wrong:
+                raise RuntimeError(f"「{title}」没有下载：{exc}") from exc
+        finally:
+            _close_menus(page)
+        if wrong:
+            raise RuntimeError(f"「{title}」({cid[:8]}) 下载到的是「{wrong}」，和标题对不上：没有挂到场景")
+        got = wait_new_audio(
+            before, dl_dir, check=check, cid=cid, title=title,
+            timeout_s=FOLDER_WAIT_S if clicked else 0.0, sleep=sleep, now=now,
+        )
+        if got:
+            _say(status, f"从「下载」文件夹取到 {os.path.basename(got)}")
+            return got
+        raise RuntimeError(f"「{title}」没有下载下来（点过：{'、'.join(clicked) or '无'}）")
     finally:
-        _close_menus(page)
-    if wrong:
-        raise RuntimeError(f"「{title}」({cid[:8]}) 下载到的是「{wrong}」，和标题对不上：没有挂到场景")
-    deadline = now() + (FOLDER_WAIT_S if clicked else 0.0)
-    while True:
-        hits = new_audio_files(before, dl_dir)
-        good = [h for h in hits if not check or title_matches(check, h, cid)]
-        if good:
-            _say(status, f"从「下载」文件夹取到 {os.path.basename(good[0])}")
-            return good[0]
-        if now() >= deadline:
-            if hits:
-                raise RuntimeError(f"「{title}」：「下载」里新出现的是 {os.path.basename(hits[0])}，和标题对不上：没有挂到场景")
-            break
-        sleep(1.0)
-    raise RuntimeError(f"「{title}」没有下载下来（点过：{'、'.join(clicked) or '无'}）")
+        restore_chrome_downloads(session)
 
 
 def pick_suno_page(pages, ctx_of, oct_id: str = "", tom_id: str = "", rank_of=None):

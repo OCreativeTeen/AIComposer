@@ -1296,20 +1296,18 @@ MINIMAX_MODEL_SOURCE_HINT = {  # 缺模型时提示：从 5070Ti（.36）这个�
 
 
 # t395u: 生场视频窗口里的 MiniMax 工作流（第一个 = 默认）。旧项目记的 i2v / r2v / 没记过 → r2v_fast8。
-MINIMAX_H3_WORKFLOW_OPTIONS = (("r2v_fast8", "参考图·8步快速（FastH3）"), ("r2v_pika6", "参考图·Pika 6步"))
-MINIMAX_H3_WORKFLOW_DEFAULT = MINIMAX_H3_WORKFLOW_OPTIONS[0][0]
+MINIMAX_H3_WORKFLOW_OPTIONS = (("r2v_fast8", "参考图·8步快速（FastH3）"),)
+MINIMAX_H3_WORKFLOW_DEFAULT = "r2v_fast8"
 
 
 def normalize_h3_workflow(choice) -> str:
-    """t395u: 记下的 h3_workflow → r2v_fast8 / r2v_pika6；别的（旧的 i2v / r2v、空）= 默认 8 步快速。"""
-    v = str(choice or "").strip()
-    return v if v in dict(MINIMAX_H3_WORKFLOW_OPTIONS) else MINIMAX_H3_WORKFLOW_DEFAULT
+    """t509u: MiniMax 现固定使用 FastH3（r2v_fast8）；旧存档里的 r2v_pika6 / i2v / r2v 均映射为 r2v_fast8。"""
+    return MINIMAX_H3_WORKFLOW_DEFAULT
 
 
 def minimax_workflow_for(choice: str) -> str:
-    """t228u/t395u: h3_workflow 选项 → 工作流文件；旧值 / 没选 = 8 步快速（FastH3）。"""
-    return {"r2v_fast8": MINIMAX_H3_FAST8_WORKFLOW,
-            "r2v_pika6": MINIMAX_H3_PIKA6_WORKFLOW}[normalize_h3_workflow(choice)]
+    """t509u: MiniMax 固定走 8 步快速（FastH3）工作流。"""
+    return MINIMAX_H3_FAST8_WORKFLOW
 
 
 def _build_minimax_h3_r2v(wf, *, image_name, prompt, seconds, width, height, seed, fps, filename_prefix,

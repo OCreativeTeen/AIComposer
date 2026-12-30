@@ -1032,7 +1032,7 @@ class LLMApi:
         model_frame.grid(row=0, column=0, sticky="ew")
         selected_model = tk.StringVar(value=MANUAL)
         if not manual_only:
-            ttk.Label(model_frame, text="点击下方按钮选择模型：", font=("TkDefaultFont", 9)).pack(anchor=tk.W, pady=(0, 4))
+            ttk.Label(model_frame, text="点击下方按钮选择模型，选中后就用这个模型生成：", font=("TkDefaultFont", 9)).pack(anchor=tk.W, pady=(0, 4))
         model_btn_row = ttk.Frame(model_frame)
         model_btn_row.pack(fill=tk.X)
         # t132u: 窗口用途：text（文字）/ image（图生图）/ video（视频）/ notebook（NotebookLM 产物）/ file（带 PDF·音视频附件）
@@ -1904,8 +1904,54 @@ class LLMApi:
                 for _mid, mb in model_btns:
                     mb.state(flag)
 
+        def _prompt_pair():
+            sys_p = system_text.get("1.0", tk.END).strip()
+            usr_p = user_text.get("1.0", tk.END).strip() if user_text is not None else ""
+            return sys_p, (usr_p or "Continue.")
+
+        def _run_chosen_api(mid: str) -> None:
+            """文字窗口里点了 Strata / Gemini / DeepSeek：就在这个窗口用这个模型生成，回答写进响应。"""
+            label = {STRATA: "Strata", GEMINI: "Gemini", DEEPSEEK: "DeepSeek"}.get(mid, mid)
+            sys_p, usr_p = _prompt_pair()
+            selected_model.set(mid)
+            cli_busy[0] = True
+            _busy_widgets(True)
+            cli_status.config(text=f"正在用 {label} 生成 …", foreground="#1f5fbf")
+
+            def _work():
+                try:
+                    messages = [
+                        self.create_message("system", sys_p),
+                        self.create_message("user", usr_p),
+                    ]
+                    answer = self.parse_response(self._chat_completions(mid, messages))
+                    if not isinstance(answer, str) or not answer.strip():
+                        raise RuntimeError(f"{label} 返回了空回答")
+
+                    def _apply():
+                        _cli_done_ui()
+                        response_text.delete("1.0", tk.END)
+                        response_text.insert("1.0", answer.strip())
+                        cli_status.config(text=f"{label} 完成", foreground="#1f7f1f")
+                        selected_model.set(MANUAL)
+                        on_ok()
+
+                    _cli_ui(_apply)
+                except Exception as exc:  # noqa: BLE001
+                    msg = f"{label} 失败：{exc}"
+                    print(f"❌ {msg}")
+
+                    def _fail():
+                        _cli_done_ui()
+                        selected_model.set(MANUAL)
+                        cli_status.config(text=msg + "。可以换一个模型，或自己粘贴回答。", foreground="#c00000")
+
+                    _cli_ui(_fail)
+
+            threading.Thread(target=_work, name="llm-manual-api", daemon=True).start()
+
         def _on_model_btn(mid: str) -> None:
-            """t132u: 文字窗口里点模型 = 用这个模型重试；其他用途时模型按钮是灰的（Manual 除外）。"""
+            """t132u: 文字窗口里点模型 = 用这个模型生成；其他用途时模型按钮是灰的（Manual 除外）。"""
             if cli_busy[0]:
                 return
             cli_status.config(text="", foreground="#1f5fbf")
@@ -1919,8 +1965,7 @@ class LLMApi:
                 return
             if win_mode != "text":
                 return
-            selected_model.set(mid)
-            on_ok()  # 交回调用方，用这个 API 模型生成（和原来先点模型再点确定一样）
+            _run_chosen_api(mid)
 
         def _auto_files_ok(backend: str = "") -> bool:
             """t272: 没有文件附件 = 可以自动；PDF 附件只有 Gemini 网页能自动（上传 PDF 再问）；音频 / 视频 / Grok 带文件仍手动。"""
@@ -2365,7 +2410,11 @@ class LLMApi:
             auto_state["started"] = True
             on_cli_auto()
 
-        if auto_var.get() and _auto_files_ok():
+        # 手动文字窗口没有预先指定网页时，先列出模型，等用户点选。打开就自动 CLI 会直接走 Grok。
+        _wait_for_model = win_mode == "text" and not str(extra_params.get("text_backend") or "").strip()
+        if _wait_for_model:
+            cli_status.config(text="请点一个模型：Strata、Gemini、DeepSeek、Grok网页或 Gemini网页", foreground="#1f5fbf")
+        if auto_var.get() and _auto_files_ok() and not _wait_for_model:
             dialog.after(AUTO_CLI_DELAY_MS, _auto_start)
         ttk.Separator(model_btn_row, orient=tk.VERTICAL).pack(side=tk.RIGHT, fill=tk.Y, padx=48, pady=2)
 
