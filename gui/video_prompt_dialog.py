@@ -2774,7 +2774,20 @@ def open_video_prompt_dialog(
                         state["server"] = (_cfg_prefs.INFINITETALK_4_SERVER_KEY if _vm_s == "infinitetalk_4"
                                            else _cfg_prefs.INFINITETALK_SERVER_KEY)
                     elif not state.get("server"):
-                        state["server"] = _mmd.pick_single_server(backend)
+                        _want_pih3 = (
+                            _cfg_prefs.is_tela(backend)
+                            and getattr(_cfg_prefs, "MINIMAX_TELA_PIH3_ENABLED", True)
+                            and _kind_s != "talk"
+                            and selected(audio_mode_var) not in ("talk", "sing")
+                            and not (get_image is not None and bool(get_image("clip_audio")))
+                        )
+                        if _want_pih3:
+                            try:
+                                state["server"] = _mmd.pick_single_server(backend, engine="pih3")
+                            except Exception:
+                                state["server"] = _mmd.pick_single_server(backend)
+                        else:
+                            state["server"] = _mmd.pick_single_server(backend)
                     _hold_server["key"] = state["server"]
                 except Exception as exc:  # noqa: BLE001
                     _hold_server["key"] = ""
@@ -3029,7 +3042,8 @@ def open_video_prompt_dialog(
                             else _cfg_prefs.INFINITETALK_SERVER_KEY]
                 _kind = f"InfiniteTalk {4 if _batch_vmodel == 'infinitetalk_4' else 6}步 ComfyUI"
             else:
-                _servers = _mmd.dual_servers(backend)
+                _use_tela_pih3 = _cfg_prefs.is_tela(backend) and getattr(_cfg_prefs, "MINIMAX_TELA_PIH3_ENABLED", True)
+                _servers = _mmd.dual_servers(backend, engine="all") if _use_tela_pih3 else _mmd.dual_servers(backend)
                 _kind = "tela" if _cfg_prefs.is_tela(backend) else "ComfyUI"
             box = _queue.Queue()
             post = box.put
@@ -3377,27 +3391,33 @@ def open_video_prompt_dialog(
                 except tk.TclError:
                     pass
 
-            def start(loads) -> None:
-                up = [k for k, v in loads.items() if v is not None]
+            def start(loads, srv_engines=None) -> None:
+                up = [k for k, v in loads.items() if v is not None and (not srv_engines or k in srv_engines)]
                 down = [k for k, v in loads.items() if v is None]
                 if not up:
-                    finish(f"MiniMax 双机：两台 {_kind} 都连不上（" + "、".join(_mmd.server_label(k) for k in loads) + "），没有提交。", False)
+                    finish(f"MiniMax 双机：{_kind} 都连不上（" + "、".join(_mmd.server_label(k) for k in loads) + "），没有提交。", False)
                     return
                 if down:
                     log("⚠️ " + "、".join(_mmd.server_label(k) for k in down) + " 连不上，只用 "
                         + "、".join(_mmd.server_label(k) for k in up) + " 跑")
                 else:
-                    log("两台都在线：" + "，".join(f"{_mmd.server_label(k)} {v} 个任务" for k, v in loads.items()))
+                    log("在线机器：" + "，".join(f"{_mmd.server_label(k)} {v} 个任务" for k, v in loads.items()))
+                if srv_engines:
+                    log("引擎分工：" + "；".join(
+                        f"{_mmd.server_label(k)}[{'/'.join(sorted(srv_engines[k]))}]" for k in up if k in srv_engines
+                    ))
                 last = ""
-                log("原场记录（拆开之前的对位，两台按这个表轮流）：")
+                log("原场记录（拆开之前的对位，按表动态分配）：")
                 for _oi, _osc in enumerate(todo):
                     _mark = "勾选" if is_marked(_osc) else "跳过"
                     _cap = str(_osc.get("caption") or _osc.get("title") or "").strip()
                     log(f"  原场 {_oi + 1} id={_osc.get('id')} {_mark}" + (f" {_cap[:24]}" if _cap else ""))
                 log("动态分配：一台占住一个原场（拆开的几节都在这台按顺序做），另一台同时做记录表里的下一场")
-                runner = _mmd.DualRunner(up, gen, post, imp, log, done, should_stop=lambda: state["stop"])
+                runner = _mmd.DualRunner(up, gen, post, imp, log, done, should_stop=lambda: state["stop"],
+                                         server_engines=srv_engines)
                 holder["runner"] = runner
                 holder["up"] = up
+                holder["srv_engines"] = srv_engines or {}
                 holder["last"] = last
                 runner.start()
                 prep(0, runner, up, last)
@@ -3456,10 +3476,21 @@ def open_video_prompt_dialog(
 
                 def _one(final_prompt, images, extra) -> None:
                     def _q():
-                        job.update(prompt=final_prompt, images=list(images or []), extra=dict(extra or {}))
+                        ex_d = dict(extra or {})
+                        job.update(prompt=final_prompt, images=list(images or []), extra=ex_d)
                         job["server"] = key
+                        _se = holder.get("srv_engines") or {}
+                        if _se:
+                            from utility.tela_video import choose_tela_engine
+                            _eng = choose_tela_engine(prompt=final_prompt, audio_path=ex_d.get("scene_audio") or "", extra=ex_d)
+                            if _eng == "pih3" and any("pih3" in s for s in _se.values()):
+                                job["engine"] = "pih3"
+                            elif any("fasth3" in s for s in _se.values()):
+                                job["engine"] = "fasth3"
+                                ex_d["tela_engine"] = "fasth3"
                         runner.add(job)
-                        log(f"{label}：提示词好了，排队等空出来的那台")
+                        _etag = f"（{job['engine']}）" if job.get("engine") else ""
+                        log(f"{label}：提示词好了{_etag}，排队等空出来的那台")
                         nxt()
                     post(_q)
 
@@ -3474,7 +3505,17 @@ def open_video_prompt_dialog(
                     nxt()
 
             pvar.set(f"MiniMax 双机：检查两台 {_kind} …")
-            _th.Thread(target=lambda: post(lambda l=_mmd.probe_servers(_servers): start(l)), daemon=True).start()
+            def _probe_and_start() -> None:
+                if _cfg_prefs.is_tela(backend) and getattr(_cfg_prefs, "MINIMAX_TELA_PIH3_ENABLED", True):
+                    _info = _mmd.probe_tela_engines(_servers)
+                    _loads = {k: (v["load"] if v else None) for k, v in _info.items()}
+                    _se = _mmd.allowed_engines_for_servers(_info)
+                    post(lambda l=_loads, se=_se: start(l, se))
+                else:
+                    _loads = _mmd.probe_servers(_servers)
+                    post(lambda l=_loads: start(l))
+
+            _th.Thread(target=_probe_and_start, daemon=True).start()
             pump()
 
         def _run_story_link_episode() -> None:

@@ -19,9 +19,19 @@ _PREF_LAST = "minimax_dual_last"
 _pick_lock = threading.Lock()
 
 
-def dual_servers(backend=None) -> list:
-    """2026-12-08g: tela → 两台 tela bridge；其它 → 两台 ComfyUI。"""
+def dual_servers(backend=None, engine=None) -> list:
+    """2026-12-08g: tela → tela bridge 列表；其它 → ComfyUI 列表。
+    2026-12-31: engine='pih3' 只返回支持 PI-H3 的 tela 机器；engine='all' 返回 FastH3 + PI-H3 合并列表（去重保序）。"""
     if backend is not None and config.is_tela(backend):
+        eng = str(engine or "").strip().lower()
+        if eng == "pih3":
+            return list(getattr(config, "TELA_PIH3_VARIANTS", {}))
+        if eng == "all":
+            out = list(config.TELA_VARIANTS)
+            for k in getattr(config, "TELA_PIH3_VARIANTS", {}):
+                if k not in out:
+                    out.append(k)
+            return out
         return list(config.TELA_VARIANTS)
     return list(config.MINIMAX_VARIANTS)
 
@@ -82,7 +92,7 @@ def server_label(key: str) -> str:
         return str(getattr(config, "INFINITETALK_4_SERVER_LABEL", "InfiniteTalk 4步 ComfyUI asus-ai"))
     if is_infinitetalk_key(key):
         return str(getattr(config, "INFINITETALK_SERVER_LABEL", "InfiniteTalk ComfyUI asus-ai"))
-    for table in (config.MINIMAX_VARIANTS, getattr(config, "TELA_VARIANTS", {})):
+    for table in (config.MINIMAX_VARIANTS, getattr(config, "TELA_VARIANTS", {}), getattr(config, "TELA_PIH3_VARIANTS", {})):
         if key in table:
             return table[key]["label"]
     return str(key)
@@ -100,15 +110,61 @@ def server_url(key: str) -> str:
     return config.minimax_variant(key)["url"]
 
 
-def tela_queue_load(url: str, timeout: float = 4.0):
-    """tela bridge GET /health → 正在跑 + 排队的任务数；连不上返回 None。"""
+def tela_server_info(url: str, timeout: float = 4.0):
+    """tela bridge GET /health → {'load': int, 'engines': set[str]}；连不上返回 None。"""
     try:
         r = requests.get(str(url).rstrip("/") + "/health", timeout=timeout)
         r.raise_for_status()
         d = r.json() or {}
-        return (1 if d.get("busy") else 0) + int(d.get("queued") or 0)
+        from utility.tela_video import tela_bridge_engines
+        return {
+            "load": (1 if d.get("busy") else 0) + int(d.get("queued") or 0),
+            "engines": tela_bridge_engines(d),
+        }
     except Exception:  # noqa: BLE001
         return None
+
+
+def tela_queue_load(url: str, timeout: float = 4.0):
+    """tela bridge GET /health → 正在跑 + 排队的任务数；连不上返回 None。"""
+    info = tela_server_info(url, timeout=timeout)
+    return None if info is None else info["load"]
+
+
+def probe_tela_engines(keys, timeout: float = 4.0) -> dict:
+    """并发查多台 tela bridge 的 /health：{key: {'load': int, 'engines': set} 或 None}。"""
+    keys = list(keys or [])
+    out = {}
+
+    def one(k):
+        out[k] = tela_server_info(server_url(k), timeout)
+
+    ts = [threading.Thread(target=one, args=(k,), daemon=True) for k in keys]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(timeout + 2)
+    return {k: out.get(k) for k in keys}
+
+
+def allowed_engines_for_servers(info: dict) -> dict:
+    """按配置池 + 动态 /health 能力生成 {server_key: set[engine]}：
+    - fasth3 只分配给 TELA_VARIANTS 里的在线机器（不自动把 fasth3 路由给未加入 TELA_VARIANTS 的机器如 AI-ACER）；
+    - pih3 只分配给 TELA_PIH3_VARIANTS 里且 /health 报告包含 'pih3' 的在线机器。"""
+    pih3_pool = getattr(config, "TELA_PIH3_VARIANTS", {})
+    out = {}
+    for k, v in (info or {}).items():
+        if not v:
+            continue
+        engs = set()
+        reported = set(v.get("engines") or set())
+        if k in config.TELA_VARIANTS and ("fasth3" in reported or not reported):
+            engs.add("fasth3")
+        if k in pih3_pool and "pih3" in reported:
+            engs.add("pih3")
+        if engs:
+            out[k] = engs
+    return out
 
 
 def comfy_queue_load(url: str, timeout: float = 4.0):
@@ -171,8 +227,29 @@ def remember_last(key: str) -> None:
         print(f"⚠️ 双机上次用的机器没有记下：{exc}")
 
 
-def pick_single_server(backend, status=None) -> str:
-    """2026-12-08g: 单场（不是全集）只用一台：两台里连得上、任务最少的那台（一样多时用第一台）。"""
+def pick_single_server(backend, status=None, engine=None) -> str:
+    """2026-12-08g: 单场（不是全集）只用一台：连得上、任务最少的那台（一样多时用第一台）。
+    2026-12-31: engine='pih3' 时仅在支持 PI-H3 且 /health 列出 'pih3' 的 tela bridge 里挑。"""
+    eng = str(engine or "").strip().lower()
+    if eng == "pih3" and config.is_tela(backend):
+        keys = dual_servers(backend, engine="pih3")
+        info = probe_tela_engines(keys)
+        up = [k for k in keys if info.get(k) is not None and "pih3" in (info[k].get("engines") or set())]
+        if not up:
+            raise RuntimeError("MiniMax PI-H3：没有在线且支持 pih3 的 tela 机器（" + "、".join(server_label(k) for k in keys) + "）")
+        key = min(up, key=lambda k: (info[k]["load"], keys.index(k)))
+        def _fmt_pih3(k):
+            v = info.get(k)
+            if v is None:
+                return f"{server_label(k)} 连不上"
+            if "pih3" not in v["engines"]:
+                return f"{server_label(k)} 不支持pih3"
+            return f"{server_label(k)} {v['load']} 个任务"
+        msg = "MiniMax PI-H3：这一场用 " + server_label(key) + "（" + "，".join(_fmt_pih3(k) for k in keys) + "）"
+        print("🎬 " + msg)
+        if callable(status):
+            status(msg)
+        return key
     keys = dual_servers(backend)
     loads = probe_servers(keys)
     up = [k for k in keys if loads.get(k) is not None]
@@ -353,7 +430,18 @@ def minimax_generate(prompt, image_path, image_paths, extra, dest_dir, backend, 
     _w, _h, _why = _sdp.minimax_size_for(str(extra.get("orientation") or "landscape"), _secs, bool(_audio), _adur,
                                          max_frames=_mf, tela=bool(v.get("tela")))  # 2026-12-08e: tela 不降分辨率
     _vsecs = _sdp.minimax_audio_video_seconds(_adur, max_frames=_mf) if _audio else _secs
-    _st(f"CLI自动：{v['label']}（{'tela' if v.get('tela') else 'ComfyUI'}，实际发送=窗口里的 H3 格式提示词）生成视频 {_w}×{_h}（{_why}） "
+    _tela_eng = ""
+    if v.get("tela"):
+        from utility.tela_video import ENGINE_FASTH3, ENGINE_PIH3, choose_tela_engine
+        _tela_eng = choose_tela_engine(prompt=prompt, audio_path=_audio or "", extra=extra)
+        if _tela_eng == ENGINE_PIH3:
+            _pih3_pool = getattr(config, "TELA_PIH3_VARIANTS", {})
+            if key not in (config.MINIMAX_TELA_KEY,) and key not in _pih3_pool:
+                _tela_eng = ENGINE_FASTH3
+        v = dict(v, engine=_tela_eng)
+    _mode_tag = ("tela · PI-H3 1.5 4步（首尾帧，无人物参考图）" if _tela_eng == "pih3"
+                 else ("tela · FastH3 8步" if v.get("tela") else "ComfyUI"))
+    _st(f"CLI自动：{v['label']}（{_mode_tag}，实际发送=窗口里的 H3 格式提示词）生成视频 {_w}×{_h}（{_why}） "
         + f"{_vsecs:g}秒" + ("（跟场景音频）" if _audio else "") + ("，含结束图" if _last else "")
         + (f"，语速档 {float(extra['speech_speed']):g}（说快，导入时放慢）" if float(extra.get("speech_speed") or 1) < 0.999 else "")
         + " …")
@@ -406,10 +494,14 @@ def _generate_one(_sdp, image_path, prompt, secs, w, h, out_path, v, status, aud
     if v.get("tela"):
         from utility.tela_video import generate_video_tela
 
+        _kw = {}
+        if v.get("engine"):
+            _kw["engine"] = v["engine"]
         return generate_video_tela(
             image_path, prompt, secs, w, h,
             output_path=out_path, server=v["url"], status=status,
             audio_path=audio, last_image_path=last, ref_image_paths=refs,
+            **_kw,
         )
     return _sdp.generate_video_comfy(
         image_path, prompt, secs, w, h,
@@ -441,8 +533,9 @@ class DualRunner:
     importer(scene, path, cb(ok, why)) 在主线程里调、一次只导一场；log(msg) / finish(results) 在主线程里调。
     """
 
-    def __init__(self, servers, generate, post, importer, log, finish, should_stop=None, retry=True):
+    def __init__(self, servers, generate, post, importer, log, finish, should_stop=None, retry=True, server_engines=None):
         self.servers = list(servers)
+        self.server_engines = {k: set(v) for k, v in (server_engines or {}).items()} if server_engines else None
         self.generate, self.post, self.importer = generate, post, importer
         self.log, self.finish = log, finish
         self.should_stop = should_stop or (lambda: False)
@@ -508,16 +601,35 @@ class DualRunner:
             done(False, f"导入出错：{exc}")
 
     # ---- 工人线程 ----
-    def _others_ok(self, key) -> bool:
-        return any(k != key and k not in self.down and k not in self.gone for k in self.servers)
+    def _job_ok_on(self, j, key) -> bool:
+        if not self.server_engines:
+            return True
+        eng = str((j or {}).get("engine") or "").strip().lower()
+        if not eng:
+            return True
+        return eng in self.server_engines.get(key, set())
+
+    def _others_ok(self, key, j=None) -> bool:
+        return any(
+            k != key and k not in self.down and k not in self.gone and (j is None or self._job_ok_on(j, k))
+            for k in self.servers
+        )
 
     def _can_take(self, j, key) -> bool:
+        if not self._job_ok_on(j, key):
+            return False
         sv = j.get("server") or ""
         if sv and sv != key and sv not in self.down:
             return False  # 已经钉在另一台（还在线）
-        if j.get("avoid") == key and self._others_ok(key):
+        if j.get("avoid") == key and self._others_ok(key, j):
             return False  # 刚在这台失败过，另一台还在线：让另一台做
         return True
+
+    def _any_runnable(self) -> bool:
+        live = [k for k in self.servers if k not in self.down and k not in self.gone]
+        if not live:
+            return False
+        return any(any(self._job_ok_on(j, k) for k in live) for j in self.q)
 
     def _take(self, key):
         """2026-12-08g: 按场的顺序拿第一场能做的。这台掉线了、另一台还在线，就不拿（留给另一台）。"""
@@ -532,7 +644,9 @@ class DualRunner:
                             return j
                 # 2026-12-08h: 要等到没有场在做（busy == 0）才退出；否则另一台正在做的场失败要换到这台重试时，
                 #   这台已经走了，那一场没人拿（卡住或被丢掉）。
-                if self.closed and ((not self.q and self.busy == 0) or (key in self.down and self._others_ok(key))):
+                if self.closed and ((not self.q and self.busy == 0)
+                                    or (self.busy == 0 and not self._any_runnable())
+                                    or (key in self.down and self._others_ok(key))):
                     return None
                 self.cv.wait(0.5)
 
@@ -614,7 +728,7 @@ class DualRunner:
             if self.retry and n < limit and not j.get("no_retry") and not self.should_stop():
                 j["retries"] = n + 1
                 with self.cv:
-                    if self._others_ok(key):
+                    if self._others_ok(key, j):
                         j["server"] = ""
                         j["avoid"] = key
                         where = "换另一台再试"

@@ -979,6 +979,24 @@ TELA_VARIANTS = {
     "minimax_tela_i12700": {"label": "MiniMax tela I12700", "url": TELA_BRIDGE_URL_I12700},
     "minimax_tela_amd5600": {"label": "MiniMax tela AMD-5600", "url": TELA_BRIDGE_URL_AMD5600},
 }
+# 2026-12-31: PI-H3 1.5 (4步 DWD) on Tela — 无说话/无需对口型的场景自动走 pih3（首尾帧，不送人物参考图），
+# 有语音/需要对口型的场景继续走原来的 FastH3 OmniRef。可用 MINIMAX_TELA_PIH3_ENABLED=0 关闭。
+MINIMAX_TELA_PIH3_ENABLED = _env("MINIMAX_TELA_PIH3_ENABLED", "1").lower() in ("1", "true", "yes", "on")
+MINIMAX_TELA_PIH3_STEPS = int(_env("MINIMAX_TELA_PIH3_STEPS", "4") or 4)
+MINIMAX_TELA_PIH3_SHIFT = _env("MINIMAX_TELA_PIH3_SHIFT", "12/3")
+MINIMAX_TELA_PIH3_AUDIO_MODE = _env("MINIMAX_TELA_PIH3_AUDIO_MODE", "generate")
+TELA_BRIDGE_URL_AI_ACER = _env("TELA_BRIDGE_URL_AI_ACER", "http://192.168.1.232:8766")
+TELA_PIH3_VARIANTS = {
+    "minimax_tela_i12700": {"label": "MiniMax tela I12700", "url": TELA_BRIDGE_URL_I12700},
+    "minimax_tela_ai_acer": {"label": "MiniMax tela AI-ACER", "url": TELA_BRIDGE_URL_AI_ACER},
+}
+# 可选：用环境变量 MINIMAX_TELA_PIH3_BRIDGES 指定逗号分隔的 PI-H3 bridge URL 列表（覆盖默认 I12700 + AI-ACER）
+MINIMAX_TELA_PIH3_BRIDGES = _env_list("MINIMAX_TELA_PIH3_BRIDGES", "")
+if MINIMAX_TELA_PIH3_BRIDGES:
+    TELA_PIH3_VARIANTS = {
+        f"minimax_tela_pih3_{i + 1}": {"label": f"MiniMax tela PI-H3 #{i + 1}", "url": u.rstrip("/")}
+        for i, u in enumerate(MINIMAX_TELA_PIH3_BRIDGES)
+    }
 # t503u: asus-ai (192.168.1.185) 专用 ComfyUI LTX-2.5（仅用于「配说话唱歌」）
 LTX25_COMFY_URL = _env("LTX25_COMFY_URL", "http://192.168.1.185:8188")
 LTX25_MACHINE_NAME = "asus-ai"
@@ -1041,29 +1059,38 @@ def is_minimax(backend) -> bool:
     return str(backend or "").strip().lower().startswith("minimax")
 
 
+def _all_tela_variants() -> dict:
+    merged = dict(TELA_VARIANTS)
+    for k, v in TELA_PIH3_VARIANTS.items():
+        if k not in merged:
+            merged[k] = v
+    return merged
+
+
 def minimax_variant_key(backend) -> str:
     """tela、ComfyUI 的 key 原样返回；minimax_tela 保留为 tela 双机总开关；旧 minimax_5060 / minimax_dual → I12700。
     不是 MiniMax 返回 ''。"""
     b = str(backend or "").strip().lower()
     if not b.startswith("minimax"):
         return ""
-    if b == MINIMAX_TELA_KEY or b in TELA_VARIANTS or b in MINIMAX_VARIANTS:
+    if b == MINIMAX_TELA_KEY or b in TELA_VARIANTS or b in TELA_PIH3_VARIANTS or b in MINIMAX_VARIANTS:
         return b
     return MINIMAX_DEFAULT_VARIANT
 
 
 def is_tela(backend) -> bool:
-    """t503u: minimax_tela（双机选项）或 TELA_VARIANTS 里的具体机器 → True。"""
+    """t503u: minimax_tela（双机选项）或 TELA_VARIANTS / TELA_PIH3_VARIANTS 里的具体机器 → True。"""
     b = str(backend or "").strip().lower()
-    return b == MINIMAX_TELA_KEY or b in TELA_VARIANTS
+    return b == MINIMAX_TELA_KEY or b in TELA_VARIANTS or b in TELA_PIH3_VARIANTS
 
 
 def tela_variant(backend) -> dict:
     """{'key', 'label', 'url', 'workflow': '', 'tela': True}；不是具体机器 key 时用第一台在线配置的 tela（I12700）。"""
     key = str(backend or "").strip().lower()
-    if key not in TELA_VARIANTS:
-        key = TELA_DEFAULT_VARIANT if TELA_DEFAULT_VARIANT in TELA_VARIANTS else next(iter(TELA_VARIANTS))
-    return dict(TELA_VARIANTS[key], key=key, workflow="", tela=True)
+    all_v = _all_tela_variants()
+    if key not in all_v:
+        key = TELA_DEFAULT_VARIANT if TELA_DEFAULT_VARIANT in all_v else next(iter(all_v))
+    return dict(all_v[key], key=key, workflow="", tela=True)
 
 
 def minimax_variant(backend) -> dict:
