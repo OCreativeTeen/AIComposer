@@ -22,10 +22,10 @@ from . import file_util
 # 默认读 config.STRATA_MODEL（可用环境变量 STRATA_MODEL 覆盖）。
 STRATA = (getattr(config, "STRATA_MODEL", "") or "qwen4-35b-a3b-ud-q5_k_xl").strip()
 
-GEMINI = "gemini-3.5-flash-lite"
+GEMINI = "gemini-helium"  # t533u: was gemini-3.5-flash-lite
 
 # t121u: DeepSeek API（OpenAI 兼容），场景生成可直接调用，不开手动窗口。.env: DEEPSEEK_API_KEY（DEEPSEEK_MODEL 可改）
-DEEPSEEK = "deepseek-chat"
+DEEPSEEK = "deepseek-flash"  # t532u: was deepseek-chat (DeepSeek V4.1 Flash)
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_MAX_TOKENS = 8192
 DEEPSEEK_TIMEOUT_S = 600.0

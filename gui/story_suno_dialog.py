@@ -168,9 +168,11 @@ def open_story_suno_dialog(
 
     region_var = tk.StringVar(master=win, value=ss.normalize_area(init_data["region"]))
     style_var = tk.StringVar(master=win, value=init_data["music_style"])
+    classic_var = tk.StringVar(master=win, value=ss.normalize_classic(init_data.get("classic"), init_data["music_style"]))
     emotion_var = tk.StringVar(master=win, value=init_data["emotion"])
     rhythm_var = tk.StringVar(master=win, value=init_data["rhythm"])
     layering_var = tk.StringVar(master=win, value=init_data["layering"])
+    layering_hint_var = tk.StringVar(master=win, value=ss.layering_info(init_data["layering"])["desc_zh"])
     main_inst_var = tk.StringVar(master=win, value=init_data["main_instruments"])
     aux_var = tk.StringVar(master=win, value=init_data["aux"])
     lang_var = tk.StringVar(master=win, value=init_data["language"])
@@ -186,30 +188,46 @@ def open_story_suno_dialog(
     ttk.Label(row_a, text="风格:").pack(side=tk.LEFT)
     style_cb = ttk.Combobox(
         row_a, textvariable=style_var, values=list(ss.styles_of_area(region_var.get())),
-        state="readonly", width=18, height=14,
+        state="readonly", width=22, height=14,
     )
     style_cb.pack(side=tk.LEFT, padx=(4, 10))
 
-    ttk.Label(row_a, text="情绪:").pack(side=tk.LEFT)
+    ttk.Label(row_a, text="经典:").pack(side=tk.LEFT)
+    classic_cb = ttk.Combobox(
+        row_a, textvariable=classic_var, values=ss.classics_for_style(style_var.get()),
+        state="readonly", width=30, height=10,
+    )
+    classic_cb.pack(side=tk.LEFT, padx=(4, 0))
+
+    row_a2 = ttk.Frame(sel_frame)
+    row_a2.pack(fill=tk.X, pady=(0, 4))
+
+    ttk.Label(row_a2, text="情绪:").pack(side=tk.LEFT)
     emotion_cb = ttk.Combobox(
-        row_a, textvariable=emotion_var, values=ss.EMOTION_OPTIONS_V2,
-        state="readonly", width=15, height=len(ss.EMOTION_OPTIONS_V2),
+        row_a2, textvariable=emotion_var, values=ss.EMOTION_OPTIONS_V2,
+        state="readonly", width=14, height=len(ss.EMOTION_OPTIONS_V2),
     )
     emotion_cb.pack(side=tk.LEFT, padx=(4, 10))
 
-    ttk.Label(row_a, text="节奏:").pack(side=tk.LEFT)
+    ttk.Label(row_a2, text="节奏:").pack(side=tk.LEFT)
     rhythm_cb = ttk.Combobox(
-        row_a, textvariable=rhythm_var, values=ss.rhythm_choices_for_style(style_var.get()),
+        row_a2, textvariable=rhythm_var, values=ss.rhythm_choices_for_style(style_var.get()),
         state="readonly", width=14, height=24,
     )
     rhythm_cb.pack(side=tk.LEFT, padx=(4, 10))
 
-    ttk.Label(row_a, text="层次:").pack(side=tk.LEFT)
+    ttk.Label(row_a2, text="层次:").pack(side=tk.LEFT)
     layering_cb = ttk.Combobox(
-        row_a, textvariable=layering_var, values=ss.LAYERING_OPTIONS,
-        state="readonly", width=9, height=len(ss.LAYERING_OPTIONS),
+        row_a2, textvariable=layering_var, values=ss.layering_choices_for_style(style_var.get()),
+        state="readonly", width=14, height=len(ss.LAYERING_OPTIONS),
     )
-    layering_cb.pack(side=tk.LEFT, padx=(4, 0))
+    layering_cb.pack(side=tk.LEFT, padx=(4, 8))
+
+    layering_hint_lbl = ttk.Label(
+        row_a2, textvariable=layering_hint_var, foreground="#555",
+        font=("Microsoft YaHei UI", 8),
+    )
+    layering_hint_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
     row_b = ttk.Frame(sel_frame)
     row_b.pack(fill=tk.X)
@@ -560,9 +578,14 @@ def open_story_suno_dialog(
         _recompute_arrangement()
         _sync_instrumental_label()
 
+    def _update_layering_hint() -> None:
+        layering_hint_var.set(ss.layering_info(layering_var.get())["desc_zh"])
+
     def _refresh_cascade_lists() -> None:
         style_cb.configure(values=list(ss.styles_of_area(region_var.get())))
+        classic_cb.configure(values=ss.classics_for_style(style_var.get()))
         rhythm_cb.configure(values=ss.rhythm_choices_for_style(style_var.get()))
+        layering_cb.configure(values=ss.layering_choices_for_style(style_var.get()))
 
     def _apply_style_defaults() -> None:
         """Style changed by the user: reset instruments, rhythm and layering to the new style."""
@@ -575,6 +598,7 @@ def open_story_suno_dialog(
             state["syncing_inst"] = False
         rhythm_var.set(ss.auto_rhythm_for(style_var.get(), emotion_var.get()))
         layering_var.set(ss.auto_layering_for(emotion_var.get()))
+        _update_layering_hint()
         state["manual_fields"].difference_update({"main_instruments", "aux", "front_rhythm", "back_rhythm"})
         state["detail_basis"] = None
 
@@ -582,6 +606,9 @@ def open_story_suno_dialog(
         area = ss.normalize_area(region_var.get())
         region_var.set(area)
         style_var.set(ss.styles_of_area(area)[0])
+        classic_var.set(ss.CLASSIC_NONE)
+        state["manual_fields"].add("region")
+        state["manual_fields"].difference_update({"music_style", "classic"})
         _apply_style_defaults()
         _refresh_cascade_lists()
         _on_selector_change()
@@ -590,15 +617,32 @@ def open_story_suno_dialog(
         style = ss.normalize_style(style_var.get(), region_var.get())
         style_var.set(style)
         region_var.set(ss.STYLE_AREA[style])
+        classic_var.set(ss.CLASSIC_NONE)
+        state["manual_fields"].update({"region", "music_style"})
+        state["manual_fields"].discard("classic")
         _apply_style_defaults()
         _refresh_cascade_lists()
         _on_selector_change()
+
+    def _on_classic_selected(_event=None) -> None:
+        # Classic adds vocal & era descriptors only; instruments do NOT change.
+        cls = ss.normalize_classic(classic_var.get(), style_var.get())
+        classic_var.set(cls)
+        if cls != ss.CLASSIC_NONE:
+            state["manual_fields"].update({"region", "music_style", "classic"})
+            ci = ss.classic_info(cls)
+            if ci:
+                status_var.set(f"已选经典参考：{cls}（仅融入声线与年代质感，乐器保持不变）")
+        else:
+            state["manual_fields"].discard("classic")
+        _refresh_summary()
 
     def _on_emotion_selected(_event=None) -> None:
         if "rhythm" not in state["manual_fields"]:
             rhythm_var.set(ss.auto_rhythm_for(style_var.get(), emotion_var.get()))
         if "layering" not in state["manual_fields"]:
             layering_var.set(ss.auto_layering_for(emotion_var.get()))
+            _update_layering_hint()
         _on_selector_change()
 
     def _on_rhythm_selected(_event=None) -> None:
@@ -607,6 +651,14 @@ def open_story_suno_dialog(
 
     def _on_layering_selected(_event=None) -> None:
         state["manual_fields"].add("layering")
+        _update_layering_hint()
+        auto_voc = ss.layering_auto_vocal(layering_var.get())
+        if auto_voc and "vocal" not in state["manual_fields"]:
+            vocal_var.set(auto_voc)
+        _on_selector_change()
+
+    def _on_vocal_selected(_event=None) -> None:
+        state["manual_fields"].add("vocal")
         _on_selector_change()
 
     def _on_inst_write(key: str) -> None:
@@ -617,10 +669,11 @@ def open_story_suno_dialog(
 
     region_cb.bind("<<ComboboxSelected>>", _on_area_selected)
     style_cb.bind("<<ComboboxSelected>>", _on_style_selected)
+    classic_cb.bind("<<ComboboxSelected>>", _on_classic_selected)
     emotion_cb.bind("<<ComboboxSelected>>", _on_emotion_selected)
     rhythm_cb.bind("<<ComboboxSelected>>", _on_rhythm_selected)
     layering_cb.bind("<<ComboboxSelected>>", _on_layering_selected)
-    vocal_cb.bind("<<ComboboxSelected>>", _on_selector_change)
+    vocal_cb.bind("<<ComboboxSelected>>", _on_vocal_selected)
     def _on_detail_selected(key: str) -> None:
         state["manual_fields"].add(key)
         _refresh_summary()
@@ -639,6 +692,7 @@ def open_story_suno_dialog(
             "content": content_txt.get("1.0", "end-1c").strip(),
             "region": region_var.get(),
             "music_style": style_var.get(),
+            "classic": classic_var.get(),
             "emotion": emotion_var.get(),
             "rhythm": rhythm_var.get(),
             "layering": layering_var.get(),
@@ -756,6 +810,18 @@ def open_story_suno_dialog(
             "setting_era": video_detail.get("setting_era", ""),
         }
 
+        anchors: Dict[str, str] = {}
+        kept_anchors: set = set()
+        if "region" in state["manual_fields"]:
+            anchors["region"] = region_var.get()
+            kept_anchors.add("region")
+        if "music_style" in state["manual_fields"]:
+            anchors["style"] = style_var.get()
+            kept_anchors.update({"region", "music_style"})
+        if "classic" in state["manual_fields"] and classic_var.get() != ss.CLASSIC_NONE:
+            anchors["classic"] = classic_var.get()
+            kept_anchors.update({"region", "music_style", "classic"})
+
         use_caller = _caller_for(provider)
 
         def work() -> None:
@@ -763,6 +829,7 @@ def open_story_suno_dialog(
                 rec = ss.recommend_suno_options(
                     provider, content, story_meta=meta, caller=use_caller,
                     scene_context=ss.condense_scene_json(video_detail),
+                    anchors=anchors or None,
                 )
                 err = None
             except Exception as exc:
@@ -780,12 +847,14 @@ def open_story_suno_dialog(
                     status_var.set(f"推荐失败：{err}")
                     messagebox.showerror("推荐失败", str(err), parent=win)
                     return
-                # 帮我推荐：全部重新选，丢弃手动修改
+                # 帮我推荐：保留用户手动锚定的地域/风格/经典，其余全部重新选
                 state["manual_fields"].clear()
+                state["manual_fields"].update(kept_anchors)
                 state["syncing_inst"] = True
                 try:
                     region_var.set(rec["region"])
                     style_var.set(rec["music_style"])
+                    classic_var.set(rec.get("classic", ss.CLASSIC_NONE))
                     emotion_var.set(rec["emotion"])
                     rhythm_var.set(rec["rhythm"])
                     layering_var.set(rec["layering"])
@@ -795,7 +864,9 @@ def open_story_suno_dialog(
                 finally:
                     state["syncing_inst"] = False
                 state["manual_fields"].clear()
+                state["manual_fields"].update(kept_anchors)
                 _refresh_cascade_lists()
+                _update_layering_hint()
                 reason_var.set(f"推荐理由：{rec['reason']}" if rec.get("reason") else "")
                 _recompute_arrangement()
                 state["syncing_arr"] = True
@@ -832,6 +903,7 @@ def open_story_suno_dialog(
         arr = _current_arrangement_dict()
         extra = rewrite_note_var.get().strip()
         mstyle = style_var.get()
+        cls_val = classic_var.get()
         lay = layering_var.get()
         main_i = main_inst_var.get().strip()
         aux_i = aux_var.get().strip()
@@ -843,7 +915,7 @@ def open_story_suno_dialog(
             try:
                 res = ss.generate_suno_pair(
                     provider, content, reg, emo, rhy, lang, voc, arr, extra_note=extra, caller=use_caller,
-                    music_style=mstyle, layering=lay, main_instruments=main_i, aux=aux_i,
+                    music_style=mstyle, classic=cls_val, layering=lay, main_instruments=main_i, aux=aux_i,
                 )
                 err = None
             except Exception as exc:
@@ -961,6 +1033,8 @@ def open_story_suno_dialog(
         lang = lang_var.get().strip() or "中文"
         voc = vocal_var.get()
         note = rewrite_note_var.get().strip()
+        lay = layering_var.get()
+        cls_val = classic_var.get()
         _set_busy(True, f"正在用 {ss.LLM_KEY_TO_LABEL[provider]} 重写歌词…")
 
         use_caller = _caller_for(provider)
@@ -968,7 +1042,8 @@ def open_story_suno_dialog(
         def work() -> None:
             try:
                 new_lyrics = ss.rewrite_suno_lyrics(
-                    provider, content, style, cur_lyrics, lang, voc, instruction=note, caller=use_caller
+                    provider, content, style, cur_lyrics, lang, voc, instruction=note, caller=use_caller,
+                    layering=lay, classic=cls_val,
                 )
                 err = None
             except Exception as exc:
@@ -1045,9 +1120,11 @@ def open_story_suno_dialog(
             "llm": llm_var,
             "region": region_var,
             "music_style": style_var,
+            "classic": classic_var,
             "emotion": emotion_var,
             "rhythm": rhythm_var,
             "layering": layering_var,
+            "layering_hint": layering_hint_var,
             "main_instruments": main_inst_var,
             "aux": aux_var,
             "language": lang_var,
@@ -1064,6 +1141,7 @@ def open_story_suno_dialog(
             "region_cb": region_cb,
             "llm_cb": llm_combo,
             "style_cb": style_cb,
+            "classic_cb": classic_cb,
             "rhythm_cb": rhythm_cb,
             "layering_cb": layering_cb,
             "style": style_txt,

@@ -1027,16 +1027,13 @@ def merge_manual_overrides(
 # Rhythms are keys of RHYTHM_CATALOG.
 
 STYLE_TREE: Dict[str, List[Tuple[str, str, str, str, Tuple[str, ...], str, str, str]]] = {
-    "中国": [
+    "大陆": [
         ("中国传统", "古筝、竹笛、二胡", "guzheng, dizi bamboo flute, erhu", "弦乐组",
          ("自由散板", "五声民谣", "民歌小快板"), "Chinese pentatonic melodies with graceful ornamentation",
          "traditional Chinese folk, elegant pentatonic lines", "traditional Chinese folk music"),
         ("江南", "琵琶、箫、二胡、扬琴", "pipa, xiao flute, erhu, yangqin", "轻打击乐",
          ("丝竹行板", "自由散板", "五声民谣", "民歌小快板"), "Jiangnan pentatonic melodies with delicate flowing ornamentation",
          "misty water-town elegance, refined silk-and-bamboo interplay", "elegant Jiangnan sizhu silk-and-bamboo music"),
-        ("港风", "电钢琴、萨克斯、清音电吉他、贝斯", "vintage electric piano, saxophone, clean electric guitar, bass", "弦乐组",
-         ("流行抒情", "港式八拍", "八零年代合成律动", "迪斯科四踩"), "melodic Cantopop lines with nostalgic major-minor harmony",
-         "golden-era Hong Kong urban pop, warm analog band", "1980s-90s Hong Kong Cantopop ballad with live band"),
         ("西北", "梆笛、板胡、三弦、唢呐", "bangdi flute, banhu fiddle, sanxian, suona", "打击乐",
          ("自由散板", "信天游长句", "秧歌", "锣鼓快板"), "bold northern Shaanxi folk melodies with wide leaps, xintianyou style",
          "vast loess plateau, earthy northern folk", "northwestern Chinese loess-plateau folk with suona and waist drums"),
@@ -1058,9 +1055,6 @@ STYLE_TREE: Dict[str, List[Tuple[str, str, str, str, Tuple[str, ...], str, str, 
         ("洞庭湖（湖泊）", "古筝、洞箫、古琴", "guzheng, dongxiao flute, guqin", "弦乐组",
          ("流水分解", "自由散板", "船歌", "号子节奏"), "calm pentatonic melodies like rippling lake water",
          "misty lake, fishing boats, gentle waves", "serene Dongting lake music with flowing plucked strings"),
-        ("武侠（山川）", "古琴、竹笛、琵琶、大鼓", "guqin, dizi bamboo flute, pipa, large drum", "弦乐组",
-         ("江湖散板", "武侠进行", "奔马节奏", "战鼓固定音型"), "heroic pentatonic themes with dramatic leaps",
-         "jianghu martial arts, misty mountains and rivers", "Chinese wuxia martial-arts music with mountains-and-rivers grandeur"),
         ("西藏", "札木聂、藏笛、颂钵", "dranyen lute, Tibetan lingbu flute, singing bowls", "民族打击乐",
          ("高原持续音", "锅庄慢舞", "藏族舞"), "spacious pentatonic highland melodies over sustained drones",
          "high plateau vastness, deep resonant drones", "spiritual Tibetan highland folk"),
@@ -1077,20 +1071,59 @@ STYLE_TREE: Dict[str, List[Tuple[str, str, str, str, Tuple[str, ...], str, str, 
          ("自由散板", "锣鼓快板", "武侠进行", "战鼓固定音型"), "dramatic Peking opera melodies with bold leaps and stylized phrasing",
          "Peking opera drama, stylized theatrical energy", "Chinese Peking opera style with jinghu and opera percussion"),
     ],
-    "日韩": [
+    "香港": [
+        ("武侠音乐", "古琴、竹笛、琵琶、大鼓", "guqin, dizi bamboo flute, pipa, large drum", "弦乐组",
+         ("江湖散板", "武侠进行", "奔马节奏", "战鼓固定音型"), "heroic Hong Kong wuxia pentatonic themes with dramatic leaps",
+         "Hong Kong martial-arts cinema, chivalrous jianghu grandeur", "classic Hong Kong wuxia martial-arts film and TV orchestral theme"),
+        ("港乐日流（日语翻唱）", "电钢琴、萨克斯、清音电吉他、贝斯", "vintage electric piano, saxophone, clean electric guitar, bass", "弦乐组",
+         ("流行抒情", "港式八拍", "民谣 6/8", "八零年代合成律动"), "lush Japanese-derived Cantopop melodies with romantic nocturnal chord progressions",
+         "1980s-90s Hong Kong Cantopop cover era, glossy urban warmth", "1980s-90s Japanese-influenced Hong Kong Cantopop ballad"),
+        ("粤语励志/摇滚", "电吉他、贝斯、架子鼓、钢琴", "electric guitar, bass, drum kit, piano", "铜管组",
+         ("港式八拍", "摇滚", "流行 4/4", "迪斯科四踩"), "driving uplifting Cantopop rock anthems with soaring sing-along hooks",
+         "passionate Hong Kong band energy, rousing arena optimism", "rousing 1980s-90s Hong Kong Cantopop rock and inspirational anthem"),
+        ("经典粤语情歌", "钢琴、电钢琴、萨克斯、清音电吉他", "piano, vintage electric piano, saxophone, clean electric guitar", "弦乐组",
+         ("流行抒情", "港式八拍", "民谣 6/8", "八零年代合成律动"), "melodic Cantopop ballad lines with nostalgic major-minor harmony",
+         "golden-era Hong Kong urban pop, warm analog studio romance", "classic 1980s-90s Hong Kong Cantopop urban love ballad"),
+    ],
+    "台湾": [
+        ("台湾情感歌曲（含小调）", "钢琴、二胡、竹笛、木吉他", "piano, erhu, dizi bamboo flute, acoustic guitar", "弦乐组",
+         ("小调舒缓", "流行抒情", "五声民谣", "民谣 6/8"), "gentle Taiwanese emotional melodies blending traditional Chinese xiaodiao with modern love ballad",
+         "warm tender Taiwanese classic pop, graceful folk-infused intimacy", "classic Taiwanese emotional ballad blending gentle xiaodiao and modern love song"),
+        ("都会叙事抒情（李宗盛流派）", "木吉他、钢琴、贝斯、架子鼓", "acoustic guitar, piano, bass, drum kit", "弦乐组",
+         ("流行抒情", "指弹民谣", "民谣 6/8", "流行 4/4"), "conversational Taiwanese urban storytelling melodies with heartfelt lyrical hooks",
+         "late-1980s to 1990s Taipei urban studio ballad, candid emotional depth", "1980s-90s Taiwanese urban narrative Mandopop ballad"),
+        ("校园民歌", "木吉他、口琴、长笛、钢琴", "acoustic guitar, harmonica, flute, piano", "轻打击乐",
+         ("指弹民谣", "轻扫弦", "五声民谣", "民谣 6/8"), "clear poetic 1970s-80s Taiwanese campus folk melodies with earnest acoustic strumming",
+         "youthful nostalgic campus folk, literary sincerity and acoustic warmth", "1970s-80s Taiwanese campus folk song with acoustic guitar"),
+    ],
+    "日本": [
         ("日本传统/古风", "日本筝、尺八、三味线", "koto, shakuhachi, shamisen", "打击乐",
          ("自由散板", "能乐稀疏节拍", "盆舞", "太鼓固定音型"), "Japanese pentatonic scales (in and yo) with spacious phrasing",
          "ancient Japan, serene traditional atmosphere", "traditional Japanese classical and folk music"),
+        ("昭和歌谣", "电钢琴、萨克斯、清音电吉他、贝斯", "electric piano, saxophone, clean electric guitar, bass", "铜管组",
+         ("演歌抒情", "民谣 6/8", "流行抒情", "八零年代合成律动"), "nostalgic Showa-era kayokyoku and enka melodies with dramatic minor-key phrasing",
+         "1970s-80s Showa Japanese pop and enka, lush studio brass and strings", "classic Showa-era Japanese kayokyoku and enka ballad"),
+        ("青年励志/日系摇滚", "电吉他、木吉他、钢琴、架子鼓", "electric guitar, acoustic guitar, piano, drum kit", "弦乐组",
+         ("摇滚", "J-Pop 八拍", "流行抒情", "动漫摇滚"), "passionate Japanese rock and inspirational ballad melodies with soaring anthemic choruses",
+         "earnest rebellious Japanese youth rock and dramatic ballad intensity", "Japanese inspirational rock and dramatic arena ballad"),
+        ("城市流行（City Pop）", "电钢琴、清音电吉他、贝斯、萨克斯", "electric piano, clean electric guitar, slap bass, saxophone", "铜管组",
+         ("城市流行", "放克切分", "八零年代合成律动", "迪斯科四踩"), "breezy 1980s Tokyo city-pop melodies with jazzy seventh chords and funky groove",
+         "retro 1980s Tokyo neon night drive, glossy sunny sophisti-pop", "1980s Japanese City Pop with electric piano and funky bass"),
+        ("日本现代/动漫", "电吉他、钢琴、合成器、架子鼓", "electric guitar, piano, synthesizer, drum kit", "合成器铺底",
+         ("流行抒情", "J-Pop 八拍", "动漫摇滚", "Lo-fi 慢摇"), "bright modern J-pop and anime melodies with dynamic key changes",
+         "modern Japanese pop and anime energy", "modern J-pop and anime rock"),
+    ],
+    "韩国": [
         ("韩国传统", "伽倻琴、大琴、奚琴", "gayageum, daegeum, haegeum", "民族打击乐",
          ("缓板长鼓", "三拍摇曳", "四物游戏"), "Korean pentatonic lines with wide string bends and expressive vibrato",
          "han-infused emotional depth, dynamic Korean ensemble", "traditional Korean gugak music"),
-        ("昭和", "电钢琴、萨克斯、清音电吉他", "electric piano, saxophone, clean electric guitar", "铜管组",
-         ("演歌抒情", "民谣 6/8", "城市流行", "八零年代合成律动"), "nostalgic Showa-era melodies with kayokyoku phrasing",
-         "retro Japanese city pop, nostalgic 20th-century Japan", "Showa-era Japanese kayokyoku, enka and city pop"),
-        ("日本现代", "电吉他、钢琴、合成器、架子鼓", "electric guitar, piano, synthesizer, drum kit", "合成器铺底",
-         ("流行抒情", "J-Pop 八拍", "动漫摇滚", "Lo-fi 慢摇"), "bright modern J-pop melodies with dynamic key changes",
-         "modern Japanese pop and anime energy", "modern J-pop and Japanese rock"),
-        ("韩国现代", "合成器、合成贝斯、电子鼓", "synthesizer, synth bass, electronic drums", "弦乐组",
+        ("韩国演歌（Trot）", "手风琴、小号、电吉他、架子鼓", "accordion, trumpet, electric guitar, drum kit", "铜管组",
+         ("演歌抒情", "流行 4/4", "三拍摇曳", "迪斯科四踩"), "bouncy duple-meter Korean trot melodies with expressive vocal bends and festive brass",
+         "classic Korean trot, bittersweet joy and lively rhythm", "classic Korean trot song with expressive vocal ornamentation"),
+        ("经典韩式抒情（80–90年代）", "钢琴、木吉他、大提琴、贝斯", "piano, acoustic guitar, cello, bass", "弦乐组",
+         ("流行抒情", "民谣 6/8", "指弹民谣", "自由散板"), "poetic 1980s-90s Korean ballad melodies with tender piano and sweeping strings",
+         "nostalgic Seoul autumn ballad, warm heartfelt acoustic elegance", "classic 1980s-90s Korean emotional pop ballad"),
+        ("现代 K-Pop", "合成器、合成贝斯、电子鼓", "synthesizer, synth bass, electronic drums", "弦乐组",
          ("流行抒情", "K-Pop 切分", "K-R&B", "迪斯科四踩"), "polished K-pop hooks with sleek modern harmony",
          "sleek K-pop production, catchy dance hooks", "modern K-pop and Korean R&B"),
     ],
@@ -1160,6 +1193,9 @@ STYLE_TREE: Dict[str, List[Tuple[str, str, str, str, Tuple[str, ...], str, str, 
         ("阿根廷探戈", "班多钮手风琴、小提琴、钢琴", "bandoneon, violin, piano", "弦乐组",
          ("探戈抒情", "探戈", "米隆加"), "dramatic tango melodies with passionate minor-key lines",
          "Buenos Aires night, dramatic tango passion", "Argentine tango"),
+        ("拉美民谣/新歌运动", "尼龙弦吉他、木吉他、低音提琴、手鼓", "nylon-string guitar, acoustic guitar, upright bass, hand percussion", "轻打击乐",
+         ("指弹民谣", "民谣 6/8", "波丽露", "自由散板"), "earthy soulful Latin American acoustic folk melodies with poetic phrasing",
+         "intimate Afro-Latin and Andean acoustic warmth, earthy percussion", "Latin American acoustic folk and nueva cancion"),
     ],
     "澳洲": [
         ("澳洲原住民", "迪吉里杜管、打击木棒、木吉他", "didgeridoo, clapsticks, acoustic guitar", "民族打击乐",
@@ -1369,7 +1405,715 @@ _STYLE_INFO: Dict[str, Dict[str, Any]] = {
 RHYTHM_OPTIONS_V2: Tuple[str, ...] = tuple(
     dict.fromkeys([r for s in STYLE_OPTIONS for r in _STYLE_INFO[s]["rhythms"]] + list(RHYTHM_CATALOG.keys()))
 )
-LAYERING_OPTIONS: Tuple[str, ...] = ("平稳贯穿", "逐层递进", "渐强到副歌", "先抑后扬", "渐弱收尾")
+# ---------------- t529u: 层次与表达方式 (lyric craft + musical layering) ----------------
+LAYERING_CATALOG: Dict[str, Dict[str, str]] = {
+    "故事情感": {
+        "desc_zh": "情绪优先，片段意象与强烈情感词突出冲突，前抑后扬",
+        "en_front": "restrained, emotionally vulnerable sparse opening",
+        "en_back": "surging emotional clash and cathartic release in chorus and bridge",
+        "en_structure": "restrained intimate opening building through emotional conflict into a soaring cathartic chorus and intense bridge",
+        "lyric_instruction": (
+            "Emotion-first lyric writing: lines may be fragmentary rather than strictly linear; "
+            "lead with vivid, emotionally coloured concrete imagery and words that sharpen the inner conflict. "
+            "Section plan: [Intro] -> [Verse 1] -> [Pre-Chorus] -> [Chorus] -> [Verse 2] -> [Chorus] -> [Bridge] -> [Final Chorus] -> [Outro]."
+        ),
+        "auto_vocal": "",
+    },
+    "故事叙事": {
+        "desc_zh": "讲清故事核心脉络与起伏转折，高潮与副歌记忆点层层叠加",
+        "en_front": "sparse narrative opening",
+        "en_back": "gradually layering instruments with stacked repeated chorus hooks",
+        "en_structure": "narrative verses layering instruments progressively toward a stacked, repeated anthemic chorus climax",
+        "lyric_instruction": (
+            "Narrative storytelling with clear turns and ups and downs (never flat or linear listing): "
+            "trace the turning point of the story and let the climax/hook repeat and stack emotionally in the final choruses. "
+            "Section plan: [Intro] -> [Verse 1] -> [Pre-Chorus] -> [Chorus] -> [Verse 2] -> [Pre-Chorus] -> [Chorus] -> [Bridge] -> [Final Chorus] -> [Outro]."
+        ),
+        "auto_vocal": "",
+    },
+    "平铺直叙→高潮": {
+        "desc_zh": "前段明快平实地交代事情，中后段蓄力跃入情感高潮再回落",
+        "en_front": "brisk, clear storytelling verses",
+        "en_back": "strong lift into an emotional chorus climax, then calm return",
+        "en_structure": "brisk plainspoken verses laying out the scene, rising sharply into a powerful emotional chorus climax and returning calmly",
+        "lyric_instruction": (
+            "Fast, plainspoken yet poetic narration in the verses that clearly lays out what happened, "
+            "then erupts into a heartfelt emotional chorus climax before settling back in the outro. "
+            "Section plan: [Intro] -> [Verse 1] -> [Verse 2] -> [Pre-Chorus] -> [Chorus] -> [Bridge] -> [Chorus] -> [Outro]."
+        ),
+        "auto_vocal": "",
+    },
+    "关怀问候": {
+        "desc_zh": "温柔问候与倾听，帮听者看见核心困扰并自我觉察（适合心理/治愈）",
+        "en_front": "warm, unhurried intimate opening",
+        "en_back": "gentle comforting swell in chorus without harshness",
+        "en_structure": "intimate warm accompaniment with gentle comforting swells, steady breathing space, and tender reassuring cadence",
+        "lyric_instruction": (
+            "Write as a caring, gentle voice greeting and asking the listener with warmth, "
+            "softly naming their hidden burden and inviting self-reflection like a quiet counselling moment (never clinical or preachy). "
+            "Section plan: [Intro] -> [Verse 1] -> [Chorus] -> [Verse 2] -> [Chorus] -> [Bridge] -> [Outro]."
+        ),
+        "auto_vocal": "",
+    },
+    "引导反思·对唱": {
+        "desc_zh": "循循善诱引导对方吐露心结并反思，适合男女对唱（默认切男女对唱）",
+        "en_front": "intimate conversational call-and-response opening",
+        "en_back": "intertwining duet harmonies building toward heartfelt realization",
+        "en_structure": "conversational call-and-response duet verses converging into warm intertwined chorus harmonies and reflective bridge",
+        "lyric_instruction": (
+            "Male-female dialogue/duet structure: one voice gently guides and questions while the other gradually opens up, "
+            "voices their inner knot (心结), and arrives at reflection together in the chorus. Use [Male Vocal], [Female Vocal], [Duet] tags. "
+            "Section plan: [Intro] -> [Verse 1] -> [Verse 2] -> [Chorus] -> [Bridge] -> [Final Chorus] -> [Outro]."
+        ),
+        "auto_vocal": "男女对唱",
+    },
+    "简单心情": {
+        "desc_zh": "纯粹抒发一种轻松当下心境（如望海看天），内容简明、结构轻盈",
+        "en_front": "light, steady breezy texture throughout",
+        "en_back": "open, effortless steady groove with carefree warmth",
+        "en_structure": "light breezy steady arrangement throughout, open airy phrasing and simple catchy refrain",
+        "lyric_instruction": (
+            "Capture one pure, carefree mood (like looking at open sea and blue sky) with crisp, light imagery and effortless singable lines; "
+            "keep structure simple and uncluttered. "
+            "Section plan: [Intro] -> [Verse 1] -> [Chorus] -> [Verse 2] -> [Chorus] -> [Outro]."
+        ),
+        "auto_vocal": "",
+    },
+    "励志呐喊": {
+        "desc_zh": "逆风破局、热血点燃，副歌爆发力强且适合合唱（适合港乐/日系励志）",
+        "en_front": "driving earnest verses building momentum",
+        "en_back": "explosive anthemic sing-along chorus with soaring energy",
+        "en_structure": "driving rhythmic verses accelerating into a huge anthemic sing-along chorus climax and triumphant bridge",
+        "lyric_instruction": (
+            "Rousing, defiant inspirational lyricism: turn struggle and wind-against-the-face into an unforgettable, punchy sing-along chorus hook. "
+            "Section plan: [Intro] -> [Verse 1] -> [Pre-Chorus] -> [Chorus] -> [Verse 2] -> [Pre-Chorus] -> [Chorus] -> [Bridge] -> [Final Chorus] -> [Outro]."
+        ),
+        "auto_vocal": "",
+    },
+    "祷告/默想": {
+        "desc_zh": "静谧虔诚、向内倾诉或仰望交托，由低语渐入笃定再归宁静",
+        "en_front": "hushed reverent sparse opening",
+        "en_back": "warm heartfelt middle swell dissolving into peaceful stillness",
+        "en_structure": "hushed meditative opening, gentle reverent swell in middle chorus, settling back into peaceful quiet outro",
+        "lyric_instruction": (
+            "Quiet, reverent, inward prayer or meditation: honest whisper in the verses, warm trust and surrender in the chorus, peaceful stillness at the end. "
+            "Section plan: [Intro] -> [Verse 1] -> [Chorus] -> [Verse 2] -> [Chorus] -> [Bridge] -> [Outro]."
+        ),
+        "auto_vocal": "",
+    },
+    "渐弱余韵": {
+        "desc_zh": "中段饱满抒发后逐步抽离乐器与音量，留白收束、余味悠长",
+        "en_front": "fuller expressive middle section",
+        "en_back": "gradually thinning instruments and softening into a lingering fade",
+        "en_structure": "full expressive body that gradually strips back instruments and softens into an intimate lingering outro",
+        "lyric_instruction": (
+            "Let the emotional center bloom in the middle, then gently pull back to sparse, lingering poetic lines that leave space and resonance at the end. "
+            "Section plan: [Intro] -> [Verse 1] -> [Chorus] -> [Verse 2] -> [Chorus] -> [Outro]."
+        ),
+        "auto_vocal": "",
+    },
+    "唐诗体": {
+        "desc_zh": "句式工整、对仗凝练、借景抒情（古风/中国风/中国传统优先）",
+        "en_front": "restrained classical symmetrical phrasing",
+        "en_back": "stately lyrical swell with poised classical cadence",
+        "en_structure": "balanced symmetrical classical phrasing, spacious opening with graceful poetic swell in the refrain",
+        "lyric_instruction": (
+            "Tang-poetry inspired craft (唐诗体): regular, balanced line lengths (5- or 7-character cadence where natural), "
+            "refined parallelism (对仗), crisp landscape imagery carrying deep emotion. "
+            "Section plan: [Intro] -> [Verse 1] -> [Chorus] -> [Verse 2] -> [Chorus] -> [Bridge] -> [Outro]."
+        ),
+        "auto_vocal": "",
+    },
+    "宋词体": {
+        "desc_zh": "长短句错落飘逸、意境流转、余韵悠长（古风/中国风/中国传统优先）",
+        "en_front": "fluid asymmetrical rubato phrasing",
+        "en_back": "graceful flowing rise with lingering poetic resonance",
+        "en_structure": "flowing asymmetrical rubato phrasing, breathing instrumental interludes, graceful emotional rise and lingering fade",
+        "lyric_instruction": (
+            "Song-ci inspired craft (宋词体): graceful, flowing irregular long-and-short lines (长短句错落), "
+            "evocative atmospheric imagery, delicate emotional turns and lingering resonance. "
+            "Section plan: [Intro] -> [Verse 1] -> [Pre-Chorus] -> [Chorus] -> [Verse 2] -> [Bridge] -> [Chorus] -> [Outro]."
+        ),
+        "auto_vocal": "",
+    },
+}
+LAYERING_OPTIONS: Tuple[str, ...] = tuple(LAYERING_CATALOG.keys())
+LEGACY_LAYERING_MAP: Dict[str, str] = {
+    "平稳贯穿": "简单心情",
+    "逐层递进": "故事叙事",
+    "渐强到副歌": "平铺直叙→高潮",
+    "先抑后扬": "故事情感",
+    "渐弱收尾": "渐弱余韵",
+}
+_POETIC_CHINESE_STYLES: Tuple[str, ...] = ("古风", "中国风", "中国传统")
+
+# ---------------- t529u: 经典流派目录 (37 entries; Suno descriptors are artist-name-free) ----------------
+CLASSIC_NONE = "自动/无"
+
+CLASSIC_CATALOG: Tuple[Dict[str, str], ...] = (
+    {
+        "label": "港产武侠影视 · 豪情侠义",
+        "region": "香港",
+        "style": "武侠音乐",
+        "singer": "罗文 / 甄妮 / 关正杰（黄霑、顾嘉煇作曲体系）",
+        "songs": "《铁血丹心》(1983)、《世间始终你好》(1983)、《沧海一声笑》(1990)",
+        "vocal": "浑厚亮堂、字正腔圆的粤语男中/高音与清亮穿透力女声对唱，气息饱满、咬字铿锵、极富侠气与戏剧张力。",
+        "arrangement": "五声调式与西洋管弦交响结合，古筝/竹笛/琵琶领奏配定音鼓、铜管与弦乐齐奏，110–132 BPM。",
+        "suno": "1980s Hong Kong wuxia TV theme vocal style, heroic resonant Cantonese male baritone and soaring bright female duet, crisp theatrical articulation, passionate chivalrous drama, vintage studio reverb",
+        "lyric_craft": "短促铿锵的江湖豪情句式，善用山河、风雨、刀剑与知己意象，男女呼应或大合唱副歌一气呵成、朗朗上口。",
+    },
+    {
+        "label": "玉置浩二脉络 · 深情柔韧",
+        "region": "香港",
+        "style": "港乐日流（日语翻唱）",
+        "singer": "张学友 / 张国荣",
+        "songs": "张学友《李香兰》(1990 ←《行かないで》)；张国荣《拒绝再玩》(1987 ←《じれったい》)",
+        "vocal": "张学友中低音厚润、弱声气声细腻、高音胸声饱满且颤音宽缓深沉；张国荣慵懒磁性的男中低音、咬字带都市颓美与性感张力。",
+        "arrangement": "1980s–90s 温暖模拟录音棚质感，慢板深情或中板摇滚律动，深夜怀旧与细腻深情。",
+        "suno": "1980s-90s Japanese-influenced Cantopop ballad vocal feel, rich warm Cantonese male baritone-tenor with silky breathy soft verses, deep controlled vibrato, soaring heartfelt chorus, warm analog studio reverb",
+        "lyric_craft": "善用深夜、微雨、回忆片段与克制深情的独白，前段轻声诉说、副歌以长音拉高情绪浓度，留白耐听。",
+    },
+    {
+        "label": "桑田佳祐/德永英明脉络 · 苦情缠绵",
+        "region": "香港",
+        "style": "港乐日流（日语翻唱）",
+        "singer": "张学友",
+        "songs": "《每天爱你多一些》(1991 ←《真夏の果実》)、《蓝雨》(1986 ←《Rainy Blue》)",
+        "vocal": "音域宽广、中低音醇厚、副歌高音带撕裂感真假声转换与克制哭腔，弱拍气声与强拍爆发反差极大。",
+        "arrangement": "1980s–90s 港乐黄金期制作，72–86 BPM，由安静铺垫层层推进至大副歌，缠绵而痛彻心扉。",
+        "suno": "Early 1990s Cantopop emotional power ballad vocal style, expressive Cantonese male tenor with tender breathy low verses and aching passionate high-register chorus, smooth falsetto turns, lush vintage studio warmth",
+        "lyric_craft": "以天气、季节、日常瞬间映照深情执着，副歌核心短句反复回旋、逐次递进，唱出绵长而不直白的爱恋。",
+    },
+    {
+        "label": "日流快板励志 · 疾走热血",
+        "region": "香港",
+        "style": "粤语励志/摇滚",
+        "singer": "李克勤 / Beyond（黄家驹）",
+        "songs": "李克勤《红日》(1992 ← 大事MAN《それが大事》)；Beyond《海阔天空》(1993)、《光辉岁月》(1990)",
+        "vocal": "李克勤吐字疾速清晰、零瑕疵稳健高音、明亮昂扬；黄家驹沙哑粗砺却极富穿透力与呐喊感，尾音嘶哑真诚。",
+        "arrangement": "1990s 港乐现场乐队与大合唱制作，120–145 BPM 疾走八拍或宏大摇滚慢板，鼓舞人心、热血无畏。",
+        "suno": "Early 1990s uplifting Cantopop rock anthem vocal feel, bright crisp or passionately raspy Cantonese male lead vocal with soaring anthemic sing-along chorus, spirited stadium arena energy, vintage live band warmth",
+        "lyric_craft": "直抒胸臆、节奏明快有力，前段写逆境与奔跑、副歌用简短铿锵的信念句反复叠唱，燃起共鸣与希望。",
+    },
+    {
+        "label": "都市深情 · 华丽沧桑",
+        "region": "香港",
+        "style": "经典粤语情歌",
+        "singer": "梅艳芳 / 陈百强 / 王菲（早期粤语）",
+        "songs": "梅艳芳《似是故人来》(1991)；陈百强《一生何求》(1989)；王菲《容易受伤的女人》(1992)",
+        "vocal": "梅艳芳醇厚磁性的极低女低音、带华丽烟熏感与沧桑韵味；陈百强温润忧郁的贵族男中音；王菲空灵飘逸的真假声。",
+        "arrangement": "1980s–90s 香港都市模拟棚录质感，68–84 BPM，优雅、宿命感与都市孤独并存。",
+        "suno": "Late 1980s Hong Kong urban Cantopop ballad vocal feel, sultry deep smoky female contralto or melancholic warm male baritone with poignant expressive vibrato, classy nostalgic analog studio atmosphere",
+        "lyric_craft": "词风典雅含蓄、带都市宿命与人事沧桑感，善用精炼意象与今昔对照，情绪克制而余韵绵长。",
+    },
+    # t536u/t538u: additional detailed classic vocal analyses
+    {
+        "label": "张国荣系 · 魅力优雅戏剧感性男声",
+        "region": "香港",
+        "style": "经典粤语情歌",
+        "singer": "张国荣（男）",
+        "songs": "《Monica》(1984)、《风继续吹》(1983)、《沉默是金》(1987)、《今生今世》(1987)",
+        "vocal": "默认人声：男声。张国荣是带磁性与柔美气质的男中音，音色温润、略带丝绒般的暗色和细微沙感，成熟、优雅、性感而富舞台魅力，柔情与戏剧张力并存。\n音域与声区：低音深沉私密，中音自然饱满，是主要表现区；向高音推进时仍保留胸声的厚度，再用混声把情绪推高，少量轻柔头声或假声用于脆弱、梦幻的句尾。\n颤音与转音：偏好连贯的长线，长音后半加入中速、优雅的颤音；用少量滑音、倚音和句尾弯音表现情绪，较少做大段花哨转音。\n咬字与发音：粤语字音讲究，能为旋律调整咬字而仍保持九声可辨；唇齿与送气音有亲近感，部分句子略带松弛的口语拖腔，关键语句会刻意放慢、加重。\n气息：气息深而稳定，强弱转换平滑；轻声贴近麦克风时带温热气声，戏剧性句子可闻深吸气，营造告白前的犹疑。\n动态：从私语般的弱声逐步推到热情的中强声，强弱像表演中的对白起伏；常用停顿和突然收敛制造张力。\n分段：主歌沉稳、贴近听众，如私下倾诉；预副歌加深情绪并拉长乐句，眼神般的期待渐强；副歌舒展而富感染力，唱出深情与不舍；桥段转为更戏剧化的表达或短暂脆弱停顿，最后以优雅克制的长音收束。",
+        "arrangement": "1980年代香港粤语流行，抒情约68–90 BPM，舞曲约110–124 BPM；钢琴、弦乐组、萨克斯、清音或失真适量的电吉他、合成器、贝斯和带80年代混响的架子鼓；副歌加入和声与弦乐铺底，整体华丽而温暖。",
+        "suno": "1980s classic Cantopop vocal style, charismatic warm velvety male baritone, elegant sensual low register, theatrical phrasing, smooth legato, graceful lingering vibrato, intimate breathy confession, lush vintage reverb",
+        "lyric_craft": "用第二人称告白或内心独白，写执着、告别、孤独与深情；意象可用夜风、舞台灯光、海边夜色、雨中霓虹和旧日身影；粤语写作要注意平仄与九声旋律的配合，国语写作保持优雅长句；主歌铺陈场景，预副歌提出未说出口的问题，副歌用一句深情且可延展的告白，桥段以戏剧性转折揭示压抑的情绪。不要照搬原歌词。",
+    },
+    {
+        "label": "张学友系 · 温暖深情力量抒情",
+        "region": "香港",
+        "style": "经典粤语情歌",
+        "singer": "张学友（男）",
+        "songs": "《吻别》(1993)、《每天爱你多一些》(1991)、《只想一生跟你走》(1989)",
+        "vocal": "默认人声：男声。张学友是温暖、厚实、穿透力强的抒情男高音，音色圆润饱满，中低音有磁性，强声时带明亮的金属光泽和真挚的哭腔色彩，情感直接而极具感染力。\n音域与声区：音域宽，低音深沉稳重；主歌以饱满胸声为主，渐入高音时用有力的胸混声推进到高处，保持真声般的重量；较少依赖假声，只在脆弱段落用轻柔头声或短暂假声作对比。\n颤音与转音：中短音稳定清晰，长音常先保持直音，随后展开宽而深的颤音；句尾可用下行滑音和轻微哭腔装饰，转音简洁，服从旋律。\n咬字与发音：粤语和国语都咬字清楚、嘴形打开充分；强情处会加重关键词的辅音，元音延展圆润，情绪激动时仍保持歌词易懂。\n气息：气息量大、支撑深厚，长句能持续推进；弱起时有温暖的轻气声，高潮句前深吸气，尾音可从强渐弱而不散。\n动态：动态幅度大，从低声回忆层层累积到副歌全力倾诉，第二次副歌和最后高潮再加一层强度，避免一开始就唱满。\n分段：主歌温柔克制，像在回忆共同生活；预副歌逐步加强气息与重量，表达越来越难压抑；副歌全情释放，高音饱满而略带哽咽；桥段先降到脆弱的轻声，再蓄力推向最后副歌，尾声以渐弱长音留下余情。",
+        "arrangement": "1980年代末至1990年代香港抒情流行，约64–88 BPM；钢琴、大提琴、弦乐组、清音或轻度过载电吉他、电贝斯与架子鼓；主歌较稀疏，副歌加入完整鼓组、弦乐高潮与多层和声，间奏常用器乐重复主旋律。",
+        "suno": "Late-1980s to 1990s Cantopop power ballad vocal style, warm rich powerful male tenor, deep supported chest voice, soaring emotional belting, clear articulation, wide expressive vibrato, restrained verses into passionate climax",
+        "lyric_craft": "围绕承诺、分离、守候和不舍，用朴素真挚的语言直说心意；先写具体回忆和共同经历，再逐步说出无法挽回的事实；主歌叙事，预副歌累积矛盾，副歌重复核心承诺或告别句，并使用开口元音承接长高音；桥段写出最后的领悟或恳求，最后副歌可改动一两个词形成情感升华。注意粤语声调与旋律一致，不要照搬原歌词。",
+    },
+    {
+        "label": "陈慧娴系 · 甜美纯净温柔粤语情歌",
+        "region": "香港",
+        "style": "经典粤语情歌",
+        "singer": "陈慧娴（女）",
+        "songs": "《千千阙歌》(1989)、《秋色》(1986)、《人生何处不相逢》(1989)",
+        "vocal": "默认人声：女声。陈慧娴的音色甜美、纯净、柔和，带少女般清澈和亲切感，声音边缘光滑，几乎没有粗粝沙感，温柔中仍有明亮的光泽。\n音域与声区：以轻柔抒情的女中高音为主；中音用轻胸声和柔和混声，较高音区自然转入清亮头声，偶尔使用轻盈假声，整体衔接平滑，不追求厚重的强声。\n颤音与转音：起音干净，短音多为直音，长音末端带细致轻柔的颤音；装饰很少，偶用自然的滑音或倚音，旋律以清晰的一字一音为主。\n咬字与发音：粤语发音柔和、清晰、圆润，辅音轻，元音甜美；句尾语气常轻轻收住，像温顺而真诚地表达心意。\n气息：气息均匀、轻盈，歌曲开头和弱句带少量清透气声；换气安静，乐句连绵，声音始终有稳定支撑而不虚浮。\n动态：多在弱到中强之间，抒情高潮可自然增强到明亮饱满，但仍保持甜美和克制。\n分段：主歌轻柔纯真，像低声诉说初恋或思念；预副歌逐渐加入头声亮度，情绪变得恳切；副歌舒展甜美，用更完整的声音唱出深情；桥段收回轻声，略带不舍或感伤，最后副歌温柔回归并留下清澈长音。",
+        "arrangement": "1980年代末香港温柔粤语情歌，约66–92 BPM；钢琴、清音电吉他或木吉他、柔和弦乐组、合成器铺底、圆润贝斯和轻柔架子鼓；前奏常由钢琴或吉他奏出旋律，副歌加入轻柔和声，混响干净透明。",
+        "suno": "Late-1980s gentle Cantopop love ballad vocal style, sweet pure gentle feminine vocal, innocent youthful warmth, soft light mixed voice, clear airy head tones, delicate late vibrato, tender restrained delivery, transparent reverb",
+        "lyric_craft": "写纯真爱恋、温柔告别和含蓄思念；用秋风、街灯、车站、信封、红茶和午后等柔和意象；语气真诚、少用激烈措辞，以委婉表达代替直接冲突；主歌描写相遇或日常，预副歌写欲言又止，副歌用简洁柔美、重复出现的心愿句，桥段表达祝福或放下；选字适合连绵歌唱，注意粤语声调。不要照搬原歌词。",
+    },
+    {
+        "label": "林忆莲系 · 都会气声与灵魂力量",
+        "region": "香港",
+        "style": "经典粤语情歌",
+        "singer": "林忆莲（女）",
+        "songs": "《依然》(1993)、《至少还有你》(2000)、《感情的分贝》",
+        "vocal": "默认人声：女声。林忆莲是成熟、精致的都市女声，低中音带柔滑的烟熏感和慵懒气息，中高音明亮而有张力；兼具R&B、都市流行和爵士色彩，柔弱与力量反差鲜明。\n音域与声区：音域宽广，低音用松弛胸声，中音转成轻薄气声与混声；高音可从柔美头声切换到强劲混声和有控制的高声释放，假声轻飘透明，真假声衔接丝滑。\n颤音与转音：擅长细腻滑音、蓝调式倚音和流畅转音；弱句多用轻直音，长音后段加入细致颤音，高潮时可扩展为更明显的颤动，即兴句尾做柔和的连续转音。\n咬字与发音：粤语和国语都流畅自然，部分字会随着律动拉长或连读；辅音柔和不夸张，元音随情绪改变明暗，节奏上可略微滞后，带爵士式松弛感。\n气息：标志性的是贴近麦克风的绵密气声，弱声中气比声更明显但仍有音高核心；随情绪增强逐步减少漏气，转为坚实、集中的声音，句尾可化成叹息。\n动态：从近乎耳语到强烈爆发，层次丰富；同一长音内也能由弱渐强再收回，营造细腻的心理变化。\n分段：主歌慵懒低语，像深夜独白；预副歌增加胸声比例和节奏张力，暴露不安；副歌打开音量与音域，唱出强烈而优雅的情感；桥段可用轻盈假声或爵士式自由乐句留白，再进入最后副歌的力量高潮，结尾回到温柔气声。",
+        "arrangement": "1990年代香港都会流行，融合R&B、城市流行与爵士，约70–100 BPM；电钢琴、爵士钢琴、无品或电贝斯、清音电吉他、合成器铺底、柔和鼓机或架子鼓，可加萨克斯或弱音小号；使用丰富的七和弦与九和弦，副歌叠加细腻和声。",
+        "suno": "1990s sophisticated urban Cantopop R&B and jazz-pop vocal style, mature airy breathy female vocal, silky slides and soulful runs, laid-back phrasing, seamless falsetto, intimate whispers rising to powerful emotive choruses",
+        "lyric_craft": "写成都市成年人的复杂感情：暧昧、依赖、独立、分离后的清醒；意象可用深夜公寓、出租车、城市灯火、咖啡杯、雨夜和未接通的电话；主歌用细腻感官细节和略带停顿的口语，预副歌揭示内心矛盾，副歌用一句克制却有力量的结论，桥段转变视角或自我反问；留出空隙给转音和呼吸，使用流动的长短句。不要照搬原歌词。",
+    },
+    {
+        "label": "邓丽君脉络 · 小调温婉抒情",
+        "region": "台湾",
+        "style": "台湾情感歌曲（含小调）",
+        "singer": "邓丽君",
+        "songs": "《月亮代表我的心》(1977)、《小城故事》(1979)、《何日君再来》(1978 翻唱，原 1937)",
+        "vocal": "清甜温润、如丝绸般顺滑的抒情女中/高音；气息均匀几乎不闻换气声，尾音极细密柔和的微颤音，咬字圆润亲切，兼具传统小调柔美与现代情歌亲密感。",
+        "arrangement": "1970s–80s 台湾经典温暖棚录制作，72–92 BPM，温柔、体贴、明净而不甜腻。",
+        "suno": "1970s-80s classic Taiwanese emotional ballad vocal feel blending gentle Chinese xiaodiao with modern love song, crystalline silky warm female vocal with delicate fine vibrato, effortless smooth phrasing, warm vintage analog glow",
+        "lyric_craft": "语言清浅如话却意境温婉，将小城风物、明月微风融入柔情叮咛，句式平易圆润、副歌亲切易记。",
+    },
+    {
+        "label": "李宗盛制作体系 · 都会女声自白",
+        "region": "台湾",
+        "style": "都会叙事抒情（李宗盛流派）",
+        "singer": "陈淑桦 / 林忆莲（国语时期）",
+        "songs": "陈淑桦《梦醒时分》(1989)、《滚滚红尘》(1990)；林忆莲《至少还有你》(2000)",
+        "vocal": "陈淑桦干脆清亮、略带理性微冷的都会女声，咬字利落、气声克制，悲伤中透出独立与清醒；林忆莲气声绵密细腻、转音丝滑、情感层层渗透。",
+        "arrangement": "1989–1995 台北滚石黄金期都会制作，78–92 BPM，细腻直白、一针见血的都市自省。",
+        "suno": "Late-1980s to 1990s Taipei urban Mandopop ballad vocal style, clear poised conversational female vocal with crisp phrasing and understated wistful warmth, candid late-night studio intimacy",
+        "lyric_craft": "白话却锋利的都市情感剖析，像老友深夜谈心，善用反转句式点破执念，副歌一句金句直抵痛处又给人清醒力量。",
+    },
+    {
+        "label": "李宗盛制作体系 · 深情清亮与清冽男声",
+        "region": "台湾",
+        "style": "都会叙事抒情（李宗盛流派）",
+        "singer": "张信哲 / 齐秦（李宗盛制作/创作体系）",
+        "songs": "张信哲《爱如潮水》(1993)、《别怕我伤心》(1994)；齐秦《大约在冬季》(1987)、《夜夜夜夜》(1996)",
+        "vocal": "张信哲清亮澄澈的高音男声，细腻脆弱又极具情感穿透力，弱声如丝、高音深情爆发；齐秦清冽微凉、带孤傲民谣摇滚质感的抒情男高音，尾音悠长克制。",
+        "arrangement": "1980s 末至 1990s 台湾经典抒情棚录质感，74–90 BPM，克制铺陈后于副歌倾泻深情。",
+        "suno": "1990s Taiwanese Mandopop emotional ballad vocal feel, crystalline soaring tender male tenor with aching fragility or cool lonely lyrical high register, delicate breathy verses lifting into deeply passionate chorus, warm analog studio polish",
+        "lyric_craft": "以深夜、季节、等待与克制守候为意象，前段娓娓道来、副歌借清澈高音把压抑的思念与深情推向高潮。",
+    },
+    {
+        "label": "罗大佑脉络 · 人文反思与时代民歌",
+        "region": "台湾",
+        "style": "校园民歌",
+        "singer": "罗大佑 / 侯德健 / 齐豫",
+        "songs": "罗大佑《童年》(1982)、《光阴的故事》(1982)、《恋曲1990》(1988)；齐豫《橄榄树》(1979)",
+        "vocal": "罗大佑略带沙哑、咬字冷峻有力的知识分子叙事男声；齐豫如天籁般清亮宽广、带古典美声色彩的女高音，空灵飘逸。",
+        "arrangement": "1970s 末至 1980s 台湾校园民歌与人文摇滚制作，88–118 BPM，青春纯真与时代思辨交织。",
+        "suno": "1970s-80s Taiwanese campus folk vocal style, earnest slightly gritty intellectual male storyteller vocal or ethereal soaring soprano, crisp literary phrasing, nostalgic warm analog studio feel",
+        "lyric_craft": "诗意与时代感并重，善用童年记忆、光阴流转与远方意象，既平实亲切又藏着对成长与生命的深刻叩问。",
+    },
+    # t536u/t538u: additional detailed classic vocal analyses
+    {
+        "label": "台式小清新（童趣调皮民谣流行）",
+        "region": "台湾",
+        "style": "校园民歌",
+        "singer": "赵咏华（女）",
+        "songs": "《早餐》(1994)、《100个求婚的理由》、《最浪漫的事》(1994)、《宠物》(1998)",
+        "vocal": "默认人声：女声。赵咏华的声音清甜清澈，带温暖的木质感和一点软糯的奶甜，是成人女声里保留的天真与俏皮，不宜唱成刻意的婴儿音。\n音域与声区：低音柔和亲切，中音区最自然、最甜；主歌多用轻胸声，上行经平稳混声，副歌高处转为明亮的头混声，只在句尾偶尔点一下轻盈假声，声区转换不露痕迹。\n颤音与转音：多为直音或晚到的细小颤音，长音末尾轻轻收住；以一字一音为主，装饰只用短小的上滑音、倚音和轻快的跳音，极少使用连续炫技转音。\n咬字与发音：国语清晰、说话感强，带亲切的台湾国语柔和感，卷舌不过重；口语语气词轻快带过，双唇音和齿音俏皮但不刺耳，句尾有时微微上扬，像在逗对方。\n气息：中等偏轻的气息支撑，近距离收音时可听见少量柔和气声；起音柔，换气短而安静，偶尔把带笑意的轻吸气留在两句之间。\n动态：整体在弱到中强之间，强弱靠语气和微笑感变化，不靠大音量；调皮处突然收短，温柔处把长音慢慢放出。\n分段：主歌像早晨自言自语或跟恋人撒娇，轻声叙述；预副歌语气渐亮、节奏更弹跳，流露期待；副歌打开笑容，声音清亮饱满但仍甜美；桥段收回到贴近耳边的轻声，可带一点害羞停顿，最后再甜甜地回到副歌。",
+        "arrangement": "1990年代台湾清新民谣流行，约88–112 BPM；钢弦或尼龙木吉他指弹与轻扫弦为主，搭配钢琴、尤克里里、口琴或长笛、轻巧的琴钟、贝斯和刷子鼓或铃鼓；前奏简短，副歌加入轻柔女声和声，整体明亮、干净、留白多。",
+        "suno": "1990s Taiwanese folk-pop vocal feel, clear sweet playful female vocal, light chest voice, gentle head tones, smiling articulation, airy soft onsets, subtle vibrato, charming childlike warmth, clean warm studio sound",
+        "lyric_craft": "用日常小事表达爱意：早餐、咖啡、拖鞋、宠物、厨房、窗边阳光和闹钟；第一人称口语叙述，像在跟对方聊天；用叠词、语气词和轻微拟声词增加童趣；主歌排列具体动作，预副歌写小心思或假装生气，副歌用一句简单重复、朗朗上口的甜蜜告白，桥段给出一个可爱的小转折或害羞的真心话。保持自然韵律，不照搬原歌词。",
+    },
+    {
+        "label": "华语节奏蓝调 / 新灵魂（陶喆系）",
+        "region": "台湾",
+        "style": "都会叙事抒情（李宗盛流派）",
+        "singer": "陶喆（男）",
+        "songs": "《爱很简单》(1999)、《普通朋友》(1997)、《找自己》(1999)、《流沙》(1997)",
+        "vocal": "默认人声：男声。陶喆是偏抒情的男高音，音色柔滑、略带鼻腔和甜美的慵懒感，既有浅浅的颗粒感，也能显得干净集中；声音位置靠前，蓝调与灵魂味来自松弛的节奏处理。\n音域与声区：音域宽，低中音用放松的胸声，高音区多用收紧而集中的混声；真声、混声和头声过渡流畅，假声清亮柔美，常在副歌句尾、桥段和即兴应答中突然翻到高八度。\n颤音与转音：乐句常用滑音进入，直音之后接细密而克制的颤音；允许短促的蓝调倚音和多音连续转音，但转音多放在句尾或空隙，主旋律仍清楚可唱。\n咬字与发音：国语带慵懒、口语化的欧美式演唱处理，元音常拉长、圆唇或变形，部分 i 韵母会向圆唇的 ü 靠近；辅音偏软，连读和拖拍明显，句子可落在反拍或拍点之后。\n气息：以气息包裹声音，近距离弱声有明显柔气；进入强句时气声减少、核心变实，句间保留空间，可用轻叹或哼唱填补。\n动态：整体克制而有弹性，弱句几乎耳语，强句提高声带张力而不必嘶吼；通过提前、滞后和休止制造律动上的强弱对比。\n分段：主歌松弛低声，像深夜在城市里对恋人说话；预副歌加强胸声并缩短停顿，情绪逐渐靠近；副歌旋律更开阔，以温暖饱满的混声唱出钩子，叠多层和声；桥段可转到假声或更有力量的真声，形成自我对话，结尾用即兴转音和哼唱渐弱。",
+        "arrangement": "1990年代末至2000年代初华语R&B、新灵魂、放克与蓝调，约72–104 BPM；爵士电钢琴、合成器、清音电吉他切分、弹性贝斯、鼓机与慵懒切分鼓点为主，可加萨克斯或弱音小号；常用七和弦、九和弦，多层人声和声，段落之间留空。",
+        "suno": "Late-1990s to early-2000s Mandarin R&B neo-soul vocal style, smooth relaxed male tenor, airy rounded vowels, laid-back syncopation, bluesy slides, soulful runs, effortless falsetto, lush stacked vocal harmonies, intimate",
+        "lyric_craft": "写成年都市恋爱中的暧昧、等待、释然和自我确认，场景可用深夜街道、出租车、地铁、手机未读消息和雨后窗景；用简单直白的口语短句，不把每小节填满，给切分、拖音和即兴留空；长短句交错，加入内部韵和句尾开口元音，便于转音；副歌用简短、可反复的核心句，桥段转为反问或顿悟，结尾加入无意义的哼唱衬词。不要照搬原歌词。",
+    },
+    {
+        "label": "少男少女偶像（小虎队年代）",
+        "region": "台湾",
+        "style": "台湾情感歌曲（含小调）",
+        "singer": "小虎队（苏有朋、陈志朋、吴奇隆；另参考同期少女偶像风格）",
+        "songs": "小虎队《青苹果乐园》(1989)、《蝴蝶飞呀》(1991)、《星星的约会》(1992)",
+        "vocal": "默认人声：男声组合（三名或以上年轻男声），副歌也可加入明亮少女偶像和声形成混合合唱；整体为青春、阳光、真诚的1980年代末至1990年代初偶像流行。\n音色：主唱音色清亮、干净、略带少年感的柔嫩与鼻腔明亮度；不同成员分别偏明亮高音、温暖中音和较厚的中低音，齐唱时统一圆润，少女和声清甜轻盈。\n音域与声区：以中音到中高音为主，多用自然胸声和轻混声；高音副歌用明亮混声向上推，偶尔由高音成员加入轻柔假声或头声，不宜过度厚重或沙哑。\n颤音与转音：以直音和一字一音为主，长音末尾使用整齐、幅度不大的颤音；装饰限于简单倚音和上滑音，齐唱时尤其保持旋律统一。\n咬字与发音：国语发音清楚、端正、带亲切的台湾口音柔和感；舞曲段落咬字有弹性、节奏整齐，告白段落放软；个别句可由不同成员轮流领唱。\n气息：气息清新、支撑稳定，轻声段落带少量自然气声；快歌换气短促一致，慢歌保持连绵，避免过重的喘息或嘶喊。\n动态：单人领唱较轻柔，双人交接逐层增加，副歌全员齐唱达到最明亮的强度；通过人数和声部变化形成动态，而非只提高音量。\n分段：主歌由成员轮流演唱，像分享校园生活和心事；预副歌两三人交接或叠加，期待逐渐升高；副歌全员齐唱并加简单和声，热情开朗；桥段由一人唱出较认真或感伤的句子，其他成员以哼唱回应；最后副歌全员回归，结尾可用齐唱短句或渐弱和声。",
+        "arrangement": "1988–1993年台湾青春偶像舞曲与流行抒情，快歌约112–128 BPM，慢歌约72–88 BPM；电子鼓、合成器、电吉他、合成贝斯或电贝斯、钢琴和明亮铜管合成音色，搭配拍手声；慢歌可用钢琴与弦乐，副歌加入多层青春合唱。",
+        "suno": "Late-1980s to early-1990s Taiwanese youth idol pop vocal style, bright sincere young male vocal group, alternating solo leads, crisp unified unison chorus, simple sweet harmonies, optional bright female backing vocals, nostalgic",
+        "lyric_craft": "写校园友情、青春梦想、纯真暗恋、约定和毕业离别；意象可用操场、单车、海边、星星、青苹果、夏天和纪念册；语言简单、积极、朗朗上口，副歌用短句重复，适合多人齐唱；主歌可分配给不同成员轮唱，使用呼应句和简短衬词；桥段可从欢快转向一段真诚的约定。保持健康青春感，不要照搬原歌词。",
+    },
+    {
+        "label": "昭和偶像叙事 · 含蓄深沉女中音",
+        "region": "日本",
+        "style": "昭和歌谣",
+        "singer": "山口百惠 / 中森明菜",
+        "songs": "山口百惠《秋桜》(1977)、《さよならの向う側》(1980)；中森明菜《DESIRE》(1986)、《難破船》(1987)",
+        "vocal": "山口百惠超龄沉稳的低沉女中音，音色厚实克制、几乎不刻意炫技，淡淡诉说中极具命运感与尊严；中森明菜中低音忧郁浓烈、尾音带招牌细密急颤音与戏剧破碎感。",
+        "arrangement": "1977–1987 昭和黄金期模拟大棚制作，72–116 BPM，含蓄哀愁、宿命感与华丽戏剧性。",
+        "suno": "1970s-80s Showa Japanese kayokyoku vocal feel, poised deep low-register female alto with understated dignity or dramatic melancholic vibrato, nostalgic minor-key emotional weight, warm analog tape studio glow",
+        "lyric_craft": "善以日常细物（秋樱、离别车站、旧日信笺）寄托深沉告别与隐忍情意，克制含蓄却在副歌骤然涌出宿命哀愁。",
+    },
+    {
+        "label": "演歌殿堂 · 沧桑人生大歌",
+        "region": "日本",
+        "style": "昭和歌谣",
+        "singer": "美空ひばり（美空云雀）",
+        "songs": "《川の流れのように（川流不息）》(1989)、《悲しい酒》(1966)",
+        "vocal": "极具辨识度的日本国民级女中低音，擅长演歌「小节（こぶし）」装饰滑音、宽厚圆润的颤音与宽广动态，从低语叹息到苍茫高歌一气呵成。",
+        "arrangement": "昭和末期宏大演歌棚录质感，64–78 BPM，如长河般豁达、沧桑且抚慰人心。",
+        "suno": "Classic Showa Japanese enka ballad vocal style, deeply expressive warm female contralto with traditional kobushi vocal turns, wide soulful vibrato, poignant life-reflection warmth, classic orchestral studio reverb",
+        "lyric_craft": "以长河、远路、四季流转喻人生起伏，句式宽舒大气，历经沧桑后归于从容接纳与温柔宽慰。",
+    },
+    {
+        "label": "安全地带/玉置浩二 · 性感气声摇滚抒情",
+        "region": "日本",
+        "style": "青年励志/日系摇滚",
+        "singer": "玉置浩二（安全地带）",
+        "songs": "《ワインレッドの心》(1983)、《恋の予感》(1984)、《じれったい》(1987)、《行かないで》(1989)",
+        "vocal": "日本乐坛公认顶级声线：气声与实声无缝切换，低音磁性低喃如耳畔倾诉，副歌骤然转为极具张力的假声与嘶哑呐喊，柔情与狂野并存。",
+        "arrangement": "1980s 日本都市摇滚抒情制作，76–112 BPM，夜色迷离、性感张力与深情爆发。",
+        "suno": "1980s Japanese rock ballad vocal style, velvety breathy male baritone-tenor shifting effortlessly between whispery low intimacy, soaring falsetto, and raw passionate cries, nocturnal romantic tension, warm analog production",
+        "lyric_craft": "善用夜色、微光、心跳与克制渴望营造张力，短句留白多，在副歌以极简核心句拉长尾音释放炽烈情感。",
+    },
+    {
+        "label": "中岛美雪 · 厚重叙事与励志人生",
+        "region": "日本",
+        "style": "青年励志/日系摇滚",
+        "singer": "中岛美雪",
+        "songs": "《時代》(1975)、《糸》(1992)、《銀の龍の背に乗って》(2003)",
+        "vocal": "浑厚有力、带粗粝颗粒感与戏剧穿透力的女中低音；胸腔共鸣极强，低音沉静如大地，高音直白震撼、毫无矫饰，极具抚慰与鼓舞力量。",
+        "arrangement": "1970s–2000s 日系民谣摇滚与宏大叙事制作，74–96 BPM，在苦难中望见微光与尊严。",
+        "suno": "Japanese narrative folk-rock ballad vocal feel, powerful grounded earthy female alto with strong chest resonance, raw unvarnished sincerity, soaring inspiring chorus climax, timeless warm studio depth",
+        "lyric_craft": "以朴素宏大的比喻（时代轮转、纵横丝线、银龙展翅）写尽人间悲欢，语言直白却直击灵魂，给跌倒者重新站起的力量。",
+    },
+    {
+        "label": "长渕刚 & X JAPAN · 硬派叛逆与史诗摇滚",
+        "region": "日本",
+        "style": "青年励志/日系摇滚",
+        "singer": "长渕刚 / X JAPAN",
+        "songs": "长渕刚《乾杯》(1980)、《とんぼ》(1988)；X JAPAN《Endless Rain》(1989)、《Forever Love》(1996)",
+        "vocal": "长渕刚嘶哑咆哮、带着汗水与反叛呐喊的民谣摇滚男声；X JAPAN 主唱高亢清亮、极具撕裂感与悲壮美学的金属高音。",
+        "arrangement": "1980s–90s 日本硬派民谣摇滚与交响摇滚制作，72–140 BPM，不屈反叛、悲壮深情与彻底释放。",
+        "suno": "1980s-90s Japanese rebellious rock and symphonic power ballad vocal feel, gritty roaring folk-rock male vocal or soaring high-register emotional rock tenor, huge dramatic arena intensity",
+        "lyric_craft": "不加修饰的热血宣言与悲壮抒怀，将不甘、孤独、坚持化作极具冲击力的重复呐喊句，适合层层引爆情绪。",
+    },
+    {
+        "label": "80年代东京霓虹 · 轻快律动都市",
+        "region": "日本",
+        "style": "城市流行（City Pop）",
+        "singer": "山下达郎 / 竹内玛莉亚",
+        "songs": "山下达郎《Ride on Time》(1980)；竹内玛莉亚《Plastic Love》(1984)",
+        "vocal": "山下达郎清亮爽朗、富节奏弹性与多重和声叠录的高男声；竹内玛莉亚清脆微凉、略带都市疏离感与俏皮律动的中音女声。",
+        "arrangement": "1980–1986 东京泡沫时代精致模拟棚录，102–118 BPM，晴朗海风、都市霓虹与轻盈微醺。",
+        "suno": "1980s Tokyo City Pop vocal feel, breezy bright male tenor with lush layered vocal harmonies or cool crisp urban female alto, glossy retro analog studio sheen, sunlit nocturnal neon groove",
+        "lyric_craft": "轻快时髦的都市夜游画面，带着微醺、海风与若即若离的浪漫心情，句式利落有弹性、不沉重。",
+    },
+    # t536u/t538u: additional detailed classic vocal analyses
+    {
+        "label": "昭和少女偶像",
+        "region": "日本",
+        "style": "昭和歌谣",
+        "singer": "松田圣子（女）",
+        "songs": "《赤いスイートピー（红色香豌豆）》(1982)、《チェリーブラッサム（樱花）》(1981)、《青い珊瑚礁（蓝色珊瑚礁）》(1980)",
+        "vocal": "默认人声：女声。松田圣子早期声音甜美、明亮、清澈，带柔和的圆润感和略微靠前的鼻腔共鸣；表现出80年代清纯、乖巧、礼貌的少女偶像形象，健康纯真。\n音域与声区：以轻盈的女中高音为主；中低音柔软，主歌用轻胸声，旋律上行时平滑进入明亮的混声和头声；高音清亮不尖锐，少量假声用于轻柔尾音。\n颤音与转音：大多一字一音，旋律线条清楚；长音使用规律、细致的颤音，句尾偶有可爱的小上滑音或轻微转音，避免复杂的R&B花腔。\n咬字与发音：日语发音清晰端正、元音圆润，辅音轻巧；即使唱中文也保持柔和礼貌的语气，句尾可带一点俏皮上扬或含蓄停顿，不咬字过重。\n气息：气息干净、均匀，弱声带少量清新气声；起音柔和，乐句之间换气轻快，保持声音甜美而不显沉重。\n动态：整体明朗适中，主歌轻柔，副歌自然明亮地增强，情感高潮保持克制，以真诚而非强烈爆发取胜。\n分段：主歌像害羞地讲述校园或日常小事，声音轻巧；预副歌略带期待与忐忑，音调逐渐升高；副歌真诚敞开，甜美明亮地唱出心意；桥段短暂转成温柔、略带感伤的轻声，最后副歌恢复明朗，以柔和长音结束。",
+        "arrangement": "1980年代日本昭和偶像流行，约84–128 BPM；电钢琴或钢琴、清音电吉他、明亮合成器、贝斯、架子鼓或电子鼓、手掌拍和温暖弦乐组；慢歌约70–88 BPM，旋律朗朗上口，副歌加入甜美和声，制作干净、富有怀旧感。",
+        "suno": "Early-1980s Showa Japanese idol pop vocal style, sweet innocent gentle high female vocal, polite clear diction, light rounded tone, delicate regular vibrato, shy tender verses, bright cheerful sincere chorus, nostalgic warm reverb",
+        "lyric_craft": "用清纯、含蓄的语气写初恋、暗恋、友情和季节记忆；意象可用樱花、海风、放学路、自行车、书信、窗边的花和夏日祭；第一人称简短直白，常用疑问句和欲言又止的表达；主歌写一个小场景，预副歌表达鼓起勇气的犹豫，副歌用简单重复的心意句，桥段写一点淡淡离愁或成长；保持健康纯真，不写成人化或性感描写。不要照搬原歌词。",
+    },
+    {
+        "label": "经典韩式演歌 · 二拍律动与折音哭腔",
+        "region": "韩国",
+        "style": "韩国演歌（Trot）",
+        "singer": "赵容弼（早期） / 罗勋儿",
+        "songs": "赵容弼《돌아와요 부산항에（回到釜山港）》(1976)；罗勋儿《무시로》(1988)",
+        "vocal": "极具辨识度的「꺾기（折音）」装饰与浓烈颤音，嗓音厚实略带沙哑，中低音醇沉、高音直冲，悲喜交加、市井烟火与「恨（한）」情绪浓烈。",
+        "arrangement": "1970s–80s 韩国经典演歌棚录质感，108–126 BPM 标志性轻快二拍律动，悲中带乐、直爽接地气。",
+        "suno": "Classic Korean trot vocal style, expressive resonant Korean male vocal with signature kkeokgi pitch-bend ornaments, rich vibrato, heartfelt bittersweet joy, vintage retro studio punch",
+        "lyric_craft": "直爽接地气、带有强烈生活感与思念执念，节奏感鲜明的短句配叹息式副歌，唱出苦乐参半的人间滋味。",
+    },
+    {
+        "label": "光化门诗意抒情 · 深情男声",
+        "region": "韩国",
+        "style": "经典韩式抒情（80–90年代）",
+        "singer": "李文世 / 申昇勋",
+        "songs": "李文世《광화문 연가（光化门恋歌）》(1988)、《옛사랑》(1991)；申昇勋《I Believe》(2001)",
+        "vocal": "李文世温暖醇厚、像老友娓娓道来的叙述型男中音；申昇勋清澈柔润、气声与真声过渡如丝、高音细腻缠绵的抒情男高音。",
+        "arrangement": "1988–2001 首尔经典抒情棚录质感，66–78 BPM，秋日诗意、怀旧而温柔。",
+        "suno": "Late 1980s-90s classic Korean ballad vocal style, warm storytelling male baritone or silky crystalline emotional tenor with gentle breathy phrasing, poignant autumn nostalgia, refined acoustic studio warmth",
+        "lyric_craft": "以首尔秋叶、旧街灯、往事余温勾勒细腻回忆，语调如轻声书信，在副歌悄然推开深情思念。",
+    },
+    {
+        "label": "现代韩流制作 · 流行舞曲与精致气声抒情",
+        "region": "韩国",
+        "style": "现代 K-Pop",
+        "singer": "IU / BTS / BLACKPINK 脉络",
+        "songs": "IU《Through the Night（밤편지）》(2017)；现代 K-Pop 团体流行抒情与舞曲脉络",
+        "vocal": "细腻气声、极高精度的三段高音与干净假声转换，或利落说唱与洗脑副歌和声交替，混音贴耳通透。",
+        "arrangement": "当代首尔高完成度现代流行制作，70–128 BPM，精致、青春、情绪层次清晰。",
+        "suno": "Modern Korean pop and intimate K-ballad vocal feel, crisp airy close-mic vocal delivery with effortless falsetto lifts and polished layered harmonies, sleek contemporary Seoul studio clarity",
+        "lyric_craft": "画面感精致细腻，或如深夜写给所爱之人的轻声晚安信，或以抓耳短句与节奏变化制造鲜明记忆点。",
+    },
+    {
+        "label": "秘鲁非裔拉美民谣 · 温润低沉律动",
+        "region": "中南美",
+        "style": "拉美民谣/新歌运动",
+        "singer": "Susana Baca（秘鲁）",
+        "songs": "《María Landó》(1995)",
+        "vocal": "低沉温润、带丝绒质感的 Afro-Peruvian 女中低音，声线沉着松弛，律动中透着优雅、温暖与淡淡忧伤。",
+        "arrangement": "私密原声拉美民谣棚录质感，84–100 BPM，温暖私密且富泥土律动。",
+        "suno": "Afro-Peruvian acoustic folk vocal feel, velvety warm low female alto with relaxed hypnotic phrasing, intimate earthy soulfulness, organic warm studio room ambience",
+        "lyric_craft": "语言如泥土般温厚、富诗意与生活呼吸感，善用重复叠句与舒缓律动，在平静诉说中流露深沉尊严与悲悯。",
+    },
+    {
+        "label": "里约 Bossa Nova · 耳语慵懒海风",
+        "region": "中南美",
+        "style": "巴西",
+        "singer": "João Gilberto / Astrud Gilberto / Antônio Carlos Jobim",
+        "songs": "《The Girl from Ipanema》(1964)、《Desafinado》(1959)、《Águas de Março》(1972)",
+        "vocal": "几乎无颤音的轻柔耳语式唱腔（whisper-soft），贴近麦克风、松弛微滞拍，清凉、优雅而带着淡淡的「Saudade（温柔惆怅）」。",
+        "arrangement": "1960s 里约温暖模拟原声棚录，110–130 BPM 轻盈切分，松弛阳光又略带微醺忧郁。",
+        "suno": "1960s Rio Bossa Nova vocal feel, whisper-soft vibrato-free intimate male or female vocal with relaxed behind-the-beat phrasing, breezy sunlit saudade mood, warm vintage analog clarity",
+        "lyric_craft": "以阳光、海滩、细雨与日常微光写轻松带一丝惆怅的心境，句子轻盈短巧、自然随拍摇曳。",
+    },
+    {
+        "label": "布宜诺斯艾利斯经典与新探戈",
+        "region": "中南美",
+        "style": "阿根廷探戈",
+        "singer": "Carlos Gardel / Astor Piazzolla（器乐大师）",
+        "songs": "Carlos Gardel《Por una Cabeza》(1935)；Astor Piazzolla《Libertango》(1974)、《Oblivion》(1982)",
+        "vocal": "深沉浪漫、带戏剧化顿挫与颤音的经典探戈男中音（或纯器乐张力），咬字果决、充满命运与渴望。",
+        "arrangement": "布宜诺斯艾利斯经典与新探戈室内乐质感，108–126 BPM 锐利切分或慢板哀婉，炽热、忧郁、优雅而危险。",
+        "suno": "Classic Buenos Aires tango vocal feel, passionate dramatic male baritone with sharp theatrical phrasing and expressive vibrato, smoky nostalgic nocturnal elegance, intimate vintage chamber depth",
+        "lyric_craft": "炽烈而克制的宿命感，善用午夜街灯、舞步、执念与回望，句式有顿挫张力、爱恨分明。",
+    },
+    {
+        "label": "古巴 Son & 热带 Salsa · 炙热群舞",
+        "region": "中南美",
+        "style": "拉丁/加勒比",
+        "singer": "Buena Vista Social Club / Celia Cruz",
+        "songs": "Buena Vista Social Club《Chan Chan》(1997)；Celia Cruz《La Vida Es Un Carnaval》(1998)",
+        "vocal": "醇厚沧桑的古巴老派男声呼应合唱，或高亢洪亮、充满生命力与欢呼感的拉丁女声，热情洋溢。",
+        "arrangement": "哈瓦那复古温暖现场棚录质感，95–118 BPM 摇摆律动或炽热舞曲，温暖怀旧与狂欢生命力。",
+        "suno": "Classic Cuban Son and tropical salsa vocal feel, soulful seasoned male call-and-response chorus or powerhouse jubilant female vocal, sunny Havana vintage live-room warmth, infectious celebration",
+        "lyric_craft": "热情豁达、充满生命欢呼感，善用呼应式叠句与明朗生活意象，把烦恼化作起舞与欢笑。",
+    },
+    {
+        "label": "圣雷莫黄金 Canzone · 阳光浪漫",
+        "region": "欧洲",
+        "style": "意大利",
+        "singer": "Domenico Modugno / Adriano Celentano / Mina",
+        "songs": "Modugno《Volare》(1958)；Celentano《Azzurro》(1968)；Mina《Se telefonando》(1966)",
+        "vocal": "奔放明朗、胸腔宽阔的意式男中音，或音域极宽、技巧华丽、戏剧感强烈的意式女名伶，情感直率炽热。",
+        "arrangement": "1950s–60s 意大利圣雷莫复古大棚制作，90–126 BPM，地中海阳光、浪漫与洒脱。",
+        "suno": "1950s-60s golden-era Italian Sanremo canzone vocal feel, buoyant open-chested Italian baritone or dramatic soaring Italian diva soprano, joyful Mediterranean warmth, lush vintage analog reverb",
+        "lyric_craft": "热情直率的地中海浪漫，善用蓝天、飞翔、夏日广场与炽烈告白，副歌敞亮舒展、一听即记。",
+    },
+    {
+        "label": "歌剧流行（Operatic Pop）· 史诗美声跨界",
+        "region": "欧洲",
+        "style": "意大利",
+        "singer": "Lucio Dalla / Andrea Bocelli / Luciano Pavarotti",
+        "songs": "Lucio Dalla《Caruso》(1986)；Andrea Bocelli《Con te partirò》(1995)",
+        "vocal": "宽广辉煌的意式美声男高音（bel canto），低音温暖抒情、副歌高音如金色光柱般穿透苍穹，颤音圆润饱满、极具史诗与神圣感。",
+        "arrangement": "1980s–90s 意大利跨界交响流行大制作，66–80 BPM，从私密深情推向宏伟壮阔的终极高潮。",
+        "suno": "Italian operatic pop vocal feel, soaring golden bel-canto male tenor with tender intimate opening rising into breathtaking full-voiced operatic climax, rich resonant vibrato, grand concert-hall depth",
+        "lyric_craft": "气势恢宏却根植深情，善用大海、星空、远航与永恒誓言，前段轻诉、副歌层层托举至震撼高潮。",
+    },
+    {
+        "label": "现代意式流行抒情",
+        "region": "欧洲",
+        "style": "意大利",
+        "singer": "Laura Pausini",
+        "songs": "《La solitudine》(1993)",
+        "vocal": "温暖厚实、略带沙哑磁性的意式流行女中音，吐字极具情绪张力，副歌爆发力强、深情真诚。",
+        "arrangement": "1990s 意大利现代流行抒情大制作，74–88 BPM，青春伤感、炽热深情与高辨识度副歌。",
+        "suno": "1990s modern Italian pop ballad vocal feel, warm slightly husky passionate female mezzo-soprano with heartfelt emotional belt in the chorus, sincere nostalgic European studio polish",
+        "lyric_craft": "真挚直白的青春与深情告白，善用车站、空位、独自归途等具象细节引发共鸣，副歌痛快抒发。",
+    },
+    {
+        "label": "诗意国风 · 空灵戏韵与山水意境",
+        "region": "大陆",
+        "style": "古风",
+        "singer": "周深 / 霍尊 脉络（当代古风代表声线）",
+        "songs": "当代国风影视抒情代表脉络（空灵假声与戏腔点缀）",
+        "vocal": "清澈空灵、游走于假声男高音与柔美戏韵之间的通透声线，气声轻盈如烟雨，高音澄澈不刺耳。",
+        "arrangement": "当代中国古风影视大制作质感，68–84 BPM，水墨留白、幽远唯美。",
+        "suno": "Modern Chinese guofeng ballad vocal feel, ethereal crystalline countertenor-like vocal with delicate breathy phrasing and subtle classical opera grace notes, misty ink-wash poetic ambience",
+        "lyric_craft": "水墨丹青般的古典意象，善用烟雨、孤舟、青衫、月色，句式空灵含蓄、留白幽远。",
+    },
+    {
+        "label": "京韵戏歌 · 铿锵板腔与现代融合",
+        "region": "大陆",
+        "style": "戏腔·京剧",
+        "singer": "传统老生/青衣跨界戏歌脉络",
+        "songs": "京剧戏歌跨界代表脉络",
+        "vocal": "字正腔圆、韵味醇厚的京剧青衣纤细高挑唱腔或老生苍劲挺拔唱腔，与现代流行主歌交替呼应，戏剧张力极强。",
+        "arrangement": "传统戏曲韵味与当代流行摇滚跨界制作，82–108 BPM，古今碰撞、荡气回肠。",
+        "suno": "Chinese Peking opera crossover pop vocal feel, stylized theatrical Peking opera singing alternating with modern melodic verses, crisp dramatic enunciation, bold expressive leaps, rich contemporary studio depth",
+        "lyric_craft": "现代叙事主歌与戏文韵白副歌交错呼应，善用史诗典故与人生戏台比喻，铿锵有韵、荡气回肠。",
+    },
+    {
+        "label": "经典爵士女声 · 烟熏低沉与丝绒摇摆",
+        "region": "美国",
+        "style": "美国爵士",
+        "singer": "Ella Fitzgerald / Nina Simone / Frank Sinatra 脉络",
+        "songs": "经典爵士标准曲（Jazz Standards）黄金期脉络",
+        "vocal": "低沉烟熏丝绒女低音或从容优雅的爵士男中音，微滞拍松弛摇摆（laid-back swing），咬字自然如深夜闲谈。",
+        "arrangement": "1950s–60s 经典爵士俱乐部模拟录音，72–116 BPM，慵懒、温暖、微醺而优雅。",
+        "suno": "1950s-60s classic American jazz vocal feel, smoky velvety low female contralto or suave relaxed crooner baritone with laid-back swing phrasing, intimate late-night jazz club analog warmth",
+        "lyric_craft": "从容机智、带微醺夜色与自我调侃的爵士叙事，句式松弛自然、留出摇摆与呼吸空间。",
+    },
+    {
+        "label": "好莱坞交响史诗 · 宏大递进",
+        "region": "电影/现代",
+        "style": "电影史诗",
+        "singer": "纯器乐 / 无词史诗合唱脉络",
+        "songs": "现代史诗配乐代表脉络",
+        "vocal": "无词人声吟唱或宏大史诗混声合唱（wordless epic choir），从寂静低吟推进至排山倒海的高潮。",
+        "arrangement": "当代好莱坞宽银幕交响大制作，70–130 BPM，史诗壮阔、命运感与英雄气概。",
+        "suno": "Modern Hollywood epic film score vocal feel, haunting wordless soprano solo rising into massive heroic mixed choir, wide widescreen cinematic acoustics, breathtaking dynamic buildup",
+        "lyric_craft": "史诗感强、简短凝练如铭文或无词吟唱，适合宏大时空跨度、英雄抉择与命运转折。",
+    },
+)
+
+CLASSIC_BY_LABEL: Dict[str, Dict[str, str]] = {c["label"]: c for c in CLASSIC_CATALOG}
+
+_SUNO_BLOCKED_NAMES: Tuple[str, ...] = (
+    "Teresa Teng", "Deng Lijun", "Jacky Cheung", "Leslie Cheung", "Hacken Lee",
+    "Faye Wong", "Anita Mui", "Danny Chan", "Roman Tam", "Jenny Tseng", "Michael Kwan",
+    "Wong Jim", "Joseph Koo", "Wong Ka Kui", "Beyond",
+    "Jonathan Lee", "Sarah Chen", "Sandy Lam", "Jeff Chang", "Chyi Chin", "Emil Chau", "Wakin Chau",
+    "Lo Ta-yu", "Luo Dayou", "Hou Dejian", "Chyi Yu", "Zhou Shen", "Huo Zun",
+    "邓丽君", "张学友", "张国荣", "李克勤", "王菲", "梅艳芳", "陈百强", "罗文", "甄妮", "关正杰",
+    "黄霑", "顾嘉煇", "黄家驹", "李宗盛", "陈淑桦", "林忆莲", "张信哲", "齐秦", "周华健",
+    "罗大佑", "侯德健", "齐豫", "周深", "霍尊",
+    "Momoe Yamaguchi", "Akina Nakamori", "Hibari Misora", "Koji Tamaki", "Anzen Chitai",
+    "Miyuki Nakajima", "Tsuyoshi Nagabuchi", "X Japan", "Tatsuro Yamashita", "Mariya Takeuchi",
+    "Hideaki Tokunaga", "Keisuke Kuwata", "Southern All Stars", "Daiji Man",
+    "山口百惠", "中森明菜", "美空ひばり", "美空云雀", "玉置浩二", "安全地带",
+    "中岛美雪", "长渕刚", "山下达郎", "竹内玛莉亚", "德永英明", "桑田佳祐", "大事MAN",
+    "Cho Yong-pil", "Na Hoon-a", "Lee Moon-sae", "Shin Seung-hun", "BTS", "BLACKPINK",
+    "赵容弼", "罗勋儿", "李文世", "申昇勋",
+    "Susana Baca", "Mercedes Sosa", "Chavela Vargas",
+    "Joao Gilberto", "João Gilberto", "Astrud Gilberto", "Antonio Carlos Jobim", "Antônio Carlos Jobim",
+    "Carlos Gardel", "Astor Piazzolla", "Buena Vista Social Club", "Celia Cruz",
+    "Domenico Modugno", "Adriano Celentano", "Lucio Dalla", "Andrea Bocelli", "Luciano Pavarotti", "Laura Pausini",
+    "Ella Fitzgerald", "Nina Simone", "Frank Sinatra",
+    "The Girl from Ipanema", "Plastic Love", "Endless Rain", "Forever Love",
+    "Por una Cabeza", "Libertango", "Chan Chan", "La Vida Es Un Carnaval",
+    "Con te partiro", "Con te partirò", "La solitudine", "Maria Lando", "María Landó",
+    "Ride on Time", "Through the Night",
+    "Cyndi Chaw",
+    "Cyndi Chao",
+    "Cyndi Zhao",
+    "Zhao Yonghua",
+    "赵咏华",
+    "趙詠華",
+    "David Tao",
+    "Tao Zhe",
+    "陶喆",
+    "陶吉吉",
+    "Seiko Matsuda",
+    "Matsuda Seiko",
+    "松田圣子",
+    "松田聖子",
+    "Priscilla Chan",
+    "陈慧娴",
+    "陳慧嫻",
+    "张国荣",
+    "張國榮",
+    "張學友",
+    "林憶蓮",
+    "The Little Tigers",
+    "Little Tigers",
+    "小虎队",
+    "小虎隊",
+    "苏有朋",
+    "陈志朋",
+    "吴奇隆",
+    "100个求婚的理由",
+    "一百个求婚的理由",
+    "最浪漫的事",
+    "爱很简单",
+    "愛很簡單",
+    "普通朋友",
+    "找自己",
+    "Monica",
+    "风继续吹",
+    "風繼續吹",
+    "沉默是金",
+    "吻别",
+    "吻別",
+    "每天爱你多一些",
+    "只想一生跟你走",
+    "千千阙歌",
+    "千千闋歌",
+    "感情的分贝",
+    "至少还有你",
+    "赤いスイートピー",
+    "红色香豌豆",
+    "紅色香豌豆",
+    "Red Sweet Pea",
+    "チェリーブラッサム",
+    "青い珊瑚礁",
+    "蓝色珊瑚礁",
+    "青苹果乐园",
+    "青蘋果樂園",
+    "蝴蝶飞呀",
+    "蝴蝶飛呀",
+    "星星的约会",
+    "早餐",
+    "《早餐》",
+    "《宠物》",
+    "《依然》",
+    "《秋色》",
+    "《人生何处不相逢》",
+)
+
+
+def strip_artist_names_from_style(text: str) -> str:
+    """Remove any real artist or song names from a Suno Style string (Suno forbids them)."""
+    out = str(text or "")
+    for name in sorted(_SUNO_BLOCKED_NAMES, key=len, reverse=True):
+        esc = re.escape(name)
+        is_ascii = all(ord(c) < 128 for c in name)
+        if is_ascii:
+            pat = rf"(?i)(?:in the style of\s+|inspired by\s+|reminiscent of\s+|similar to\s+|like\s+)?(?:\b{esc}\b)"
+        else:
+            pat = rf"(?:模仿|类似)?{esc}"
+        out = re.sub(pat, "", out)
+    out = re.sub(r"\(\s*\)", "", out)
+    out = re.sub(r"\s*,\s*,+", ", ", out)
+    out = re.sub(r"(?:^[\s,;:\-]+|[\s,;:\-]+$)", "", out)
+    out = re.sub(r"\s{2,}", " ", out).strip()
+    return out
+
+
+def classics_for_style(style: str) -> List[str]:
+    """Return classic dropdown choices for style (always starting with 自动/无)."""
+    st = normalize_style(style)
+    return [CLASSIC_NONE] + [c["label"] for c in CLASSIC_CATALOG if c["style"] == st]
+
+
+def normalize_classic(value: Any, style: Optional[str] = None) -> str:
+    raw = str(value or "").strip()
+    if not raw or raw == CLASSIC_NONE:
+        return CLASSIC_NONE
+    info = CLASSIC_BY_LABEL.get(raw)
+    if not info:
+        return CLASSIC_NONE
+    if style:
+        st = normalize_style(style)
+        if info["style"] != st:
+            return CLASSIC_NONE
+    return raw
+
+
+def classic_info(label: str) -> Optional[Dict[str, str]]:
+    return CLASSIC_BY_LABEL.get(str(label or "").strip())
+
+
+def layering_choices_for_style(style: str) -> List[str]:
+    """Put 唐诗体 & 宋词体 first for 古风/中国风/中国传统 styles."""
+    st = normalize_style(style)
+    if st in _POETIC_CHINESE_STYLES:
+        return ["唐诗体", "宋词体"] + [x for x in LAYERING_OPTIONS if x not in ("唐诗体", "宋词体")]
+    return list(LAYERING_OPTIONS)
+
+
+def layering_info(layering: str) -> Dict[str, str]:
+    return LAYERING_CATALOG[normalize_layering(layering)]
+
+
+def layering_auto_vocal(layering: str) -> str:
+    return LAYERING_CATALOG[normalize_layering(layering)].get("auto_vocal", "")
 AUX_OPTIONS: Tuple[str, ...] = ("弦乐组", "打击乐", "轻打击乐", "民族打击乐", "合成器铺底", "铜管组", "木管组", "管弦乐队", "无")
 AUX_EN: Dict[str, str] = {
     "弦乐组": "string section",
@@ -1398,18 +2142,23 @@ LEGACY_RHYTHM_OPTIONS = RHYTHM_OPTIONS
 
 # Old saved style key -> (area, style)
 LEGACY_STYLE_MAP: Dict[str, Tuple[str, str]] = {
-    "中国": ("中国", "中国传统"),
-    "港风": ("中国", "港风"),
-    "日本": ("日韩", "日本传统/古风"),
+    "中国": ("大陆", "中国传统"),
+    "大陆": ("大陆", "中国传统"),
+    "港风": ("香港", "经典粤语情歌"),
+    "武侠（山川）": ("香港", "武侠音乐"),
+    "日本": ("日本", "日本传统/古风"),
+    "昭和": ("日本", "昭和歌谣"),
+    "日本现代": ("日本", "日本现代/动漫"),
+    "韩国": ("韩国", "韩国传统"),
+    "韩国现代": ("韩国", "现代 K-Pop"),
     "阿拉伯": ("亚洲", "阿拉伯"),
     "西洋古典": ("欧洲", "欧洲古典"),
     "通用现代": ("电影/现代", "通用现代"),
-    "中国江南": ("中国", "江南"),
-    "江南": ("中国", "江南"),
-    "韩国": ("日韩", "韩国传统"),
-    "西藏": ("中国", "西藏"),
-    "新疆": ("中国", "新疆（大漠）"),
-    "蒙古": ("中国", "蒙古（草原）"),
+    "中国江南": ("大陆", "江南"),
+    "江南": ("大陆", "江南"),
+    "西藏": ("大陆", "西藏"),
+    "新疆": ("大陆", "新疆（大漠）"),
+    "蒙古": ("大陆", "蒙古（草原）"),
     "泰国": ("亚洲", "泰国"),
     "印度": ("亚洲", "印度"),
     "中东/波斯": ("亚洲", "波斯"),
@@ -1428,12 +2177,23 @@ for _label, _key in list(_REGION_ALIASES.items()):
     if _key in LEGACY_STYLE_MAP:
         LEGACY_STYLE_MAP.setdefault(_label, LEGACY_STYLE_MAP[_key])
 
-AREA_ALIASES = {"美洲": "中南美", "南美": "中南美", "海岛": "美国", "奥州": "澳洲",
-                "现代": "电影/现代", "电影": "电影/现代"}
+AREA_ALIASES = {
+    "中国": "大陆",
+    "中国大陆": "大陆",
+    "日韩": "日本",
+    "港风": "香港",
+    "美洲": "中南美",
+    "南美": "中南美",
+    "海岛": "美国",
+    "奥州": "澳洲",
+    "现代": "电影/现代",
+    "电影": "电影/现代",
+}
 
-DEFAULT_AREA = "中国"
+DEFAULT_AREA = "大陆"
 DEFAULT_STYLE = "中国传统"
 DEFAULT_EMOTION_V2 = "平静→喜乐爆发"
+DEFAULT_LAYERING = "故事叙事"
 
 
 def normalize_area(value: Any, default: str = DEFAULT_AREA) -> str:
@@ -1453,8 +2213,23 @@ def styles_of_area(area: str) -> Tuple[str, ...]:
     return tuple(s[0] for s in STYLE_TREE[normalize_area(area)])
 
 
+def migrate_area_style(saved_region: Any, saved_style: Any) -> Tuple[str, str]:
+    """Migrate old saved (region, music_style) pairs into the 12-region / 64-style tree."""
+    raw_st = str(saved_style or "").strip()
+    raw_reg = str(saved_region or "").strip()
+    if raw_st in LEGACY_STYLE_MAP:
+        return LEGACY_STYLE_MAP[raw_st]
+    if raw_st in STYLE_AREA:
+        return STYLE_AREA[raw_st], raw_st
+    if raw_reg in LEGACY_STYLE_MAP and not raw_st:
+        return LEGACY_STYLE_MAP[raw_reg]
+    area = normalize_area(raw_reg, DEFAULT_AREA)
+    style = normalize_style(raw_st, area)
+    return area, style
+
+
 def normalize_style(value: Any, area: Optional[str] = None, default: Optional[str] = None) -> str:
-    """Resolve a style name (or an old saved style key) and keep it inside ``area`` when given."""
+    """Resolve a style name (or an old saved style key) and keep it inside area when given."""
     raw = str(value or "").strip()
     style = raw if raw in STYLE_AREA else None
     if style is None and raw in LEGACY_STYLE_MAP:
@@ -1486,42 +2261,42 @@ def normalize_rhythm_v2(value: Any, default: Optional[str] = None) -> str:
     return default if default in RHYTHM_CATALOG else RHYTHM_OPTIONS_V2[0]
 
 
-def normalize_layering(value: Any, default: str = "逐层递进") -> str:
-    return normalize_choice(value, LAYERING_OPTIONS, default)
+def normalize_layering(value: Any, default: str = DEFAULT_LAYERING) -> str:
+    raw = str(value or "").strip()
+    if raw in LAYERING_CATALOG:
+        return raw
+    if raw in LEGACY_LAYERING_MAP:
+        return LEGACY_LAYERING_MAP[raw]
+    return default if default in LAYERING_CATALOG else DEFAULT_LAYERING
 
 
-# emotion -> (front mood en, back mood en, bpm delta front, bpm delta back, energy, default layering, progression?)
 _EMOTION_V2: Dict[str, Tuple[str, str, int, int, str, str, bool]] = {
-    "平静": ("calm, intimate serenity", "warm, peaceful stillness", -4, -4, "slow", "平稳贯穿", False),
-    "温馨": ("warm, gentle tenderness", "cozy, heartfelt warmth", -4, -2, "slow", "平稳贯穿", False),
-    "欢快": ("bright, cheerful warmth", "joyful, uplifting celebration", 6, 8, "fast", "平稳贯穿", False),
-    "浪漫": ("tender, romantic longing", "sweet, affectionate glow", -2, 0, "mid", "平稳贯穿", False),
-    "怀念": ("nostalgic, wistful reflection", "warm, bittersweet memory", -4, -2, "slow", "平稳贯穿", False),
-    "悲伤": ("melancholic, tender sorrow", "deeply poignant, aching reflection", -6, -4, "slow", "平稳贯穿", False),
-    "孤独": ("lonely, distant solitude", "quiet, introspective solitude", -6, -4, "slow", "平稳贯穿", False),
-    "神秘": ("mysterious, enigmatic atmosphere", "curious, shadowy intrigue", -4, -2, "slow", "平稳贯穿", False),
-    "紧张": ("tense, uneasy suspense", "urgent, gripping tension", 2, 6, "fast", "逐层递进", False),
-    "庄严": ("solemn, reverent dignity", "majestic, ceremonial gravity", -4, -2, "slow", "平稳贯穿", False),
-    "宏大": ("grand, expansive awe", "epic, majestic grandeur", 0, 2, "mid", "逐层递进", False),
-    "激昂": ("passionate, rising fervor", "exhilarating, fiery intensity", 6, 8, "fast", "渐强到副歌", False),
-    "悲伤→安慰": ("lonely trial, aching sorrow", "gentle healing, warm comfort and peace", -6, 0, "slow", "先抑后扬", True),
-    "平静→喜乐爆发": ("tender, reflective calm", "radiant, celebratory joyful breakthrough", -2, 10, "fast", "渐强到副歌", True),
-    "平静→力量爆发": ("quiet, grounded storytelling", "powerful, triumphant emotional surge", -2, 8, "fast", "先抑后扬", True),
-    "宏大→平静": ("sweeping, grand opening", "serene, intimate resolution", 0, -6, "slow", "渐弱收尾", True),
-    "舒缓→活泼": ("intimate, delicate storytelling", "catchy, rising joyful energy", -4, 8, "mid", "逐层递进", True),
-    "紧张→释然": ("tense, anxious unease", "relieved, liberated calm", 2, -2, "mid", "先抑后扬", True),
-    "怀念→温暖": ("wistful, distant memory", "warm, comforting embrace", -4, 0, "slow", "逐层递进", True),
-    "压抑→希望": ("heavy, oppressed darkness", "hopeful, uplifting light", -4, 6, "mid", "先抑后扬", True),
-    "神秘→壮阔": ("mysterious, veiled beginning", "vast, awe-inspiring grandeur", -2, 4, "mid", "逐层递进", True),
-    "欢快→感伤": ("bright, carefree joy", "tender, bittersweet sentiment", 6, -4, "mid", "渐弱收尾", True),
+    "平静": ("calm, intimate serenity", "warm, peaceful stillness", -4, -4, "slow", "简单心情", False),
+    "温馨": ("warm, gentle tenderness", "cozy, heartfelt warmth", -4, -2, "slow", "关怀问候", False),
+    "欢快": ("bright, cheerful warmth", "joyful, uplifting celebration", 6, 8, "fast", "简单心情", False),
+    "浪漫": ("tender, romantic longing", "sweet, affectionate glow", -2, 0, "mid", "简单心情", False),
+    "怀念": ("nostalgic, wistful reflection", "warm, bittersweet memory", -4, -2, "slow", "故事情感", False),
+    "悲伤": ("melancholic, tender sorrow", "deeply poignant, aching reflection", -6, -4, "slow", "故事情感", False),
+    "孤独": ("lonely, distant solitude", "quiet, introspective solitude", -6, -4, "slow", "故事情感", False),
+    "神秘": ("mysterious, enigmatic atmosphere", "curious, shadowy intrigue", -4, -2, "slow", "故事叙事", False),
+    "紧张": ("tense, uneasy suspense", "urgent, gripping tension", 2, 6, "fast", "故事叙事", False),
+    "庄严": ("solemn, reverent dignity", "majestic, ceremonial gravity", -4, -2, "slow", "祷告/默想", False),
+    "宏大": ("grand, expansive awe", "epic, majestic grandeur", 0, 2, "mid", "故事叙事", False),
+    "激昂": ("passionate, rising fervor", "exhilarating, fiery intensity", 6, 8, "fast", "励志呐喊", False),
+    "悲伤→安慰": ("lonely trial, aching sorrow", "gentle healing, warm comfort and peace", -6, 0, "slow", "关怀问候", True),
+    "平静→喜乐爆发": ("tender, reflective calm", "radiant, celebratory joyful breakthrough", -2, 10, "fast", "平铺直叙→高潮", True),
+    "平静→力量爆发": ("quiet, grounded storytelling", "powerful, triumphant emotional surge", -2, 8, "fast", "故事情感", True),
+    "宏大→平静": ("sweeping, grand opening", "serene, intimate resolution", 0, -6, "slow", "渐弱余韵", True),
+    "舒缓→活泼": ("intimate, delicate storytelling", "catchy, rising joyful energy", -4, 8, "mid", "故事叙事", True),
+    "紧张→释然": ("tense, anxious unease", "relieved, liberated calm", 2, -2, "mid", "故事情感", True),
+    "怀念→温暖": ("wistful, distant memory", "warm, comforting embrace", -4, 0, "slow", "故事叙事", True),
+    "压抑→希望": ("heavy, oppressed darkness", "hopeful, uplifting light", -4, 6, "mid", "故事情感", True),
+    "神秘→壮阔": ("mysterious, veiled beginning", "vast, awe-inspiring grandeur", -2, 4, "mid", "故事叙事", True),
+    "欢快→感伤": ("bright, carefree joy", "tender, bittersweet sentiment", 6, -4, "mid", "渐弱余韵", True),
 }
 
 _LAYERING_EN: Dict[str, Tuple[str, str]] = {
-    "平稳贯穿": ("steady texture throughout", "steady texture throughout"),
-    "逐层递进": ("sparse opening", "gradually layering instruments toward the end"),
-    "渐强到副歌": ("lighter verses", "building stronger into the chorus"),
-    "先抑后扬": ("restrained, spacious opening", "clear lift and intensification in the later part"),
-    "渐弱收尾": ("fuller middle section", "gradually thinning and softening toward the ending"),
+    k: (v["en_front"], v["en_back"]) for k, v in LAYERING_CATALOG.items()
 }
 
 _TEMPO_ORDER = {"slow": 0, "mid": 1, "fast": 2}
@@ -1587,36 +2362,34 @@ def compute_auto_arrangement_v2(
     rhythm: str,
     layering: str,
     main_instruments: str = "",
-    aux: Optional[str] = None,
+    aux: str = "",
     vocal: str = "自动",
     front_detail: str = "",
     back_detail: str = "",
 ) -> Dict[str, str]:
-    """Deterministic front/back arrangement for (style, emotion, rhythm, layering, instruments)."""
+    """Compute front/back arrangement for any (style, emotion, rhythm, layering) combination."""
     st = normalize_style(style)
     info = _STYLE_INFO[st]
     emo = normalize_emotion_v2(emotion)
+    ep = _EMOTION_V2[emo]
     rhy = normalize_rhythm_v2(rhythm, auto_rhythm_for(st, emo))
     lay = normalize_layering(layering, auto_layering_for(emo))
-    main = join_instruments(normalize_instrument_list(main_instruments, limit=4)) or join_instruments(style_default_instruments(st)[0])
-    if aux is None:
-        aux_name = join_instruments(style_default_instruments(st)[1])
-    else:
-        aux_name = join_instruments(normalize_instrument_list(aux, limit=3))
-    ep = _EMOTION_V2[emo]
-    rdesc, _tempo, lo, hi = RHYTHM_CATALOG[rhy]
-    lay_front, lay_back = _LAYERING_EN[lay]
+    d_main, d_aux = style_instruments(st)
+    main = str(main_instruments or "").strip() or d_main
+    aux_name = str(aux).strip() if aux is not None else d_aux
+    _rdesc, _tempo, lo, hi = RHYTHM_CATALOG[rhy]
     d_front = str(front_detail or "").strip() or auto_detail_rhythm(rhy, lay, "front", st)
     d_back = str(back_detail or "").strip() or auto_detail_rhythm(rhy, lay, "back", st)
 
     front_main = split_instrument_text(main)
     back_main = list(front_main)
     support = split_instrument_text(aux_name)
-    # Building layers start sparsely: a subset of the main instruments, no supporting ones.
-    if lay in ("逐层递进", "先抑后扬") and len(front_main) > 2:
+    _building = ("故事情感", "故事叙事", "引导反思·对唱", "励志呐喊", "祷告/默想")
+    _steady_or_fade = ("简单心情", "关怀问候", "渐弱余韵", "唐诗体", "宋词体")
+    if lay in _building and len(front_main) > 2:
         front_main = front_main[:max(2, (len(front_main) + 1) // 2)]
-    front_aux = [x for x in support if x not in front_main] if lay in ("平稳贯穿", "渐弱收尾") else []
-    back_aux = [x for x in support if x not in back_main] if lay != "渐弱收尾" else []
+    front_aux = [x for x in support if x not in front_main] if lay in _steady_or_fade else []
+    back_aux = [x for x in support if x not in back_main] if lay != "渐弱余韵" else []
     front_inst = join_instruments(front_main)
     back_inst = join_instruments(back_main)
 
@@ -1652,17 +2425,17 @@ def _migrate_legacy_rhythm(old_rhythm: str, old_emotion: str, style: str, emotio
     emo = emotion
     single = old_emotion in ("悲伤", "平静", "欢快")
     if old_rhythm == "舒缓":
-        return emo, slow, "平稳贯穿"
+        return emo, slow, "简单心情"
     if old_rhythm == "活泼":
-        return emo, (mid if _EMOTION_V2[emo][4] == "slow" else auto_rhythm_for(style, emo)), "平稳贯穿"
+        return emo, (mid if _EMOTION_V2[emo][4] == "slow" else auto_rhythm_for(style, emo)), "简单心情"
     if old_rhythm == "舞曲":
-        return emo, fast, "渐强到副歌"
+        return emo, fast, "平铺直叙→高潮"
     if old_rhythm == "舒缓→活泼":
-        return ("舒缓→活泼" if single else emo), mid, "逐层递进"
+        return ("舒缓→活泼" if single else emo), mid, "故事叙事"
     if old_rhythm == "宏大→平静":
-        return ("宏大→平静" if single else emo), slow, "渐弱收尾"
+        return ("宏大→平静" if single else emo), slow, "渐弱余韵"
     if old_rhythm == "宏大→有动感":
-        return ("平静→力量爆发" if single else emo), fast, "先抑后扬"
+        return ("平静→力量爆发" if single else emo), fast, "故事情感"
     return emo, auto_rhythm_for(style, emo), auto_layering_for(emo)
 
 
@@ -1673,14 +2446,14 @@ def _migrate_legacy_rhythm(old_rhythm: str, old_emotion: str, style: str, emotio
 # Tags are a preference for ordering, never a hard filter.
 
 _CN_ALL = ("中国传统", "江南", "西北", "云南少数民族", "东北", "湖南小调", "洞庭湖（湖泊）",
-           "武侠（山川）", "古风", "中国风", "戏腔·黄梅戏", "戏腔·京剧")
-_CN_CLASSIC = ("中国传统", "江南", "洞庭湖（湖泊）", "武侠（山川）", "古风", "古代")
+           "武侠音乐", "古风", "中国风", "戏腔·黄梅戏", "戏腔·京剧")
+_CN_CLASSIC = ("中国传统", "江南", "洞庭湖（湖泊）", "武侠音乐", "古风", "古代")
 _CN_FOLK = ("中国传统", "西北", "东北", "湖南小调", "云南少数民族")
 
 INSTRUMENT_TABLE: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
     # ---- Chinese ----
     ("古筝", "guzheng", "primary", _CN_CLASSIC + ("中国风", "湖南小调")),
-    ("古琴", "guqin", "primary", ("古风", "武侠（山川）", "洞庭湖（湖泊）", "中国传统", "古代")),
+    ("古琴", "guqin", "primary", ("古风", "武侠音乐", "洞庭湖（湖泊）", "中国传统", "古代")),
     ("琵琶", "pipa", "primary", _CN_CLASSIC + ("湖南小调", "中国风", "戏腔·京剧", "戏腔·黄梅戏")),
     ("扬琴", "yangqin", "primary", ("江南", "中国传统", "湖南小调", "东北")),
     ("阮", "ruan lute", "primary", _CN_CLASSIC),
@@ -1689,7 +2462,7 @@ INSTRUMENT_TABLE: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
     ("三弦", "sanxian", "primary", ("西北", "东北", "中国传统", "戏腔·京剧")),
     ("月琴", "yueqin", "primary", ("戏腔·京剧", "云南少数民族", "中国传统")),
     ("箜篌", "konghou harp", "primary", ("古风", "中国风", "古代")),
-    ("二胡", "erhu", "primary", ("中国传统", "江南", "东北", "湖南小调", "古风", "中国风", "戏腔·京剧", "戏腔·黄梅戏", "武侠（山川）")),
+    ("二胡", "erhu", "primary", ("中国传统", "江南", "东北", "湖南小调", "古风", "中国风", "戏腔·京剧", "戏腔·黄梅戏", "武侠音乐")),
     ("高胡", "gaohu", "primary", ("戏腔·黄梅戏", "江南", "中国风")),
     ("京胡", "jinghu", "primary", ("戏腔·京剧",)),
     ("京二胡", "jing erhu", "primary", ("戏腔·京剧",)),
@@ -1698,7 +2471,7 @@ INSTRUMENT_TABLE: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
     ("竹笛", "dizi bamboo flute", "primary", _CN_ALL),
     ("梆笛", "bangdi flute", "primary", ("西北", "东北", "中国传统")),
     ("曲笛", "qudi flute", "primary", ("江南", "古风", "戏腔·黄梅戏")),
-    ("箫", "xiao flute", "primary", ("江南", "古风", "洞庭湖（湖泊）", "武侠（山川）", "中国传统")),
+    ("箫", "xiao flute", "primary", ("江南", "古风", "洞庭湖（湖泊）", "武侠音乐", "中国传统")),
     ("洞箫", "dongxiao flute", "primary", ("洞庭湖（湖泊）", "古风", "江南")),
     ("唢呐", "suona", "primary", ("西北", "东北", "中国传统", "节日气氛")),
     ("笙", "sheng mouth organ", "both", _CN_CLASSIC + ("中国风",)),
@@ -1716,8 +2489,8 @@ INSTRUMENT_TABLE: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
     ("埙", "xun clay ocarina", "primary", ("古风", "中国传统", "古代")),
     ("编钟", "bianzhong bells", "secondary", ("古风", "古代", "中国传统")),
     ("板鼓", "ban drum", "both", ("戏腔·京剧", "戏腔·黄梅戏", "中国传统")),
-    ("堂鼓", "tanggu drum", "secondary", ("中国传统", "武侠（山川）", "戏腔·京剧", "节日气氛")),
-    ("大鼓", "large drum", "secondary", ("武侠（山川）", "中国传统", "电影史诗")),
+    ("堂鼓", "tanggu drum", "secondary", ("中国传统", "武侠音乐", "戏腔·京剧", "节日气氛")),
+    ("大鼓", "large drum", "secondary", ("武侠音乐", "中国传统", "电影史诗")),
     ("锣", "Chinese gong", "secondary", ("戏腔·京剧", "东北", "中国传统", "节日气氛")),
     ("钹", "Chinese cymbals", "secondary", ("戏腔·京剧", "戏腔·黄梅戏", "东北")),
     ("木鱼", "wooden fish", "secondary", ("中国传统", "古风")),
@@ -1785,7 +2558,7 @@ INSTRUMENT_TABLE: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
     ("多布罗吉他", "dobro resonator guitar", "primary", ("美国西部牛仔",)),
     ("低音提琴", "upright bass", "both", ("美国爵士", "拉丁/加勒比", "阿根廷探戈")),
     ("爵士鼓", "jazz drum kit", "secondary", ("美国爵士",)),
-    ("小号", "trumpet", "both", ("拉丁/加勒比", "美国爵士", "港风", "电影史诗")),
+    ("小号", "trumpet", "both", ("拉丁/加勒比", "美国爵士", "经典粤语情歌", "港乐日流（日语翻唱）", "粤语励志/摇滚", "电影史诗")),
     ("康加鼓", "congas", "secondary", ("拉丁/加勒比",)),
     ("邦戈鼓", "bongos", "secondary", ("拉丁/加勒比",)),
     ("天巴鼓", "timbales", "secondary", ("拉丁/加勒比",)),
@@ -1795,15 +2568,15 @@ INSTRUMENT_TABLE: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
     ("班多钮手风琴", "bandoneon", "primary", ("阿根廷探戈",)),
     ("钢鼓", "steel drums", "primary", ("拉丁/加勒比", "夏威夷")),
     # ---- Universal / modern ----
-    ("钢琴", "piano", "primary", ("通用", "日本现代", "韩国现代", "通用现代")),
-    ("电钢琴", "electric piano", "primary", ("通用", "港风", "昭和", "灵魂乐", "Relax/休闲度假")),
+    ("钢琴", "piano", "primary", ("通用", "日本现代/动漫", "青年励志/日系摇滚", "现代 K-Pop", "经典韩式抒情（80–90年代）", "韩国演歌（Trot）", "通用现代")),
+    ("电钢琴", "electric piano", "primary", ("通用", "经典粤语情歌", "港乐日流（日语翻唱）", "粤语励志/摇滚", "昭和歌谣", "城市流行（City Pop）", "灵魂乐", "Relax/休闲度假")),
     ("古典吉他", "classical guitar", "primary", ("通用",)),
     ("木吉他", "acoustic guitar", "primary", ("通用",)),
-    ("电吉他", "electric guitar", "primary", ("通用", "现代", "日本现代")),
-    ("清音电吉他", "clean electric guitar", "primary", ("港风", "昭和", "通用")),
-    ("失真电吉他", "distorted electric guitar", "primary", ("激烈律动", "日本现代", "现代")),
-    ("贝斯", "bass guitar", "both", ("通用", "港风", "日本现代")),
-    ("合成贝斯", "synth bass", "both", ("电子/电音", "韩国现代", "激烈律动", "现代")),
+    ("电吉他", "electric guitar", "primary", ("通用", "现代", "日本现代/动漫", "青年励志/日系摇滚")),
+    ("清音电吉他", "clean electric guitar", "primary", ("经典粤语情歌", "港乐日流（日语翻唱）", "粤语励志/摇滚", "昭和歌谣", "城市流行（City Pop）", "通用")),
+    ("失真电吉他", "distorted electric guitar", "primary", ("激烈律动", "日本现代/动漫", "青年励志/日系摇滚", "现代")),
+    ("贝斯", "bass guitar", "both", ("通用", "经典粤语情歌", "港乐日流（日语翻唱）", "粤语励志/摇滚", "日本现代/动漫", "青年励志/日系摇滚")),
+    ("合成贝斯", "synth bass", "both", ("电子/电音", "现代 K-Pop", "经典韩式抒情（80–90年代）", "韩国演歌（Trot）", "激烈律动", "现代")),
     ("小提琴", "violin", "primary", ("通用", "欧洲古典", "电影史诗")),
     ("中提琴", "viola", "both", ("通用", "欧洲古典")),
     ("大提琴", "cello", "primary", ("通用", "欧洲古典", "电影史诗")),
@@ -1812,7 +2585,7 @@ INSTRUMENT_TABLE: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
     ("单簧管", "clarinet", "primary", ("通用", "美国爵士")),
     ("双簧管", "oboe", "primary", ("通用", "欧洲古典")),
     ("大管", "bassoon", "both", ("通用", "欧洲古典")),
-    ("萨克斯", "saxophone", "primary", ("通用", "港风", "昭和", "美国爵士", "灵魂乐")),
+    ("萨克斯", "saxophone", "primary", ("通用", "经典粤语情歌", "港乐日流（日语翻唱）", "粤语励志/摇滚", "昭和歌谣", "城市流行（City Pop）", "美国爵士", "灵魂乐")),
     ("圆号", "French horn", "both", ("通用", "电影史诗", "欧洲古典")),
     ("法国号", "French horn", "both", ("通用", "风光/广阔自然", "电影史诗")),
     ("长号", "trombone", "both", ("通用", "美国爵士")),
@@ -1821,14 +2594,14 @@ INSTRUMENT_TABLE: Tuple[Tuple[str, str, str, Tuple[str, ...]], ...] = (
     ("弦乐组", "string section", "secondary", ("通用",)),
     ("铜管组", "brass section", "secondary", ("通用",)),
     ("木管组", "woodwinds", "secondary", ("通用",)),
-    ("合成器", "synthesizer", "primary", ("通用", "现代", "电子/电音", "日本现代", "韩国现代", "通用现代")),
+    ("合成器", "synthesizer", "primary", ("通用", "现代", "电子/电音", "日本现代/动漫", "青年励志/日系摇滚", "现代 K-Pop", "经典韩式抒情（80–90年代）", "韩国演歌（Trot）", "通用现代")),
     ("合成器铺底", "synth pads", "secondary", ("通用",)),
     ("合成主音", "synth lead", "primary", ("电子/电音", "现代")),
     ("琶音合成器", "arpeggiated synth", "primary", ("宇宙/科技感", "电子/电音")),
     ("深沉低音", "deep sub bass", "secondary", ("宇宙/科技感", "电子/电音")),
-    ("电子鼓", "electronic drums", "secondary", ("电子/电音", "韩国现代", "现代")),
+    ("电子鼓", "electronic drums", "secondary", ("电子/电音", "现代 K-Pop", "经典韩式抒情（80–90年代）", "韩国演歌（Trot）", "现代")),
     ("电子节奏", "electronic beat", "secondary", ("电子/电音", "宇宙/科技感", "现代")),
-    ("架子鼓", "drum kit", "secondary", ("通用", "日本现代", "通用现代", "激烈律动")),
+    ("架子鼓", "drum kit", "secondary", ("通用", "日本现代/动漫", "青年励志/日系摇滚", "通用现代", "激烈律动")),
     ("打击乐", "percussion", "secondary", ("通用",)),
     ("轻打击乐", "light percussion", "secondary", ("通用",)),
     ("民族打击乐", "ethnic hand percussion", "secondary", ("通用",)),
@@ -2130,28 +2903,52 @@ def auto_detail_rhythm(rhythm: str, layering: str, segment: str, style: str = ""
     tempo = RHYTHM_CATALOG[rhy][1]
     desc = RHYTHM_CATALOG[rhy][0].lower()
     front = segment == "front"
-    if lay == "平稳贯穿":
+    if lay == "简单心情":
         if "rubato" in desc or "free" in desc or "drone" in desc or "ambient" in desc:
             return "自由舒展" if tempo == "slow" else "平稳律动"
         return {"slow": "抒情慢板", "mid": "平稳律动", "fast": "轻快律动"}[tempo]
-    if lay == "逐层递进":
+    if lay == "故事叙事":
         if front:
             return "稀疏开场"
         return "逐层加入" if tempo != "fast" else "渐强推进"
-    if lay == "渐强到副歌":
+    if lay == "平铺直叙→高潮":
         if front:
             return "轻柔铺陈" if tempo == "slow" else "平稳律动"
         if tempo == "fast" and any(w in desc for w in ("dance", "disco", "house", "rock")):
             return "舞曲推进"
         return "副歌加强"
-    if lay == "先抑后扬":
+    if lay == "故事情感":
         if front:
             return "克制留白"
         return "后段扬起" if tempo != "fast" else "高潮爆发"
-    if lay == "渐弱收尾":
+    if lay == "关怀问候":
+        if front:
+            return "轻柔铺陈"
+        return "抒情慢板" if tempo == "slow" else "舒缓回落"
+    if lay == "引导反思·对唱":
+        if front:
+            return "克制留白"
+        return "逐层加入"
+    if lay == "励志呐喊":
+        if front:
+            return "平稳律动"
+        return "高潮爆发"
+    if lay == "祷告/默想":
+        if front:
+            return "轻柔铺陈"
+        return "渐弱收束" if tempo == "slow" else "舒缓回落"
+    if lay == "渐弱余韵":
         if front:
             return "中段饱满"
         return "渐弱收束" if tempo != "slow" else "舒缓回落"
+    if lay == "唐诗体":
+        if front:
+            return "自由舒展"
+        return "逐层加入"
+    if lay == "宋词体":
+        if front:
+            return "自由舒展"
+        return "渐弱收束"
     return "平稳律动"
 
 
@@ -2291,7 +3088,9 @@ def extract_story_content(video_detail: Optional[Dict[str, Any]], analysis_draft
     return story_title_of(video_detail)
 
 
-MANUAL_KEYS_V2: Tuple[str, ...] = ALL_ARRANGEMENT_FIELDS + ("main_instruments", "aux")
+MANUAL_KEYS_V2: Tuple[str, ...] = ALL_ARRANGEMENT_FIELDS + (
+    "main_instruments", "aux", "region", "music_style", "classic", "vocal", "rhythm", "layering",
+)
 
 
 def _is_v2_saved(saved: Dict[str, Any]) -> bool:
@@ -2307,7 +3106,7 @@ def load_story_suno(
 ) -> Dict[str, Any]:
     """Load saved video_detail['suno_music'] or build clean story-level defaults.
 
-    Old (pre-t521u) saves are migrated in memory only; the stored data is rewritten
+    Old (pre-t521u / pre-t529u) saves are migrated in memory only; the stored data is rewritten
     in the new format the next time the user saves.
     """
     saved = video_detail.get(SUNO_STORAGE_KEY) if isinstance(video_detail, dict) else None
@@ -2317,8 +3116,8 @@ def load_story_suno(
     saved_arr = saved.get("arrangement") if isinstance(saved.get("arrangement"), dict) else {}
 
     if _is_v2_saved(saved):
-        area = normalize_area(saved.get("region"), DEFAULT_AREA)
-        style = normalize_style(saved.get("music_style"), area)
+        area, style = migrate_area_style(saved.get("region"), saved.get("music_style"))
+        classic = normalize_classic(saved.get("classic"), style)
         emotion = normalize_emotion_v2(saved.get("emotion"))
         rhythm = normalize_rhythm_v2(saved.get("rhythm"), auto_rhythm_for(style, emotion))
         layering = normalize_layering(saved.get("layering"), auto_layering_for(emotion))
@@ -2338,6 +3137,7 @@ def load_story_suno(
                 area, style = DEFAULT_AREA, DEFAULT_STYLE
         else:
             area, style = DEFAULT_AREA, DEFAULT_STYLE
+        classic = CLASSIC_NONE
         old_emotion_raw = str(saved.get("emotion") or "").strip()
         old_emotion = normalize_choice(old_emotion_raw, LEGACY_EMOTION_OPTIONS, "平静→喜乐爆发")
         old_rhythm = normalize_choice(saved.get("rhythm"), LEGACY_RHYTHM_OPTIONS, "舒缓→活泼")
@@ -2368,7 +3168,6 @@ def load_story_suno(
     for seg in ("front", "back"):
         key, aux_key = seg + "_instruments", seg + "_aux"
         if aux_key not in saved_arr:
-            # Old combined text: move manual values into the two new groups.
             if key in manual_fields:
                 primary, support = migrate_segment_instruments(saved_arr.get(key, ""), main, aux)
                 arrangement[key] = primary
@@ -2387,6 +3186,7 @@ def load_story_suno(
         "content": content,
         "region": area,
         "music_style": style,
+        "classic": classic,
         "emotion": emotion,
         "rhythm": rhythm,
         "layering": layering,
@@ -2406,8 +3206,8 @@ def load_story_suno(
 
 def save_story_suno(video_detail: Dict[str, Any], state: Dict[str, Any]) -> Dict[str, Any]:
     """Store one SUNO set directly on video_detail['suno_music']. Never touches PROJECT_CONFIG."""
-    area = normalize_area(state.get("region"), DEFAULT_AREA)
-    style = normalize_style(state.get("music_style"), area)
+    area, style = migrate_area_style(state.get("region"), state.get("music_style"))
+    classic = normalize_classic(state.get("classic"), style)
     emotion = normalize_emotion_v2(state.get("emotion"))
     d_main, d_aux = style_instruments(style)
     clean = {
@@ -2415,6 +3215,7 @@ def save_story_suno(video_detail: Dict[str, Any], state: Dict[str, Any]) -> Dict
         "content": str(state.get("content") or "").strip(),
         "region": area,
         "music_style": style,
+        "classic": classic,
         "emotion": emotion,
         "rhythm": normalize_rhythm_v2(state.get("rhythm"), auto_rhythm_for(style, emotion)),
         "layering": normalize_layering(state.get("layering"), auto_layering_for(emotion)),
@@ -2444,7 +3245,6 @@ def save_story_suno(video_detail: Dict[str, Any], state: Dict[str, Any]) -> Dict
     if llm:
         clean["llm"] = llm
     clean["llm_migration"] = SUNO_LLM_MIGRATION_VERSION
-    # Preserve generated Suno clip metadata and attached audio paths across dialog saves.
     prev_clips = previous.get("clips") if isinstance(previous, dict) else None
     clips = state.get("clips") if isinstance(state.get("clips"), list) else prev_clips
     if isinstance(clips, list) and clips:
@@ -2658,35 +3458,101 @@ def instrument_table_prompt() -> str:
     return "; ".join(bits)
 
 
+GLOBAL_LYRIC_RULES = (
+    "Global lyric rules (MUST follow): "
+    "Use plain, concise yet poetic language that goes straight to the heart; "
+    "use emotionally coloured, concrete imagery and words — NEVER evaluative, clinical, or analytical statements; "
+    "avoid flat, list-like recounting; "
+    "be plain but NEVER wordy or rambling: every narrative beat must be told in one or two lines, then move on — "
+    "no padding, no repeating the same idea in different words within verses; "
+    "each line short and singable; the chorus should be a short, memorable hook and MAY repeat "
+    "(repeat the chorus and its key lines so the song is easy to sing along)."
+)
+
+
+def _normalize_anchors(anchors: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """Normalize optional user-locked anchors for region / style / classic."""
+    if not isinstance(anchors, dict):
+        return {}
+    out: Dict[str, str] = {}
+    raw_reg = str(anchors.get("region") or "").strip()
+    raw_st = str(anchors.get("style") or anchors.get("music_style") or "").strip()
+    raw_cls = str(anchors.get("classic") or "").strip()
+    if raw_reg:
+        out["region"] = normalize_area(raw_reg)
+    if raw_st:
+        area_hint = out.get("region")
+        st = normalize_style(raw_st, area_hint)
+        out["style"] = st
+        out["region"] = STYLE_AREA[st]
+    if raw_cls and raw_cls != CLASSIC_NONE:
+        st_hint = out.get("style")
+        cls = normalize_classic(raw_cls, st_hint)
+        if cls != CLASSIC_NONE:
+            out["classic"] = cls
+            ci = classic_info(cls)
+            if ci:
+                out["style"] = ci["style"]
+                out["region"] = ci["region"]
+    return out
+
+
 def build_recommend_prompts(
     content_text: str,
     story_meta: Optional[Dict[str, Any]] = None,
     scene_context: str = "",
+    *,
+    anchors: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str]:
     meta = story_meta or {}
+    locked = _normalize_anchors(anchors)
     tree_lines = "".join(
         f"  {area}: " + "; ".join(
-            f"{st} (suggested rhythms: {', '.join(_STYLE_INFO[st]['rhythms'])})" for st in styles_of_area(area)
+            f"{st} (rhythms: {', '.join(_STYLE_INFO[st]['rhythms'])}"
+            + (
+                f"; classics: {', '.join(c for c in classics_for_style(st) if c != CLASSIC_NONE)}"
+                if len(classics_for_style(st)) > 1 else ""
+            )
+            + ")"
+            for st in styles_of_area(area)
         ) + "\n"
         for area in AREA_OPTIONS
     )
+    layering_lines = "; ".join(f"{k}（{v['desc_zh']}）" for k, v in LAYERING_CATALOG.items())
+    anchor_rule = ""
+    if locked:
+        parts = []
+        if "region" in locked:
+            parts.append(f'region="{locked["region"]}"')
+        if "style" in locked:
+            parts.append(f'style="{locked["style"]}"')
+        if "classic" in locked:
+            parts.append(f'classic="{locked["classic"]}"')
+        anchor_rule = (
+            "- LOCKED USER ANCHORS (MUST keep these exact values UNCHANGED; choose every other field to fit them plus the story): "
+            + ", ".join(parts) + "\n"
+        )
     system_prompt = (
         "You are a music director helping pick Suno music settings for a story.\n"
         "You MUST return ONLY a valid JSON object with these exact keys:\n"
-        '  {"region": "...", "style": "...", "emotion": "...", "rhythm": "...", "layering": "...", '
-        '"vocal": "...", "main_instruments": "...", "aux": "...", "reason": "..."}\n'
+        '  {"region": "...", "style": "...", "classic": "...", "emotion": "...", "rhythm": "...", "layering": "...", '
+        '"vocal": "...", "main_instruments": "...", "aux": "...", "front_detail": "...", "back_detail": "...", "reason": "..."}\n'
         "Rules:\n"
-        "- region is the broad area and style is one style inside that area. Choose from this tree "
+        + anchor_rule
+        + "- region is the musical region and style is one style inside that region. Choose from this tree "
         "(return the Chinese names exactly):\n"
         + tree_lines
         + "Choose the most specific style matching the story's setting or desired musical character; "
         "choose 电影史诗 for grand cinematic scope and 通用现代 when no regional character is needed. "
         "If the user explicitly requests a style, follow that request.\n"
+        f"- classic: either \"{CLASSIC_NONE}\" or one of the classics listed for the chosen style (only pick a specific classic if it strongly fits the story).\n"
         f"- emotion MUST be one of: {', '.join(EMOTION_OPTIONS_V2)}\n"
         "- rhythm: prefer one of the suggested rhythms listed for the chosen style; another rhythm from this list "
         f"is allowed only if it clearly fits the story: {', '.join(RHYTHM_OPTIONS_V2)}\n"
-        f"- layering MUST be one of: {', '.join(LAYERING_OPTIONS)}\n"
-        f"- vocal MUST be one of: {', '.join(VOCAL_OPTIONS)}\n"
+        f"- layering (层次与表达方式) MUST be one of: {layering_lines}. "
+        "Pick the layering mode that best fits the story content (e.g. psychology/pathology/counseling -> 关怀问候 or 引导反思·对唱; "
+        "ancient Chinese poetic -> 唐诗体 or 宋词体; rousing struggle -> 励志呐喊; simple carefree mood -> 简单心情).\n"
+        f"- vocal MUST be one of: {', '.join(VOCAL_OPTIONS)} (if layering is 引导反思·对唱, prefer 男女对唱).\n"
         "- main_instruments: 2-4 primary instruments, Chinese names from the instrument table, separated by 、. "
         "Prefer names tagged for the chosen style; universal instruments are fine; avoid instruments of a conflicting style.\n"
         "- aux: 0-3 secondary/supporting instruments from the same table, Chinese names separated by 、 "
@@ -2737,15 +3603,17 @@ def build_generate_prompts(
     extra_note: str = "",
     *,
     music_style: str = "",
+    classic: str = "",
     layering: str = "",
     main_instruments: str = "",
     aux: str = "",
 ) -> Tuple[str, str]:
     if music_style or region in STYLE_TREE:
-        area = normalize_area(region)
-        st = normalize_style(music_style or region, area)
+        area, st = migrate_area_style(region, music_style or region)
     else:
         area, st = LEGACY_STYLE_MAP.get(normalize_region(region), (DEFAULT_AREA, DEFAULT_STYLE))
+    cls_label = normalize_classic(classic, st)
+    cls_data = classic_info(cls_label) if cls_label != CLASSIC_NONE else None
     info = _STYLE_INFO[st]
     emo = normalize_emotion_v2(emotion)
     if rhythm in LEGACY_RHYTHM_OPTIONS and rhythm not in RHYTHM_CATALOG:
@@ -2761,6 +3629,7 @@ def build_generate_prompts(
     main = str(main_instruments or "").strip() or d_main
     aux_name = str(aux or "").strip() or d_aux
     rdesc = RHYTHM_CATALOG[rhy][0]
+    lay_meta = LAYERING_CATALOG[lay]
     lay_front, lay_back = _LAYERING_EN[lay]
 
     if inst_only:
@@ -2771,13 +3640,27 @@ def build_generate_prompts(
             "(e.g. [Intro - ...], [Section A - ...], [Climax - ...], [Outro - ...]) with blank lines between sections."
         )
     else:
+        classic_lyric_note = ""
+        if cls_data:
+            classic_lyric_note = (
+                f" Reference classic school for lyric craft ({cls_data['label']}): {cls_data['lyric_craft']} "
+                "(Use its phrasing, progression, and hook-building spirit; NEVER put artist or song names in the Suno style field.)"
+            )
         vocal_rule = (
             f"Vocal arrangement: {voc}. Lyrics language: {language}. "
-            "Write concise, vivid, poetic, singable, rhyming lyrics grounded in concrete imagery from the story "
-            "(avoid preaching or dry slogans). Default structure: [Intro], [Verse 1], [Pre-Chorus] (optional), "
-            "[Chorus], [Verse 2], [Chorus] (repeat exact chorus lyrics for a memorable hook), [Outro]. "
-            "Use square-bracket English arrangement & vocal tags on their own lines (e.g. [Verse 1 - ...], [Male Vocal], [Duet - ...]). "
+            f"{GLOBAL_LYRIC_RULES} "
+            f"Layering & expression mode ({lay}): {lay_meta['lyric_instruction']}"
+            f"{classic_lyric_note} "
+            "Keep the per-section melody/emotion/rhythm progression consistent with the front/back arrangement plan. "
+            "Use square-bracket English arrangement & vocal tags on their own lines (e.g. [Verse 1 - ...], [Pre-Chorus], [Chorus], [Bridge], [Male Vocal], [Duet]). "
             "Keep total lyrics around 800-1500 characters (strictly under 5000 characters)."
+        )
+
+    classic_style_rule = ""
+    if cls_data:
+        classic_style_rule = (
+            f"- Incorporate this vocal & era descriptor into the English style prompt (WITHOUT changing the chosen instruments, "
+            f"and WITHOUT mentioning any real artist or song names): {cls_data['suno']}\n"
         )
 
     aux_en = instruments_to_english(aux_name) if aux_name else "none"
@@ -2788,16 +3671,18 @@ def build_generate_prompts(
         '  {"title": "...", "style": "...", "lyrics": "..."}\n'
         "Rules for style:\n"
         "- Must be written in natural, cohesive English (one paragraph, no bullet lists).\n"
+        "- STRICTLY FORBIDDEN: NEVER include any real artist name, band name, composer name, or copyrighted song title in style.\n"
         f"- Target length: {STYLE_TARGET_MIN}-{STYLE_TARGET_MAX} characters; STRICT hard limit: <= {STYLE_HARD_MAX} characters.\n"
         "- Structure in chronological order: vocal & region/genre identity -> opening atmosphere & instruments -> "
         "middle transition -> climax/ending groove and hook.\n"
-        f"- Follow the style base vibe ({info['en_style']}) and the user's arrangement details.\n"
-        f"\nMelody/scale: {info['melody']}."
-        f"\nUseful English vocabulary: {info['vocabulary']}. Use only a few fitting phrases."
-        f"\nRhythm: {rdesc}. Layering: {lay} ({lay_front}; {lay_back})."
-        f"\nMain instruments: {instruments_to_english(main)}. Auxiliary instruments: {aux_en}.\n"
+        f"- Reflect the musical layering & structure ({lay}): {lay_meta['en_structure']}.\n"
+        + classic_style_rule
+        + "- Use exact BPM ranges, instruments, and moods from the arrangement below.\n"
+        "- Never mention any artist name or copyrighted song title.\n"
         "Rules for lyrics:\n"
         f"- {vocal_rule}\n"
+        "Rules for title:\n"
+        "- Short evocative title in the lyrics language (<= 24 chars).\n"
         "- Preserve line breaks using \\n inside the JSON string.\n\n"
         f"The music for this request is: {info['en_style']}. "
         "Reference examples below demonstrate structure and quality only; do not copy their regional instruments "
@@ -2806,44 +3691,41 @@ def build_generate_prompts(
         f"{_FEW_SHOT_EXAMPLES}"
     )
 
-    user_lines = [
-        f"地域：{area}",
-        f"风格：{st} ({info['en_style']})",
-        f"情绪：{emo}",
-        f"节奏：{rhy} ({rdesc})",
-        f"层次：{lay} ({lay_front}; {lay_back})",
-        f"主要乐器：{main} ({instruments_to_english(main)})",
-        f"烘托乐器：{aux_name} ({aux_en})",
-        f"歌词语言：{language}",
-        f"演唱：{voc}",
-        "前段编排："
-        f"旋律={arrangement.get('front_melody', '')}；"
-        f"速度={arrangement.get('front_bpm', '')} BPM；"
-        f"细致节奏={arrangement.get('front_rhythm', '')} ({detail_rhythm_english(arrangement.get('front_rhythm', ''))})；"
-        f"{segment_prompt_instruments(arrangement, 'front')}",
-        "后段编排："
-        f"旋律={arrangement.get('back_melody', '')}；"
-        f"速度={arrangement.get('back_bpm', '')} BPM；"
-        f"细致节奏={arrangement.get('back_rhythm', '')} ({detail_rhythm_english(arrangement.get('back_rhythm', ''))})；"
-        f"{segment_prompt_instruments(arrangement, 'back')}",
-    ]
+    arr = arrangement or {}
+    classic_line = f"- 经典流派参考：{cls_label}（仅融入其声线与年代质感，不改乐器）\n" if cls_data else ""
+    user_prompt = (
+        f"想表达的内容：\n{str(content_text or '').strip()}\n\n"
+        f"音乐方向：\n"
+        f"地域：{area}\n"
+        f"风格：{st} ({info['en_style']})\n"
+        + classic_line
+        + f"- 情绪：{emo}\n"
+        f"- 节奏：{rhy}（{rdesc}）\n"
+        f"层次：{lay}（{lay_meta['desc_zh']}；{lay_front} -> {lay_back}）\n"
+        f"- 主要乐器：{instruments_to_english(main)}\n"
+        f"- 烘托乐器：{aux_en}\n"
+        f"- 演唱方式：{voc}\n"
+        f"- 歌词语言：{language}\n\n"
+        f"编排参数（严格遵守）：\n"
+        f"- 前段：旋律={arr.get('front_melody', '')}；BPM={arr.get('front_bpm', '')}；"
+        f"节奏={detail_rhythm_english(arr.get('front_rhythm', ''))}；{segment_prompt_instruments(arr, 'front')}\n"
+        f"- 后段：旋律={arr.get('back_melody', '')}；BPM={arr.get('back_bpm', '')}；"
+        f"节奏={detail_rhythm_english(arr.get('back_rhythm', ''))}；{segment_prompt_instruments(arr, 'back')}\n"
+    )
     if (extra_note or "").strip():
-        user_lines.append(f"额外要求：{extra_note.strip()}")
-    user_lines.append("")
-    user_lines.append("想表达的内容：")
-    user_lines.append(str(content_text or "").strip())
-    return system_prompt, "\n".join(user_lines)
+        user_prompt += f"\n额外要求：{extra_note.strip()}\n"
+    return system_prompt, user_prompt
 
 
 def build_style_shorten_prompts(style_text: str) -> Tuple[str, str]:
     system_prompt = (
-        "You are an expert Suno AI prompt editor.\n"
-        f"Rewrite the given English Suno Styles prompt to be {STYLE_TARGET_MIN}-{STYLE_TARGET_MAX} characters "
-        f"(STRICTLY under {STYLE_HARD_MAX} characters).\n"
-        "Preserve the region/genre, vocal type, emotional progression, tempo/groove shift, and key instruments.\n"
-        "Output ONLY the rewritten English style paragraph, no quotes or commentary."
+        "You are a concise Suno AI music prompt editor. "
+        f"Rewrite the given English Suno Styles prompt to be strictly <= {STYLE_HARD_MAX} characters "
+        f"(ideally {STYLE_TARGET_MIN}-{STYLE_TARGET_MAX} characters) while keeping region/genre, vocal, instruments, "
+        "BPM progression, and front-to-back dynamic shift. NEVER include any real artist or song names. "
+        "Output ONLY the rewritten English style text, no quotes or commentary."
     )
-    return system_prompt, str(style_text or "").strip()
+    return system_prompt, f"Original style ({len(style_text)} chars):\n{style_text}"
 
 
 def build_rewrite_lyrics_prompts(
@@ -2853,6 +3735,9 @@ def build_rewrite_lyrics_prompts(
     language: str,
     vocal: str,
     instruction: str = "",
+    *,
+    layering: str = "",
+    classic: str = "",
 ) -> Tuple[str, str]:
     inst_only = is_instrumental(vocal, language)
     if inst_only:
@@ -2861,10 +3746,19 @@ def build_rewrite_lyrics_prompts(
             "to match the Suno style prompt. No sung words."
         )
     else:
+        lay_note = ""
+        if layering:
+            lay = normalize_layering(layering)
+            lay_note = f" Layering & expression mode ({lay}): {LAYERING_CATALOG[lay]['lyric_instruction']}"
+        cls_note = ""
+        cls_data = classic_info(classic) if classic and classic != CLASSIC_NONE else None
+        if cls_data:
+            cls_note = f" Classic lyric-craft reference ({cls_data['label']}): {cls_data['lyric_craft']}"
         task_rule = (
             f"Rewrite ONLY the lyrics in {language} (vocal: {vocal}) to tightly match the Suno style prompt "
-            "and section progression. Keep square-bracket English section tags on their own lines, vivid concrete imagery, "
-            "natural rhyme, and total length strictly under 5000 characters."
+            f"and section progression. {GLOBAL_LYRIC_RULES}{lay_note}{cls_note} "
+            "Keep square-bracket English section tags on their own lines, natural rhyme, "
+            "and total length strictly under 5000 characters."
         )
     system_prompt = (
         "You are an expert lyricist for Suno AI.\n"
@@ -3055,32 +3949,52 @@ def _fallback_parse_pasted_json(text: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def parse_recommend_response(raw_text: str) -> Dict[str, str]:
-    """Parse the recommendation. Accepts the new two-level answer and old single-region answers."""
+def parse_recommend_response(
+    raw_text: str,
+    *,
+    anchors: Optional[Dict[str, Any]] = None,
+) -> Dict[str, str]:
     obj = parse_json_preserve_newlines(raw_text)
-    raw_region = str(obj.get("region") or "").strip()
+    locked = _normalize_anchors(anchors)
+    raw_area = str(obj.get("region") or "").strip()
     raw_style = str(obj.get("style") or obj.get("music_style") or "").strip()
-    if raw_style and (raw_style in STYLE_AREA or raw_style in LEGACY_STYLE_MAP):
-        style = normalize_style(raw_style)
-        area = STYLE_AREA[style]
-    elif raw_region in STYLE_AREA:
-        style = raw_region
-        area = STYLE_AREA[style]
-    elif raw_region in STYLE_TREE:
-        area, style = raw_region, styles_of_area(raw_region)[0]
+    if raw_style or raw_area in STYLE_TREE:
+        area, style = migrate_area_style(raw_area, raw_style)
+    elif raw_area in LEGACY_STYLE_MAP:
+        area, style = LEGACY_STYLE_MAP[raw_area]
     else:
-        area, style = LEGACY_STYLE_MAP.get(normalize_region(raw_region, "中国"), (DEFAULT_AREA, DEFAULT_STYLE))
+        area = normalize_area(raw_area, DEFAULT_AREA)
+        style = normalize_style(raw_style, area)
+
+    if "region" in locked:
+        area = locked["region"]
+        if STYLE_AREA.get(style) != area:
+            style = styles_of_area(area)[0]
+    if "style" in locked:
+        style = locked["style"]
+        area = STYLE_AREA[style]
+
+    if "classic" in locked:
+        classic = locked["classic"]
+    else:
+        classic = normalize_classic(obj.get("classic"), style)
+
     emotion = normalize_emotion_v2(obj.get("emotion"))
-    raw_rhythm = str(obj.get("rhythm") or "").strip()
-    if raw_rhythm in LEGACY_RHYTHM_OPTIONS and raw_rhythm not in RHYTHM_CATALOG:
-        emotion, rhythm, layering = _migrate_legacy_rhythm(raw_rhythm, str(obj.get("emotion") or ""), style, emotion)
+    raw_rhy = str(obj.get("rhythm") or "").strip()
+    if raw_rhy in RHYTHM_CATALOG:
+        rhythm = raw_rhy
+    elif raw_rhy in LEGACY_RHYTHM_OPTIONS:
+        emotion, rhythm, _lay = _migrate_legacy_rhythm(raw_rhy, emotion, style, emotion)
     else:
-        rhythm = normalize_rhythm_v2(raw_rhythm, auto_rhythm_for(style, emotion))
-        layering = auto_layering_for(emotion)
-    if str(obj.get("layering") or "").strip():
-        layering = normalize_layering(obj.get("layering"), layering)
+        rhythm = auto_rhythm_for(style, emotion)
+    layering = normalize_layering(obj.get("layering"), auto_layering_for(emotion))
+    vocal = normalize_choice(obj.get("vocal"), VOCAL_OPTIONS, "自动")
+    if vocal == "自动" and layering_auto_vocal(layering):
+        vocal = layering_auto_vocal(layering)
+
     d_main, d_aux = style_instruments(style)
-    main_names = [n for n in normalize_instrument_list(obj.get("main_instruments"), limit=8) if n in INSTRUMENT_BY_ZH][:4]
+    raw_main = obj.get("main_instruments") or obj.get("instruments") or ""
+    main_names = [n for n in normalize_instrument_list(raw_main, limit=6) if n in INSTRUMENT_BY_ZH]
     if len(main_names) < 2:
         for n in split_instrument_text(d_main):
             if n not in main_names:
@@ -3100,10 +4014,11 @@ def parse_recommend_response(raw_text: str) -> Dict[str, str]:
     return {
         "region": area,
         "music_style": style,
+        "classic": classic,
         "emotion": emotion,
         "rhythm": rhythm,
         "layering": layering,
-        "vocal": normalize_choice(obj.get("vocal"), VOCAL_OPTIONS, "自动"),
+        "vocal": vocal,
         "main_instruments": main,
         "aux": aux,
         "front_detail": front_detail,
@@ -3203,22 +4118,23 @@ def generate_suno_pair(
     language: str,
     vocal: str,
     arrangement: Dict[str, str],
-    *,
     extra_note: str = "",
+    *,
     caller: Optional[Callable[[str, str, str], str]] = None,
     music_style: str = "",
+    classic: str = "",
     layering: str = "",
     main_instruments: str = "",
     aux: str = "",
 ) -> Dict[str, Any]:
-    """Generate title + English style + lyrics in one call; auto-rewrite style once if > 1000 chars."""
     invoke = caller or call_suno_llm
     sys_p, usr_p = build_generate_prompts(
         content_text, region, emotion, rhythm, language, vocal, arrangement, extra_note=extra_note,
-        music_style=music_style, layering=layering, main_instruments=main_instruments, aux=aux,
+        music_style=music_style, classic=classic, layering=layering, main_instruments=main_instruments, aux=aux,
     )
     raw = invoke(provider, sys_p, usr_p)
     res = parse_generate_response(raw)
+    res["style"] = strip_artist_names_from_style(res["style"])
 
     rewritten_style = False
     if len(res["style"]) > STYLE_HARD_MAX:
@@ -3231,9 +4147,10 @@ def generate_suno_pair(
                     short_raw = short_obj["style"]
             except ValueError:
                 pass
-        fence = "`" * 3
+        fence = chr(96) * 3
         short_clean = re.sub(rf"^{fence}[a-zA-Z]*\s*|\s*{fence}$", "", str(short_raw or "").strip())
         short_clean = re.sub(r"\s+", " ", short_clean).strip().strip('"')
+        short_clean = strip_artist_names_from_style(short_clean)
         if short_clean:
             res["style"] = short_clean
             rewritten_style = True
@@ -3257,15 +4174,18 @@ def recommend_suno_options(
     *,
     caller: Optional[Callable[[str, str, str], str]] = None,
     scene_context: str = "",
+    anchors: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, str]:
     invoke = caller or call_suno_llm
-    sys_p, usr_p = build_recommend_prompts(content_text, story_meta=story_meta, scene_context=scene_context)
+    sys_p, usr_p = build_recommend_prompts(
+        content_text, story_meta=story_meta, scene_context=scene_context, anchors=anchors,
+    )
     raw = invoke(provider, sys_p, usr_p)
     if normalize_llm_key(provider) == "manual":
         obj = parse_json_preserve_newlines(raw)
         if not any(obj.get(k) for k in ("region", "style", "music_style", "emotion", "rhythm")):
             raise ValueError("手动窗口贴回的 JSON 没有推荐内容，请检查后重试。原内容未改动。")
-    return parse_recommend_response(raw)
+    return parse_recommend_response(raw, anchors=anchors)
 
 
 def rewrite_suno_lyrics(
@@ -3278,10 +4198,13 @@ def rewrite_suno_lyrics(
     instruction: str = "",
     *,
     caller: Optional[Callable[[str, str, str], str]] = None,
+    layering: str = "",
+    classic: str = "",
 ) -> str:
     invoke = caller or call_suno_llm
     sys_p, usr_p = build_rewrite_lyrics_prompts(
-        content_text, style_text, current_lyrics, language, vocal, instruction=instruction
+        content_text, style_text, current_lyrics, language, vocal, instruction=instruction,
+        layering=layering, classic=classic,
     )
     raw = invoke(provider, sys_p, usr_p)
     lyrics = parse_rewrite_lyrics_response(raw)
@@ -3395,6 +4318,10 @@ def attach_suno_clips_to_story(
     clip_list = [dict(c) for c in (clips or []) if isinstance(c, dict)]
     if not clip_list:
         raise ValueError("没有可挂接的 Suno 音频")
+
+    # t531u: 复制任何文件之前核对内容，避免把重复或错配的音频挂到故事。
+    from utility.story_suno_cdp import verify_story_clips
+    verify_story_clips(clip_list)
 
     target_dir = str(dest_dir or "").strip()
     if not target_dir and str(channel_path or "").strip():

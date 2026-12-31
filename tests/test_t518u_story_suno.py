@@ -46,16 +46,18 @@ class StorySunoLogicTest(unittest.TestCase):
     def test_options_match_decisions(self):
         self.assertEqual(
             ss.AREA_OPTIONS,
-            ("中国", "日韩", "亚洲", "欧洲", "非洲", "美国", "中南美", "澳洲", "电影/现代"),
+            ("大陆", "香港", "台湾", "日本", "韩国", "亚洲", "欧洲", "非洲", "美国", "中南美", "澳洲", "电影/现代"),
         )
         self.assertNotIn("海岛", ss.AREA_OPTIONS)
-        self.assertLessEqual(len(ss.STYLE_OPTIONS), 56)
-        self.assertGreaterEqual(len(ss.STYLE_OPTIONS), 40)
+        self.assertEqual(len(ss.STYLE_OPTIONS), 64)
         self.assertEqual(len(ss.STYLE_OPTIONS), len(set(ss.STYLE_OPTIONS)))
         named = {
-            "中国": ["江南", "港风", "西北", "云南少数民族", "新疆（大漠）", "蒙古（草原）", "东北",
-                   "湖南小调", "洞庭湖（湖泊）", "武侠（山川）", "西藏"],
-            "日韩": ["日本传统/古风", "韩国传统", "昭和", "日本现代", "韩国现代"],
+            "大陆": ["江南", "西北", "云南少数民族", "新疆（大漠）", "蒙古（草原）", "东北",
+                   "湖南小调", "洞庭湖（湖泊）", "西藏", "古风", "中国风", "戏腔·黄梅戏", "戏腔·京剧"],
+            "香港": ["武侠音乐", "港乐日流（日语翻唱）", "粤语励志/摇滚", "经典粤语情歌"],
+            "台湾": ["台湾情感歌曲（含小调）", "都会叙事抒情（李宗盛流派）", "校园民歌"],
+            "日本": ["日本传统/古风", "昭和歌谣", "青年励志/日系摇滚", "城市流行（City Pop）", "日本现代/动漫"],
+            "韩国": ["韩国传统", "韩国演歌（Trot）", "经典韩式抒情（80–90年代）", "现代 K-Pop"],
             "亚洲": ["泰国", "印度", "印尼/马来", "阿拉伯", "波斯"],
             "欧洲": ["俄罗斯", "意大利", "欧洲古典", "西班牙", "爱尔兰/凯尔特"],
             "非洲": ["埃及", "非洲草原"],
@@ -71,7 +73,9 @@ class StorySunoLogicTest(unittest.TestCase):
         self.assertEqual(ss.VOCAL_OPTIONS, ("自动", "男声", "女声", "男女对唱", "纯音乐"))
         self.assertEqual(ss.LLM_KEYS, ("manual", "gemini", "grok", "deepseek", "strata"))
         self.assertEqual(len(ss.EMOTION_OPTIONS_V2), 22)
-        self.assertEqual(ss.LAYERING_OPTIONS, ("平稳贯穿", "逐层递进", "渐强到副歌", "先抑后扬", "渐弱收尾"))
+        self.assertEqual(len(ss.LAYERING_OPTIONS), 11)
+        self.assertIn("故事情感", ss.LAYERING_OPTIONS)
+        self.assertIn("唐诗体", ss.LAYERING_OPTIONS)
         for st in ss.STYLE_OPTIONS:
             info = ss._STYLE_INFO[st]
             self.assertTrue(2 <= len(info["main_zh"].split("、")) <= 4, st)
@@ -144,7 +148,7 @@ class StorySunoLogicTest(unittest.TestCase):
              "layering": "逐层递进", "vocal": "女声", "main_instruments": "尤克里里", "aux": "打击乐"},
             ensure_ascii=False))
         self.assertEqual((rec["region"], rec["music_style"], rec["rhythm"], rec["layering"]),
-                         ("澳洲", "太平洋岛屿", "大溪地快舞", "逐层递进"))
+                         ("澳洲", "太平洋岛屿", "大溪地快舞", "故事叙事"))
         self.assertTrue(rec["main_instruments"].startswith("尤克里里"))
         self.assertEqual(rec["aux"], "打击乐")
         # style outside the given area, and area only
@@ -153,10 +157,10 @@ class StorySunoLogicTest(unittest.TestCase):
 
     def test_migration_of_old_saved_values(self):
         expect = {
-            "中国": ("中国", "中国传统"), "港风": ("中国", "港风"), "日本": ("日韩", "日本传统/古风"),
+            "中国": ("大陆", "中国传统"), "港风": ("香港", "经典粤语情歌"), "日本": ("日本", "日本传统/古风"),
             "阿拉伯": ("亚洲", "阿拉伯"), "西洋古典": ("欧洲", "欧洲古典"), "通用现代": ("电影/现代", "通用现代"),
-            "中国江南": ("中国", "江南"), "韩国": ("日韩", "韩国传统"), "西藏": ("中国", "西藏"),
-            "新疆": ("中国", "新疆（大漠）"), "蒙古": ("中国", "蒙古（草原）"), "泰国": ("亚洲", "泰国"),
+            "中国江南": ("大陆", "江南"), "韩国": ("韩国", "韩国传统"), "西藏": ("大陆", "西藏"),
+            "新疆": ("大陆", "新疆（大漠）"), "蒙古": ("大陆", "蒙古（草原）"), "泰国": ("亚洲", "泰国"),
             "印度": ("亚洲", "印度"), "中东/波斯": ("亚洲", "波斯"), "意大利": ("欧洲", "意大利"),
             "西班牙": ("欧洲", "西班牙"), "爱尔兰/凯尔特": ("欧洲", "爱尔兰/凯尔特"),
             "美国": ("美国", "美国民谣（综合）"), "南美": ("中南美", "拉丁/加勒比"), "夏威夷": ("美国", "夏威夷"),
@@ -172,7 +176,7 @@ class StorySunoLogicTest(unittest.TestCase):
                 loaded = ss.load_story_suno(row)
                 self.assertEqual((loaded["region"], loaded["music_style"]), expect[key], value)
                 self.assertEqual(loaded["emotion"], "悲伤→安慰")
-                self.assertEqual(loaded["layering"], "先抑后扬")
+                self.assertEqual(loaded["layering"], "故事情感")
                 self.assertIn(loaded["rhythm"], ss.RHYTHM_CATALOG)
                 self.assertEqual(loaded["arrangement"]["front_instruments"], "竖琴")
                 self.assertEqual(loaded["style"], "old style")
@@ -187,20 +191,20 @@ class StorySunoLogicTest(unittest.TestCase):
                     self.assertEqual(again[k], loaded[k], k)
         # old progression rhythms fold into emotion when the old emotion was a single one
         cases = {
-            ("平静", "舒缓→活泼"): ("舒缓→活泼", "逐层递进"),
-            ("悲伤", "宏大→平静"): ("宏大→平静", "渐弱收尾"),
-            ("欢快", "宏大→有动感"): ("平静→力量爆发", "先抑后扬"),
-            ("平静→喜乐爆发", "舒缓→活泼"): ("平静→喜乐爆发", "逐层递进"),
-            ("平静", "舒缓"): ("平静", "平稳贯穿"),
+            ("平静", "舒缓→活泼"): ("舒缓→活泼", "故事叙事"),
+            ("悲伤", "宏大→平静"): ("宏大→平静", "渐弱余韵"),
+            ("欢快", "宏大→有动感"): ("平静→力量爆发", "故事情感"),
+            ("平静→喜乐爆发", "舒缓→活泼"): ("平静→喜乐爆发", "故事叙事"),
+            ("平静", "舒缓"): ("平静", "简单心情"),
         }
         for (oe, orr), (emo, lay) in cases.items():
             loaded = ss.load_story_suno({"suno_music": {"region": "中国", "emotion": oe, "rhythm": orr}})
             self.assertEqual((loaded["emotion"], loaded["layering"]), (emo, lay), (oe, orr))
         # unknown old values fall back safely
         loaded = ss.load_story_suno({"suno_music": {"region": "火星", "emotion": "??", "rhythm": "??"}})
-        self.assertEqual((loaded["region"], loaded["music_style"]), ("中国", "中国传统"))
+        self.assertEqual((loaded["region"], loaded["music_style"]), ("大陆", "中国传统"))
         fresh = ss.load_story_suno({})
-        self.assertEqual((fresh["region"], fresh["music_style"]), ("中国", "中国传统"))
+        self.assertEqual((fresh["region"], fresh["music_style"]), ("大陆", "中国传统"))
 
     def test_manual_override_and_restore(self):
         auto1 = ss.compute_auto_arrangement("中国", "平静→喜乐爆发", "宏大→有动感")
@@ -258,7 +262,7 @@ class StorySunoLogicTest(unittest.TestCase):
             }, ensure_ascii=False)
 
         rec = ss.recommend_suno_options("gemini", "城市生活压力后见到光", caller=fake_caller)
-        self.assertEqual((rec["region"], rec["music_style"]), ("中国", "港风"))
+        self.assertEqual((rec["region"], rec["music_style"]), ("香港", "经典粤语情歌"))
         self.assertEqual(rec["emotion"], "悲伤→安慰")
 
         arr = ss.compute_auto_arrangement_v2(rec["music_style"], rec["emotion"], rec["rhythm"], rec["layering"])
@@ -419,7 +423,7 @@ class StorySunoManualTest(unittest.TestCase):
     def test_all_three_actions_use_existing_manual_window(self):
         self.queue({"region": "中国", "style": "江南", "emotion": "平静", "vocal": "女声"})
         rec = ss.recommend_suno_options("manual", "江南小桥流水")
-        self.assertEqual((rec["region"], rec["music_style"]), ("中国", "江南"))
+        self.assertEqual((rec["region"], rec["music_style"]), ("大陆", "江南"))
 
         self.queue({"title": "小桥", "style": "Warm Jiangnan folk " + "music " * 10,
                     "lyrics": "[Verse 1]\n小桥流水\n月色温柔"})
@@ -487,7 +491,7 @@ class StorySunoT525Test(unittest.TestCase):
     def test_new_chinese_styles_and_instrument_table(self):
         for st in ("古风", "中国风", "戏腔·黄梅戏", "戏腔·京剧"):
             self.assertIn(st, ss.styles_of_area("中国"))
-        self.assertEqual(len(ss.STYLE_OPTIONS), 54)
+        self.assertEqual(len(ss.STYLE_OPTIONS), 64)
         self.assertEqual(ss.DEFAULT_STYLE, "中国传统")
         self.assertTrue(120 <= len(ss.INSTRUMENT_TABLE) <= 180)
         self.assertEqual(len(ss.INSTRUMENT_TABLE), len(ss.INSTRUMENT_BY_ZH))
@@ -793,7 +797,8 @@ class StorySunoT527Test(unittest.TestCase):
              mock.patch.object(suno_cdp, "wait_list_loaded", return_value=[]), \
              mock.patch.object(suno_cdp, "click_create", side_effect=lambda *_a: events.append("create")), \
              mock.patch.object(suno_cdp, "wait_new_clips", return_value=fake_clips), \
-             mock.patch.object(suno_cdp, "download_clips", return_value=["/tmp/a.mp3", "/tmp/b.mp3"]):
+             mock.patch.object(suno_cdp, "download_story_clips", return_value=[
+                      dict(fake_clips[0], path="/tmp/a.mp3"), dict(fake_clips[1], path="/tmp/b.mp3")]):
             res2 = suno_cdp.generate_song_on_page(
                 fake2, style="warm acoustic folk", lyrics="", title="晨光",
                 instrumental=True, dry_run=False, sleep=lambda _x: None,
@@ -1084,16 +1089,37 @@ class StorySunoIntegrationAndSourceTest(unittest.TestCase):
                 self.assertEqual(story1["suno_music"]["music_style"], "巴西")
                 self.assertEqual(story1["suno_music"]["main_instruments"], "木吉他")
 
-                # Recommend again re-selects everything, discarding the manual instrument
+                # t529u: classic defaults to 自动/无; picking classic does NOT change instruments
+                ccb = ctl["widgets"]["classic_cb"]
+                self.assertEqual(ctl["vars"]["classic"].get(), ss.CLASSIC_NONE)
+                before_inst = ctl["vars"]["main_instruments"].get()
+                ccb.set("里约 Bossa Nova · 耳语慵懒海风")
+                ccb.event_generate("<<ComboboxSelected>>")
+                root.update()
+                self.assertEqual(ctl["vars"]["main_instruments"].get(), before_inst)
+
+                # t529u: selecting 引导反思·对唱 auto-sets vocal to 男女对唱 when vocal not manually set
+                lcb = ctl["widgets"]["layering_cb"]
+                lcb.set("引导反思·对唱")
+                lcb.event_generate("<<ComboboxSelected>>")
+                root.update()
+                self.assertEqual(ctl["vars"]["vocal"].get(), "男女对唱")
+
+                # t529u anchoring: manual region/style/classic stay fixed during 帮我推荐,
+                # while non-anchored fields (like main_instruments) are re-picked!
                 ctl["widgets"]["btn_recommend"].invoke()
                 deadline = time.time() + 5.0
                 while ctl["state"]["busy"] and time.time() < deadline:
                     root.update()
                     time.sleep(0.02)
                 root.update()
-                self.assertEqual(ctl["vars"]["music_style"].get(), "欧洲古典")
-                self.assertEqual(ctl["vars"]["main_instruments"].get(), ss.style_instruments("欧洲古典")[0])
-                self.assertFalse(ctl["state"]["manual_fields"])
+                self.assertEqual(ctl["vars"]["region"].get(), "中南美")
+                self.assertEqual(ctl["vars"]["music_style"].get(), "巴西")
+                self.assertEqual(ctl["vars"]["classic"].get(), "里约 Bossa Nova · 耳语慵懒海风")
+                self.assertNotIn("main_instruments", ctl["state"]["manual_fields"])
+                self.assertIn("region", ctl["state"]["manual_fields"])
+                self.assertIn("music_style", ctl["state"]["manual_fields"])
+                self.assertIn("classic", ctl["state"]["manual_fields"])
 
                 # Simulate story switch hook -> saves & closes cleanly
                 hook = root._summary_drop_ctx.get("before_story_switch_suno")
@@ -1229,6 +1255,184 @@ class StorySunoIntegrationAndSourceTest(unittest.TestCase):
         finally:
             _close_tk_root(root)
 
+
+
+
+class StorySunoT529Test(unittest.TestCase):
+    def test_12_regions_64_styles_and_37_classics(self):
+        self.assertEqual(len(ss.AREA_OPTIONS), 12)
+        self.assertEqual(len(ss.STYLE_OPTIONS), 64)
+        self.assertEqual(len(ss.CLASSIC_CATALOG), 37)
+        self.assertIn("武侠音乐", ss.styles_of_area("香港"))
+        self.assertNotIn("武侠（山川）", ss.styles_of_area("大陆"))
+        self.assertIn("古风", ss.styles_of_area("大陆"))
+        singers_blob = " ".join(c["singer"] for c in ss.CLASSIC_CATALOG)
+        self.assertIn("Susana Baca", singers_blob)
+        self.assertNotIn("Mercedes Sosa", singers_blob)
+        self.assertNotIn("Chavela Vargas", singers_blob)
+        male_tw = [c for c in ss.CLASSIC_CATALOG if c["style"] == "都会叙事抒情（李宗盛流派）" and "男声" in c["label"]][0]
+        self.assertIn("张信哲", male_tw["singer"])
+        self.assertIn("齐秦", male_tw["singer"])
+        self.assertIn("李宗盛", male_tw["singer"])
+        self.assertNotIn("周华健", male_tw["singer"])
+        for c in ss.CLASSIC_CATALOG:
+            self.assertEqual(ss.strip_artist_names_from_style(c["suno"]), c["suno"], c["label"])
+            self.assertLessEqual(len(c["suno"]), 255, c["label"])
+
+    def test_v2_migration_and_legacy_layering_migration(self):
+        cases = [
+            (("中国", "港风"), ("香港", "经典粤语情歌")),
+            (("中国", "武侠（山川）"), ("香港", "武侠音乐")),
+            (("中国", "江南"), ("大陆", "江南")),
+            (("日韩", "韩国现代"), ("韩国", "现代 K-Pop")),
+            (("日韩", "韩国传统"), ("韩国", "韩国传统")),
+            (("日韩", "昭和"), ("日本", "昭和歌谣")),
+            (("日韩", "日本现代"), ("日本", "日本现代/动漫")),
+        ]
+        for (old_r, old_s), expected in cases:
+            row = {"title": "测试", "suno_music": {"schema": 2, "region": old_r, "music_style": old_s, "layering": "先抑后扬"}}
+            loaded = ss.load_story_suno(row)
+            self.assertEqual((loaded["region"], loaded["music_style"]), expected, (old_r, old_s))
+            self.assertEqual(loaded["layering"], "故事情感")
+            self.assertEqual(loaded["classic"], ss.CLASSIC_NONE)
+        for old_l, new_l in ss.LEGACY_LAYERING_MAP.items():
+            self.assertEqual(ss.normalize_layering(old_l), new_l)
+
+    def test_layering_catalog_poetic_ordering_and_auto_vocal(self):
+        self.assertEqual(len(ss.LAYERING_OPTIONS), 11)
+        for name, meta in ss.LAYERING_CATALOG.items():
+            self.assertTrue(meta["desc_zh"], name)
+            self.assertTrue(meta["en_structure"], name)
+            self.assertIn("[Verse", meta["lyric_instruction"], name)
+            self.assertIn("[Chorus]", meta["lyric_instruction"], name)
+        for st in ("古风", "中国风", "中国传统"):
+            self.assertEqual(ss.layering_choices_for_style(st)[:2], ["唐诗体", "宋词体"])
+        self.assertNotEqual(ss.layering_choices_for_style("经典粤语情歌")[:2], ["唐诗体", "宋词体"])
+        self.assertEqual(ss.layering_auto_vocal("引导反思·对唱"), "男女对唱")
+
+    def test_recommend_anchoring_and_artist_stripping_and_prompts(self):
+        cls_label = "邓丽君脉络 · 小调温婉抒情"
+        anchors = {"region": "台湾", "style": "台湾情感歌曲（含小调）", "classic": cls_label}
+        sys_p, _ = ss.build_recommend_prompts("一段心理疗愈故事", anchors=anchors)
+        self.assertIn("LOCKED USER ANCHORS", sys_p)
+        self.assertIn(cls_label, sys_p)
+        drifted = json.dumps({
+            "region": "日本", "style": "昭和歌谣", "classic": "演歌殿堂 · 沧桑人生大歌",
+            "emotion": "悲伤→安慰", "rhythm": "小调舒缓", "layering": "引导反思·对唱",
+            "vocal": "自动", "main_instruments": "钢琴、二胡", "aux": "弦乐组",
+            "reason": "温柔疗愈",
+        }, ensure_ascii=False)
+        rec = ss.parse_recommend_response(drifted, anchors=anchors)
+        self.assertEqual(rec["region"], "台湾")
+        self.assertEqual(rec["music_style"], "台湾情感歌曲（含小调）")
+        self.assertEqual(rec["classic"], cls_label)
+        self.assertEqual(rec["vocal"], "男女对唱")
+
+        arr = ss.compute_auto_arrangement_v2("台湾情感歌曲（含小调）", "温馨", "小调舒缓", "关怀问候")
+        g_sys, g_usr = ss.build_generate_prompts(
+            "一段温柔对话", "台湾", "温馨", "小调舒缓", "中文", "女声", arr,
+            music_style="台湾情感歌曲（含小调）", classic=cls_label, layering="关怀问候",
+        )
+        self.assertIn(ss.GLOBAL_LYRIC_RULES, g_sys)
+        self.assertIn(ss.CLASSIC_BY_LABEL[cls_label]["suno"], g_sys)
+        self.assertIn(ss.CLASSIC_BY_LABEL[cls_label]["lyric_craft"], g_sys)
+        self.assertIn("经典流派参考", g_usr)
+
+        def fake_llm(_p, _s, _u):
+            return json.dumps({
+                "title": "月光来信",
+                "style": "Warm 1970s ballad in the style of Teresa Teng and 邓丽君, silky female vocal, piano",
+                "lyrics": "[Verse 1]\n月光落在窗前\n[Chorus]\n轻轻问候你",
+            }, ensure_ascii=False)
+        out = ss.generate_suno_pair(
+            "grok", "温柔问候", "台湾", "温馨", "小调舒缓", "中文", "女声", arr,
+            caller=fake_llm, music_style="台湾情感歌曲（含小调）", classic=cls_label, layering="关怀问候",
+        )
+        self.assertNotIn("Teresa Teng", out["style"])
+        self.assertNotIn("邓丽君", out["style"])
+
+        r_sys, _ = ss.build_rewrite_lyrics_prompts(
+            "温柔问候", out["style"], out["lyrics"], "中文", "女声",
+            layering="关怀问候", classic=cls_label,
+        )
+        self.assertIn(ss.GLOBAL_LYRIC_RULES, r_sys)
+        self.assertIn("关怀问候", r_sys)
+        self.assertIn(cls_label, r_sys)
+
+
+class StorySunoT536ClassicDetailsTest(unittest.TestCase):
+    EXPECTED = [
+        ("台式小清新（童趣调皮民谣流行）", "台湾", "校园民歌", "赵咏华", "female"),
+        ("华语节奏蓝调 / 新灵魂（陶喆系）", "台湾", "都会叙事抒情（李宗盛流派）", "陶喆", "male"),
+        ("少男少女偶像（小虎队年代）", "台湾", "台湾情感歌曲（含小调）", "小虎队", "male vocal group"),
+        ("张国荣系 · 魅力优雅戏剧感性男声", "香港", "经典粤语情歌", "张国荣", "male"),
+        ("张学友系 · 温暖深情力量抒情", "香港", "经典粤语情歌", "张学友", "male"),
+        ("陈慧娴系 · 甜美纯净温柔粤语情歌", "香港", "经典粤语情歌", "陈慧娴", "feminine"),
+        ("林忆莲系 · 都会气声与灵魂力量", "香港", "经典粤语情歌", "林忆莲", "female"),
+        ("昭和少女偶像", "日本", "昭和歌谣", "松田圣子", "female"),
+    ]
+
+    def test_new_detailed_classics_and_prompts(self):
+        base_keys = {"label", "region", "style", "singer", "songs", "vocal", "arrangement", "suno", "lyric_craft"}
+        self.assertEqual(len(ss.CLASSIC_CATALOG), 37)
+        self.assertEqual(len(ss.CLASSIC_BY_LABEL), 37)
+        for label, region, style, singer, voice in self.EXPECTED:
+            with self.subTest(label=label):
+                c = ss.classic_info(label)
+                self.assertIsNotNone(c)
+                self.assertEqual(set(c), base_keys)
+                self.assertEqual((c["region"], c["style"]), (region, style))
+                self.assertEqual(ss.STYLE_AREA[style], region)
+                self.assertIn(singer, c["singer"])
+                self.assertIn(label, ss.classics_for_style(style))
+                self.assertEqual(ss.normalize_classic(label, style), label)
+                self.assertTrue(all(isinstance(v, str) and v.strip() for v in c.values()))
+                for part in ("默认人声", "音域与声区", "颤音与转音", "咬字", "气息", "动态", "主歌", "预副歌", "副歌", "桥段"):
+                    self.assertIn(part, c["vocal"])
+                self.assertTrue(c["suno"].isascii())
+                self.assertIn(voice, c["suno"].lower())
+                self.assertLessEqual(len(c["suno"]), 255)
+                self.assertEqual(ss.strip_artist_names_from_style(c["suno"]), c["suno"])
+                self.assertNotRegex(
+                    c["suno"].lower(),
+                    r"\b(piano|guitar|drums?|bass|sax\w*|harmonica|flute|synth\w*|strings)\b",
+                )
+
+                main, aux = "二胡、钟琴", "弦乐组"
+                arr = ss.compute_auto_arrangement_v2(
+                    style, "温馨", ss.rhythm_choices_for_style(style)[0], "关怀问候",
+                    main_instruments=main, aux=aux,
+                )
+                gen, _ = ss.build_generate_prompts(
+                    "一段温柔对话", region, "温馨", ss.rhythm_choices_for_style(style)[0],
+                    "中文", "女声", arr, music_style=style, classic=label,
+                    main_instruments=main, aux=aux,
+                )
+                self.assertIn(c["suno"], gen)
+                self.assertIn(c["lyric_craft"], gen)
+                self.assertIn("WITHOUT changing the chosen instruments", gen)
+                rewrite, _ = ss.build_rewrite_lyrics_prompts(
+                    "温柔对话", c["suno"], "[Chorus]\n轻轻问候你", "中文", "女声", classic=label,
+                )
+                self.assertIn(c["lyric_craft"], rewrite)
+
+        songs = ss.classic_info(self.EXPECTED[0][0])["songs"]
+        self.assertTrue(songs.startswith("《早餐》(1994)、《100个求婚的理由》"))
+
+    def test_new_classic_artist_and_song_names_are_stripped(self):
+        names = [
+            "赵咏华", "趙詠華", "Cyndi Chaw", "Cyndi Chao", "陶喆", "David Tao",
+            "张国荣", "张学友", "陈慧娴", "林忆莲", "Priscilla Chan", "Sandy Lam",
+            "松田圣子", "Seiko Matsuda", "小虎队", "The Little Tigers",
+            "早餐", "100个求婚的理由", "最浪漫的事", "爱很简单", "普通朋友", "找自己",
+            "千千阙歌", "赤いスイートピー", "青苹果乐园",
+        ]
+        for name in names:
+            with self.subTest(name=name):
+                cleaned = ss.strip_artist_names_from_style(f"warm vocal, {name}, soft reverb")
+                self.assertNotIn(name, cleaned)
+                self.assertIn("warm vocal", cleaned)
+                self.assertIn("soft reverb", cleaned)
 
 if __name__ == "__main__":
     unittest.main()
