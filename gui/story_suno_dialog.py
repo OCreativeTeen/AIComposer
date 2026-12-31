@@ -171,7 +171,15 @@ def open_story_suno_dialog(
     classic_var = tk.StringVar(master=win, value=ss.normalize_classic(init_data.get("classic"), init_data["music_style"]))
     emotion_var = tk.StringVar(master=win, value=init_data["emotion"])
     rhythm_var = tk.StringVar(master=win, value=init_data["rhythm"])
-    layering_var = tk.StringVar(master=win, value=init_data["layering"])
+    layering_var = tk.StringVar(master=win, value=ss.layering_display(init_data["layering"]))
+
+    def _display_layering_write(*_args) -> None:
+        current = layering_var.get()
+        shown = ss.layering_display(current)
+        if current != shown:
+            layering_var.set(shown)
+
+    layering_var.trace_add("write", _display_layering_write)
     layering_hint_var = tk.StringVar(master=win, value=ss.layering_info(init_data["layering"])["desc_zh"])
     main_inst_var = tk.StringVar(master=win, value=init_data["main_instruments"])
     aux_var = tk.StringVar(master=win, value=init_data["aux"])
@@ -218,8 +226,8 @@ def open_story_suno_dialog(
 
     ttk.Label(row_a2, text="层次:").pack(side=tk.LEFT)
     layering_cb = ttk.Combobox(
-        row_a2, textvariable=layering_var, values=ss.layering_choices_for_style(style_var.get()),
-        state="readonly", width=14, height=len(ss.LAYERING_OPTIONS),
+        row_a2, textvariable=layering_var, values=[ss.layering_display(x) for x in ss.layering_choices_for_style(style_var.get())],
+        state="readonly", width=22, height=len(ss.LAYERING_OPTIONS),
     )
     layering_cb.pack(side=tk.LEFT, padx=(4, 8))
 
@@ -585,7 +593,7 @@ def open_story_suno_dialog(
         style_cb.configure(values=list(ss.styles_of_area(region_var.get())))
         classic_cb.configure(values=ss.classics_for_style(style_var.get()))
         rhythm_cb.configure(values=ss.rhythm_choices_for_style(style_var.get()))
-        layering_cb.configure(values=ss.layering_choices_for_style(style_var.get()))
+        layering_cb.configure(values=[ss.layering_display(x) for x in ss.layering_choices_for_style(style_var.get())])
 
     def _apply_style_defaults() -> None:
         """Style changed by the user: reset instruments, rhythm and layering to the new style."""
@@ -1035,6 +1043,7 @@ def open_story_suno_dialog(
         note = rewrite_note_var.get().strip()
         lay = layering_var.get()
         cls_val = classic_var.get()
+        rewrite_style_name = style_var.get()
         _set_busy(True, f"正在用 {ss.LLM_KEY_TO_LABEL[provider]} 重写歌词…")
 
         use_caller = _caller_for(provider)
@@ -1043,7 +1052,7 @@ def open_story_suno_dialog(
             try:
                 new_lyrics = ss.rewrite_suno_lyrics(
                     provider, content, style, cur_lyrics, lang, voc, instruction=note, caller=use_caller,
-                    layering=lay, classic=cls_val,
+                    layering=lay, classic=cls_val, music_style=rewrite_style_name,
                 )
                 err = None
             except Exception as exc:
